@@ -1,0 +1,43 @@
+import { useEffect } from 'react';
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Toaster } from 'sonner';
+import { AppShell } from './components/layout/AppShell';
+import { HomePage } from './pages/HomePage';
+import { DailyDispatchPage } from './pages/DailyDispatchPage';
+import { DispatchSchedulePage } from './pages/DispatchSchedulePage';
+import { VehiclesPage } from './pages/VehiclesPage';
+import { DriversPage } from './pages/DriversPage';
+import { VendorsPage } from './pages/VendorsPage';
+import { useFleetStore } from './store/useFleetStore';
+
+export default function App() {
+  const initSync = useFleetStore((s) => s.initSync);
+
+  useEffect(() => {
+    initSync();
+  }, [initSync]);
+
+  return (
+    <HashRouter>
+      <Toaster
+        position="top-center"
+        richColors
+        toastOptions={{
+          duration: 2400,
+          className: 'no-print font-sans',
+        }}
+      />
+      <AppShell>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/daily" element={<DailyDispatchPage />} />
+          <Route path="/dispatch" element={<DispatchSchedulePage />} />
+          <Route path="/vehicles" element={<VehiclesPage />} />
+          <Route path="/drivers" element={<DriversPage />} />
+          <Route path="/vendors" element={<VendorsPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AppShell>
+    </HashRouter>
+  );
+}

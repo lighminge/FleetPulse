@@ -1,0 +1,209 @@
+@import "tailwindcss";
+
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    :root:not(:has(> head > meta[name="color-scheme"][content="light"])) & {
+      @slot;
+    }
+  }
+  :root:has(> head > meta[name="color-scheme"][content="dark"]) & {
+    @slot;
+  }
+}
+
+:root {
+  color-scheme: light dark;
+  font-family: 'Inter', 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
+/* 等寬數字，讓車牌、時段、里程、金額精準對齊 */
+.font-mono-num {
+  font-family: 'JetBrains Mono', 'Inter', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 原生 <dialog> 滾動隔離與頂層顯示規則 (遵循 modern-web-guidance dialog 規範) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* 響應式資料表容器 (遵循 modern-web-guidance responsive-table 規範) */
+.fleet-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+
+.fleet-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  inline-size: 100%;
+}
+
+.fleet-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 10;
+}
+
+@container (width < 640px) {
+  .fleet-table-responsive,
+  .fleet-table-responsive thead,
+  .fleet-table-responsive tbody,
+  .fleet-table-responsive tr,
+  .fleet-table-responsive th,
+  .fleet-table-responsive td {
+    display: block;
+  }
+
+  .fleet-table-responsive thead {
+    display: none;
+  }
+
+  .fleet-table-responsive tbody tr {
+    margin-block-end: 0.75rem;
+    border-radius: 0.75rem;
+    border: 1px solid light-dark(#e2e8f0, #1e293b);
+    padding: 0.75rem;
+    background: light-dark(#ffffff, #0f172a);
+  }
+
+  .fleet-table-responsive tbody td,
+  .fleet-table-responsive tbody th {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.35rem 0;
+    border: 0;
+    text-align: right;
+  }
+
+  .fleet-table-responsive tbody td::before,
+  .fleet-table-responsive tbody th::before {
+    content: attr(data-label);
+    font-weight: 600;
+    font-size: 0.75rem;
+    color: light-dark(#64748b, #94a3b8);
+    text-align: left;
+    flex-shrink: 0;
+  }
+
+  .fleet-table-responsive tbody td[data-no-label="true"]::before {
+    content: none;
+  }
+}
+
+/* Theme toggle icon visibility driven purely by CSS + meta[name="color-scheme"] */
+.theme-opt-dark {
+  display: inline-flex;
+}
+.theme-opt-light {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-opt-dark {
+    display: none;
+  }
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-opt-light {
+    display: inline-flex;
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-opt-dark {
+  display: none;
+}
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-opt-light {
+  display: inline-flex;
+}
+
+/* 微調捲軸 */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: light-dark(rgba(100, 116, 139, 0.28), rgba(148, 163, 184, 0.25));
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: light-dark(rgba(100, 116, 139, 0.48), rgba(148, 163, 184, 0.45));
+}
+
+.grecaptcha-badge {
+  z-index: 40 !important;
+}
+
+/* 專屬 A4 派車單黑白極簡列印樣式 */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print,
+  .grecaptcha-badge {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-sheet {
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  .print-card {
+    background: #ffffff !important;
+    border: 1.5px solid #111827 !important;
+    box-shadow: none !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    color: #000000 !important;
+  }
+
+  .print-card * {
+    color: #000000 !important;
+  }
+
+  .print-time-pill {
+    background: #f3f4f6 !important;
+    border: 1px solid #111827 !important;
+    color: #000000 !important;
+  }
+}
