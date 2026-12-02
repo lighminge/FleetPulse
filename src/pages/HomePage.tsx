@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
+  BarChart3,
   Building2,
   CalendarClock,
   Car,
@@ -137,6 +138,15 @@ export function HomePage() {
       badge: `${kpi.activeVehiclesCount} 輛服役中`,
       iconBg: 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400',
       borderHover: 'hover:border-sky-300 dark:hover:border-sky-500/40',
+    },
+    {
+      to: '/statistics',
+      title: '統計作業',
+      desc: '依日期區間統計加油公升與費用、保養項目與目的地廠商，支援清單與圖表切換',
+      icon: BarChart3,
+      badge: '圖表 / 清單',
+      iconBg: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400',
+      borderHover: 'hover:border-emerald-300 dark:hover:border-emerald-500/40',
     },
     {
       to: '/drivers',

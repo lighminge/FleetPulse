@@ -7,6 +7,7 @@ import { DailyDispatchPage } from './pages/DailyDispatchPage';
 import { DispatchSchedulePage } from './pages/DispatchSchedulePage';
 import { DispatchManagementPage } from './pages/DispatchManagementPage';
 import { VehiclesPage } from './pages/VehiclesPage';
+import { StatisticsPage } from './pages/StatisticsPage';
 import { DriversPage } from './pages/DriversPage';
 import { VendorsPage } from './pages/VendorsPage';
 import { useFleetStore } from './store/useFleetStore';
@@ -35,6 +36,7 @@ export default function App() {
           <Route path="/dispatch" element={<DispatchSchedulePage />} />
           <Route path="/dispatches" element={<DispatchManagementPage />} />
           <Route path="/vehicles" element={<VehiclesPage />} />
+          <Route path="/statistics" element={<StatisticsPage />} />
           <Route path="/drivers" element={<DriversPage />} />
           <Route path="/vendors" element={<VendorsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

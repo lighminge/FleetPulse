@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   Activity,
+  BarChart3,
   Building2,
   CalendarClock,
   Car,
@@ -69,6 +70,14 @@ const NAV_ITEMS: NavItem[] = [
     subtitle: '車籍檔案、加油紀錄、保養報價與 Excel 匯出',
     icon: Car,
     accent: 'text-sky-600 dark:text-sky-400',
+  },
+  {
+    to: '/statistics',
+    label: '統計作業',
+    shortLabel: '統計',
+    subtitle: '加油支出、保養項目與目的地廠商多維度統計圖表',
+    icon: BarChart3,
+    accent: 'text-emerald-600 dark:text-emerald-400',
   },
   {
     to: '/drivers',
@@ -260,7 +269,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="行動端主導覽"
         className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
-        <div className="grid grid-cols-7 gap-0.5 py-1.5">
+        <div className="flex items-center gap-0.5 overflow-x-auto py-1.5 no-scrollbar">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             return (
@@ -269,7 +278,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 to={item.to}
                 end={item.to === '/'}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium transition ${
+                  `flex min-w-[54px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-medium transition ${
                     isActive
                       ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
                       : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
