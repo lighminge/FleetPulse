@@ -7,6 +7,7 @@ import {
   Car,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Clock,
   LayoutDashboard,
   Printer,
@@ -54,6 +55,14 @@ const NAV_ITEMS: NavItem[] = [
     accent: 'text-indigo-600 dark:text-indigo-400',
   },
   {
+    to: '/dispatches',
+    label: '派車單管理',
+    shortLabel: '管理',
+    subtitle: '派車單清單查詢、日期區間篩選與抵達時間編輯',
+    icon: ClipboardList,
+    accent: 'text-violet-600 dark:text-violet-400',
+  },
+  {
     to: '/vehicles',
     label: '車輛資料',
     shortLabel: '車輛',
@@ -96,7 +105,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     NAV_ITEMS.find((item) =>
       item.to === '/'
         ? location.pathname === '/'
-        : location.pathname.startsWith(item.to)
+        : location.pathname === item.to ||
+          location.pathname.startsWith(`${item.to}/`)
     ) ?? NAV_ITEMS[0];
 
   const renderSyncBadge = (compact = false) => {
@@ -250,7 +260,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="行動端主導覽"
         className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
-        <div className="grid grid-cols-6 gap-0.5 py-1.5">
+        <div className="grid grid-cols-7 gap-0.5 py-1.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             return (

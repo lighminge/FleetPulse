@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarClock,
   Car,
+  ClipboardList,
   Droplets,
   MapPin,
   MapPinCheck,
@@ -118,6 +119,15 @@ export function HomePage() {
       badge: `共 ${dispatches.length} 筆排程`,
       iconBg: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400',
       borderHover: 'hover:border-indigo-300 dark:hover:border-indigo-500/40',
+    },
+    {
+      to: '/dispatches',
+      title: '派車單管理',
+      desc: '清單查詢派車紀錄、日期區間篩選、分頁檢視與修改抵達時間',
+      icon: ClipboardList,
+      badge: `共 ${dispatches.length} 筆明細`,
+      iconBg: 'bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400',
+      borderHover: 'hover:border-violet-300 dark:hover:border-violet-500/40',
     },
     {
       to: '/vehicles',
@@ -440,7 +450,7 @@ export function HomePage() {
         <h2 className="mb-3 text-sm font-bold tracking-wide text-slate-700 dark:text-slate-200">
           核心管理模組
         </h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {moduleCards.map((card) => {
             const Icon = card.icon;
             return (
