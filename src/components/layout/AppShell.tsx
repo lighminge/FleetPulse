@@ -31,8 +31,8 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   {
     to: '/',
-    label: '戰情總覽',
-    shortLabel: '首頁',
+    label: '儀表板',
+    shortLabel: '儀表板',
     subtitle: '今日車隊調度 KPI 與模組快速入口',
     icon: LayoutDashboard,
     accent: 'text-blue-600 dark:text-blue-400',

@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Edit2,
   Filter,
+  Plus,
+  Trash2,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -19,6 +22,12 @@ import {
   HOUR_OPTIONS,
   resolveDispatchAccent,
 } from '../lib/dateUtils';
+import {
+  getTaiwanLunarInfo,
+  getTaiwanLunarInfoFromDateStr,
+  getWeekdayInfoFromDateStr,
+  type TaiwanLunarInfo,
+} from '../lib/lunar';
 import type { Dispatch } from '../types/fleet';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -31,8 +40,10 @@ export function DispatchSchedulePage() {
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
   const deleteDispatch = useFleetStore((s) => s.deleteDispatch);
 
-  const formRef = useRef<HTMLDivElement>(null);
+  const modalRef = useRef<HTMLDialogElement>(null);
+  const modalTitleId = useId();
 
+  const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [driverId, setDriverId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
@@ -50,17 +61,62 @@ export function DispatchSchedulePage() {
   const [filterDriverId, setFilterDriverId] = useState('');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
+  // Sync native <dialog> open/close state
   useEffect(() => {
-    if (!driverId && drivers.length > 0) setDriverId(drivers[0].id);
-  }, [drivers, driverId]);
+    const dialog = modalRef.current;
+    if (!dialog) return;
+    if (modalOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!modalOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [modalOpen]);
 
+  // Handle native <dialog> close + light-dismiss fallback for browsers lacking closedby
   useEffect(() => {
-    if (!vehicleId && vehicles.length > 0) setVehicleId(vehicles[0].id);
-  }, [vehicles, vehicleId]);
+    const dialog = modalRef.current;
+    if (!dialog) return;
 
-  useEffect(() => {
-    if (!vendorId && vendors.length > 0) setVendorId(vendors[0].id);
-  }, [vendors, vendorId]);
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setModalOpen(false);
+    };
+
+    dialog.addEventListener('close', handleClose);
+
+    let removePointerListeners: (() => void) | undefined;
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      let pressedOutside = false;
+      const isOutside = (e: PointerEvent) => {
+        const rect = dialog.getBoundingClientRect();
+        return (
+          e.clientX < rect.left ||
+          e.clientX > rect.right ||
+          e.clientY < rect.top ||
+          e.clientY > rect.bottom
+        );
+      };
+      const onPointerDown = (e: PointerEvent) => {
+        pressedOutside = isOutside(e);
+      };
+      const onPointerUp = (e: PointerEvent) => {
+        if (pressedOutside && isOutside(e)) {
+          dialog.close('');
+        }
+      };
+      dialog.addEventListener('pointerdown', onPointerDown);
+      dialog.addEventListener('pointerup', onPointerUp);
+      removePointerListeners = () => {
+        dialog.removeEventListener('pointerdown', onPointerDown);
+        dialog.removeEventListener('pointerup', onPointerUp);
+      };
+    }
+
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      removePointerListeners?.();
+    };
+  }, []);
 
   const durationHours = calculateDispatchHours(startHour, endHour);
 
@@ -69,10 +125,31 @@ export function DispatchSchedulePage() {
     setEndHour(getNextHourString(nextStart));
   };
 
-  const resetForm = () => {
+  const closeModal = () => {
+    setModalOpen(false);
     setEditingId(null);
+  };
+
+  const openCreateModalForDate = (targetDateStr: string) => {
+    setEditingId(null);
+    setDate(targetDateStr);
+    setDriverId(drivers[0]?.id || '');
+    setVehicleId(vehicles[0]?.id || '');
+    setVendorId(vendors[0]?.id || '');
     setStartHour('09');
     setEndHour('10');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (d: Dispatch) => {
+    setEditingId(d.id);
+    setDriverId(d.driverId);
+    setVehicleId(d.vehicleId || '');
+    setDate(d.date);
+    setStartHour((d.startTime || '09:00').split(':')[0]);
+    setEndHour((d.endTime || '10:00').split(':')[0]);
+    setVendorId(d.vendorId);
+    setModalOpen(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -82,7 +159,7 @@ export function DispatchSchedulePage() {
       return;
     }
     if (!driverId || !vehicleId || !vendorId || !date) {
-      toast.error('請完整選擇司機、車輛、日期與廠商');
+      toast.error('請完整選擇司機、車輛、日期與目的地廠商');
       return;
     }
 
@@ -118,19 +195,7 @@ export function DispatchSchedulePage() {
 
     await saveDispatch(payload);
     toast.success(isNew ? '已送出排程' : '已儲存修改');
-    resetForm();
-  };
-
-  const handleEdit = (d: Dispatch) => {
-    setEditingId(d.id);
-    setDriverId(d.driverId);
-    setVehicleId(d.vehicleId || '');
-    setDate(d.date);
-    setStartHour((d.startTime || '09:00').split(':')[0]);
-    setEndHour((d.endTime || '10:00').split(':')[0]);
-    setVendorId(d.vendorId);
-
-    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    closeModal();
   };
 
   const handleConfirmDelete = async () => {
@@ -138,7 +203,7 @@ export function DispatchSchedulePage() {
     const id = deleteTargetId;
     setDeleteTargetId(null);
     await deleteDispatch(id);
-    if (editingId === id) resetForm();
+    if (editingId === id) closeModal();
     toast.success('已成功刪除紀錄');
   };
 
@@ -161,6 +226,7 @@ export function DispatchSchedulePage() {
       dateStr?: string;
       isToday?: boolean;
       isWeekend?: boolean;
+      lunar?: TaiwanLunarInfo;
       items?: Dispatch[];
     }> = [];
 
@@ -173,6 +239,7 @@ export function DispatchSchedulePage() {
         day
       ).padStart(2, '0')}`;
       const dayOfWeek = new Date(year, month, day).getDay();
+      const lunar = getTaiwanLunarInfo(year, month + 1, day);
       const items = filteredDispatches
         .filter((d) => d.date === dateStr)
         .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
@@ -182,6 +249,7 @@ export function DispatchSchedulePage() {
         dateStr,
         isToday: dateStr === todayStr,
         isWeekend: dayOfWeek === 0 || dayOfWeek === 6,
+        lunar,
         items,
       });
     }
@@ -189,194 +257,46 @@ export function DispatchSchedulePage() {
     return cells;
   }, [year, month, dispatches, todayStr, filterVehicleId, filterDriverId]);
 
+  const modalDateLunar = useMemo(
+    () => getTaiwanLunarInfoFromDateStr(date),
+    [date]
+  );
+  const modalWeekday = useMemo(() => getWeekdayInfoFromDateStr(date), [date]);
+
+  const selectedDateExistingDispatches = useMemo(
+    () =>
+      dispatches
+        .filter((d) => d.date === date)
+        .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || '')),
+    [dispatches, date]
+  );
+
   return (
-    <div className="space-y-6">
-      {/* 登記 / 修改派車表單 */}
-      <section
-        ref={formRef}
-        className={`rounded-2xl border p-5 shadow-xs transition-colors ${
-          editingId
-            ? 'border-indigo-400 bg-indigo-50/50 dark:border-indigo-500/60 dark:bg-indigo-950/30'
-            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
-        }`}
-      >
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3 dark:border-slate-800">
-          <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
-            {editingId ? (
-              <>
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
-                  <Edit2 className="h-4 w-4" aria-hidden="true" />
-                </span>
-                修改派車排程
-              </>
-            ) : (
-              <>
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
-                  <CalendarClock className="h-4 w-4" aria-hidden="true" />
-                </span>
-                登記派車
-              </>
-            )}
-          </h2>
-          <div className="flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-            <span>排定時長：</span>
-            <span className="font-mono-num text-base font-bold text-indigo-600 dark:text-indigo-400">
-              {durationHours.toFixed(1)}
+    <div className="space-y-4">
+      {/* 操作引導提示列 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 px-4 py-3 text-sm text-indigo-900 dark:border-indigo-500/30 dark:bg-indigo-950/30 dark:text-indigo-200">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
+            <CalendarClock className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <span className="font-bold">點選月曆日期即可登記派車</span>
+            <span className="ml-2 hidden text-xs text-indigo-700/80 sm:inline dark:text-indigo-300/80">
+              — 先選擇日期再填寫司機、車輛、時間與目的地；點擊既有排程卡片可立即修改
             </span>
-            <span>h</span>
           </div>
         </div>
-
-        <form
-          onSubmit={handleSubmit}
-          className="grid grid-cols-1 items-end gap-3.5 sm:grid-cols-2 lg:grid-cols-7"
+        <button
+          type="button"
+          onClick={() => openCreateModalForDate(todayStr)}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700 cursor-pointer"
         >
-          <div>
-            <label
-              htmlFor="disp-driver"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              1. 選擇司機
-            </label>
-            <select
-              id="disp-driver"
-              value={driverId}
-              onChange={(e) => setDriverId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {drivers.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          登記今日派車
+        </button>
+      </div>
 
-          <div>
-            <label
-              htmlFor="disp-vehicle"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              派車車輛
-            </label>
-            <select
-              id="disp-vehicle"
-              value={vehicleId}
-              onChange={(e) => setVehicleId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {vehicles.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.plate} ({v.brand})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="disp-date"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              2. 派車日期
-            </label>
-            <input
-              id="disp-date"
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="disp-start-h"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              開始時間 (時)
-            </label>
-            <select
-              id="disp-start-h"
-              value={startHour}
-              onChange={(e) => handleStartHourChange(e.target.value)}
-              className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {HOUR_OPTIONS.map((h) => (
-                <option key={h} value={h}>
-                  {h}:00
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="disp-end-h"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              結束時間 (時)
-            </label>
-            <select
-              id="disp-end-h"
-              value={endHour}
-              onChange={(e) => setEndHour(e.target.value)}
-              className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-center text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {HOUR_OPTIONS.map((h) => (
-                <option key={h} value={h}>
-                  {h}:00
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="disp-vendor"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              3. 目的地 (廠商)
-            </label>
-            <select
-              id="disp-vendor"
-              value={vendorId}
-              onChange={(e) => setVendorId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {vendors.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-2">
-            <button
-              type="submit"
-              className={`w-full rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow-xs transition active:scale-[0.99] cursor-pointer ${
-                editingId
-                  ? 'bg-blue-600 hover:bg-blue-700'
-                  : 'bg-indigo-600 hover:bg-indigo-700'
-              }`}
-            >
-              {editingId ? '儲存修改' : '送出排程'}
-            </button>
-            {editingId && (
-              <button
-                type="button"
-                onClick={resetForm}
-                className="w-full rounded-xl border border-slate-300 bg-white py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-              >
-                取消修改
-              </button>
-            )}
-          </div>
-        </form>
-      </section>
-
-      {/* 互動月曆區塊 */}
+      {/* 互動月曆主區塊 */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-col justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3.5 sm:flex-row sm:items-center sm:px-6 dark:border-slate-800 dark:bg-slate-900/80">
           <div className="flex items-center gap-2">
@@ -456,65 +376,119 @@ export function DispatchSchedulePage() {
         </div>
 
         <div className="overflow-x-auto p-3 sm:p-5 custom-scrollbar">
-          <div className="min-w-[760px]">
-            <div className="mb-2.5 grid grid-cols-7 gap-2 text-center text-xs font-bold">
-              {WEEKDAYS.map((label, idx) => (
-                <div
-                  key={label}
-                  className={`py-1 ${
-                    idx === 0 || idx === 6
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  週{label}
-                </div>
-              ))}
+          <div className="min-w-[820px]">
+            {/* 星期標題列（週六、週日醒目紅色顯示） */}
+            <div className="mb-2.5 grid grid-cols-7 gap-2 text-center text-xs">
+              {WEEKDAYS.map((label, idx) => {
+                const isWeekendCol = idx === 0 || idx === 6;
+                return (
+                  <div
+                    key={label}
+                    className={`rounded-lg py-1.5 ${
+                      isWeekendCol
+                        ? 'bg-red-50 font-extrabold text-red-600 ring-1 ring-red-200/70 dark:bg-red-950/60 dark:text-red-400 dark:ring-red-900/60'
+                        : 'font-bold text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    週{label}
+                  </div>
+                );
+              })}
             </div>
 
+            {/* 月曆格線 */}
             <div className="grid grid-cols-7 gap-2">
               {calendarCells.map((cell, idx) => {
-                if (cell.day === null) {
+                if (cell.day === null || !cell.dateStr || !cell.lunar) {
                   return (
                     <div
                       key={`empty-${idx}`}
-                      className="min-h-[124px] rounded-xl bg-slate-50/70 dark:bg-slate-950/40"
+                      className="min-h-[138px] rounded-xl bg-slate-50/70 dark:bg-slate-950/40"
                     />
                   );
+                }
+
+                const isSelectedDay = modalOpen && date === cell.dateStr;
+
+                let cellStyle =
+                  'border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50/20 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-indigo-500/60';
+                if (cell.isWeekend) {
+                  cellStyle =
+                    'border-red-200/90 bg-red-50/40 hover:border-red-400 hover:bg-red-50/70 dark:border-red-900/60 dark:bg-red-950/20 dark:hover:border-red-500/60';
+                }
+                if (cell.isToday) {
+                  cellStyle = cell.isWeekend
+                    ? 'border-red-500/80 bg-red-50/70 ring-1 ring-red-500/30 dark:border-red-500/70 dark:bg-red-950/35'
+                    : 'border-blue-500/70 bg-blue-50/45 ring-1 ring-blue-500/25 dark:border-blue-500/60 dark:bg-blue-950/25';
+                }
+                if (isSelectedDay) {
+                  cellStyle +=
+                    ' ring-2 ring-indigo-500 border-indigo-500 dark:ring-indigo-400';
+                }
+
+                let dayBadgeStyle = 'text-slate-800 dark:text-slate-200';
+                if (cell.isToday && cell.isWeekend) {
+                  dayBadgeStyle =
+                    'bg-red-600 text-white shadow-sm ring-2 ring-red-200 dark:ring-red-500/40';
+                } else if (cell.isToday) {
+                  dayBadgeStyle =
+                    'bg-blue-600 text-white shadow-sm ring-2 ring-blue-200 dark:ring-blue-500/40';
+                } else if (cell.isWeekend) {
+                  dayBadgeStyle =
+                    'bg-red-100/90 text-red-600 font-extrabold dark:bg-red-500/25 dark:text-red-400';
                 }
 
                 return (
                   <div
                     key={cell.dateStr}
-                    onClick={() => {
-                      if (cell.dateStr && !editingId) setDate(cell.dateStr);
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openCreateModalForDate(cell.dateStr!)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openCreateModalForDate(cell.dateStr!);
+                      }
                     }}
-                    className={`flex min-h-[124px] flex-col rounded-xl border p-2 transition ${
-                      cell.isToday
-                        ? 'border-blue-500/60 bg-blue-50/40 ring-1 ring-blue-500/20 dark:border-blue-500/50 dark:bg-blue-950/25'
-                        : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/70 dark:hover:border-slate-700'
-                    }`}
+                    aria-label={`${cell.dateStr} ${cell.lunar.fullLabel}${
+                      cell.lunar.solarTerm ? ` ${cell.lunar.solarTerm}` : ''
+                    }，點選登記派車`}
+                    className={`group/cell relative flex min-h-[138px] cursor-pointer flex-col rounded-xl border p-2 text-left transition ${cellStyle}`}
                   >
-                    <div className="mb-1.5 flex items-center justify-between">
+                    {/* 日期、台灣農曆與 24 節氣標頭 */}
+                    <div className="mb-1.5 flex items-start gap-1.5">
                       <span
-                        className={`font-mono-num flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                          cell.isToday
-                            ? 'bg-blue-600 text-white'
-                            : cell.isWeekend
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-slate-700 dark:text-slate-300'
-                        }`}
+                        className={`font-mono-num flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm font-bold ${dayBadgeStyle}`}
                       >
                         {cell.day}
                       </span>
-                      {cell.items && cell.items.length > 0 && (
-                        <span className="font-mono-num text-[10px] font-semibold text-slate-400">
-                          {cell.items.length} 筆
+                      <div className="flex min-w-0 flex-1 flex-col leading-tight pt-0.5">
+                        <span
+                          className={`whitespace-nowrap text-[11px] ${
+                            cell.lunar.isFirstDay
+                              ? 'font-bold text-indigo-700 dark:text-indigo-300'
+                              : cell.isWeekend
+                                ? 'font-medium text-red-600/90 dark:text-red-300/90'
+                                : 'font-medium text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {cell.lunar.shortLabel}
                         </span>
-                      )}
+                        {cell.lunar.solarTerm && (
+                          <span className="mt-0.5 inline-flex w-fit items-center whitespace-nowrap rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] leading-none font-bold text-emerald-800 dark:bg-emerald-500/25 dark:text-emerald-300">
+                            {cell.lunar.solarTerm}
+                          </span>
+                        )}
+                      </div>
+
+                      <span className="pointer-events-none absolute top-1.5 right-1.5 inline-flex shrink-0 items-center gap-0.5 rounded-md bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white opacity-0 shadow-xs transition group-hover/cell:opacity-100">
+                        <Plus className="h-2.5 w-2.5" aria-hidden="true" />
+                        登記
+                      </span>
                     </div>
 
-                    <div className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
+                    {/* 當日派車排程清單 */}
+                    <div className="max-h-44 flex-1 space-y-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
                       {(cell.items || []).map((d) => {
                         const drv =
                           drivers.find((x) => x.id === d.driverId)?.name ||
@@ -525,7 +499,7 @@ export function DispatchSchedulePage() {
                         const ven =
                           vendors.find((x) => x.id === d.vendorId)?.name ||
                           '未知';
-                        const isEditingThis = editingId === d.id;
+                        const isEditingThis = modalOpen && editingId === d.id;
                         const accent = resolveDispatchAccent(d.color);
 
                         return (
@@ -533,7 +507,7 @@ export function DispatchSchedulePage() {
                             key={d.id}
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleEdit(d);
+                              openEditModal(d);
                             }}
                             className={`group relative cursor-pointer rounded-lg p-1.5 text-left transition select-none ${accent.chip} ${
                               isEditingThis
@@ -578,6 +552,277 @@ export function DispatchSchedulePage() {
           </div>
         </div>
       </section>
+
+      {/* 點選月曆日期後開啟之登記 / 修改派車原生 Modal */}
+      <dialog
+        ref={modalRef}
+        aria-labelledby={modalTitleId}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="flex items-start gap-3">
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                editingId
+                  ? 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
+                  : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+              }`}
+            >
+              {editingId ? (
+                <Edit2 className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <CalendarClock className="h-5 w-5" aria-hidden="true" />
+              )}
+            </div>
+            <div>
+              <h1
+                id={modalTitleId}
+                className="text-base font-bold text-slate-900 sm:text-lg dark:text-white"
+              >
+                {editingId ? '修改派車排程' : '登記派車排程'}
+              </h1>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                <span
+                  className={`font-mono-num rounded-md px-2 py-0.5 font-bold ${
+                    modalWeekday.isWeekend
+                      ? 'bg-red-100 text-red-700 dark:bg-red-500/25 dark:text-red-300'
+                      : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300'
+                  }`}
+                >
+                  {date}（{modalWeekday.label}）
+                </span>
+                {modalDateLunar && (
+                  <span className="rounded-md bg-slate-200/80 px-2 py-0.5 font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                    {modalDateLunar.fullLabel}
+                  </span>
+                )}
+                {modalDateLunar?.solarTerm && (
+                  <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800 dark:bg-emerald-500/25 dark:text-emerald-300">
+                    節氣：{modalDateLunar.solarTerm}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={closeModal}
+            aria-label="關閉派車登記視窗"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          {/* 顯示當日既有排程參考（避免衝突） */}
+          {selectedDateExistingDispatches.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/50">
+              <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300">
+                <Clock className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
+                當日已有 {selectedDateExistingDispatches.length} 筆排程
+              </div>
+              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto custom-scrollbar">
+                {selectedDateExistingDispatches.map((item) => {
+                  const vehPlate =
+                    vehicles.find((v) => v.id === item.vehicleId)?.plate ||
+                    '未知車輛';
+                  const drvName =
+                    drivers.find((d) => d.id === item.driverId)?.name || '未知';
+                  const isSelf = item.id === editingId;
+                  return (
+                    <span
+                      key={item.id}
+                      className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${
+                        isSelf
+                          ? 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-500/50 dark:bg-amber-950/40 dark:text-amber-300'
+                          : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      <span>
+                        {item.startTime}-{item.endTime}
+                      </span>
+                      <span className="font-bold">{vehPlate}</span>
+                      <span className="font-sans opacity-75">({drvName})</span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="disp-modal-driver"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                1. 選擇司機
+              </label>
+              <select
+                id="disp-modal-driver"
+                autoFocus
+                value={driverId}
+                onChange={(e) => setDriverId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {drivers.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="disp-modal-vehicle"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                2. 派車車輛
+              </label>
+              <select
+                id="disp-modal-vehicle"
+                value={vehicleId}
+                onChange={(e) => setVehicleId(e.target.value)}
+                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {vehicles.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.plate} ({v.brand})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="disp-modal-start"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                3. 開始時間 (時)
+              </label>
+              <select
+                id="disp-modal-start"
+                value={startHour}
+                onChange={(e) => handleStartHourChange(e.target.value)}
+                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-center text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {HOUR_OPTIONS.map((h) => (
+                  <option key={h} value={h}>
+                    {h}:00
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="disp-modal-end"
+                className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                <span>4. 結束時間 (時)</span>
+                <span className="font-mono-num text-indigo-600 dark:text-indigo-400">
+                  排定時長：{durationHours.toFixed(1)} h
+                </span>
+              </label>
+              <select
+                id="disp-modal-end"
+                value={endHour}
+                onChange={(e) => setEndHour(e.target.value)}
+                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-center text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {HOUR_OPTIONS.map((h) => (
+                  <option key={h} value={h}>
+                    {h}:00
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="disp-modal-vendor"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                5. 目的地 (廠商)
+              </label>
+              <select
+                id="disp-modal-vendor"
+                value={vendorId}
+                onChange={(e) => setVendorId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {vendors.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 編輯模式允許調整派車日期 */}
+            {editingId && (
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="disp-modal-date"
+                  className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+                >
+                  調整派車日期（選填）
+                </label>
+                <input
+                  id="disp-modal-date"
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <div>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idToDel = editingId;
+                    closeModal();
+                    setDeleteTargetId(idToDel);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  刪除此排程
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className={`rounded-xl px-5 py-2 text-sm font-bold text-white shadow-xs transition active:scale-[0.99] cursor-pointer ${
+                  editingId
+                    ? 'bg-blue-600 hover:bg-blue-700'
+                    : 'bg-indigo-600 hover:bg-indigo-700'
+                }`}
+              >
+                {editingId ? '儲存修改' : '送出排程'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </dialog>
 
       <ConfirmDialog
         open={Boolean(deleteTargetId)}
