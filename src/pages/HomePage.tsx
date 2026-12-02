@@ -138,12 +138,12 @@ export function HomePage() {
   return (
     <div className="space-y-6">
       {/* KPI Summary Section */}
-      <section aria-label="今日車隊戰情摘要">
+      <section aria-label="今日總覽">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Activity className="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             <h2 className="text-sm font-bold tracking-wide text-slate-700 dark:text-slate-200">
-              今日車隊戰情摘要
+              今日總覽
             </h2>
             <span className="font-mono-num rounded-md bg-slate-200/70 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               {todayStr}
@@ -261,49 +261,6 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Core Modules Grid */}
-      <section aria-label="核心管理模組">
-        <h2 className="mb-3 text-sm font-bold tracking-wide text-slate-700 dark:text-slate-200">
-          核心管理模組
-        </h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-          {moduleCards.map((card) => {
-            const Icon = card.icon;
-            return (
-              <Link
-                key={card.to}
-                to={card.to}
-                className={`group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition duration-200 hover:-translate-y-0.5 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 ${card.borderHover}`}
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <div
-                      className={`flex h-11 w-11 items-center justify-center rounded-xl ${card.iconBg}`}
-                    >
-                      <Icon className="h-5 w-5" aria-hidden="true" />
-                    </div>
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {card.badge}
-                    </span>
-                  </div>
-                  <h3 className="mt-4 text-base font-bold text-slate-900 group-hover:text-blue-600 dark:text-white dark:group-hover:text-blue-400">
-                    {card.title}
-                  </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    {card.desc}
-                  </p>
-                </div>
-
-                <div className="mt-4 flex items-center text-xs font-semibold text-blue-600 opacity-80 transition group-hover:opacity-100 dark:text-blue-400">
-                  進入模組
-                  <ArrowRight className="ml-1 h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
-
       {/* Today's Live Dispatch Feed */}
       <section className="rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
@@ -399,6 +356,49 @@ export function HomePage() {
               );
             })
           )}
+        </div>
+      </section>
+
+      {/* Core Modules Grid */}
+      <section aria-label="核心管理模組">
+        <h2 className="mb-3 text-sm font-bold tracking-wide text-slate-700 dark:text-slate-200">
+          核心管理模組
+        </h2>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          {moduleCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <Link
+                key={card.to}
+                to={card.to}
+                className={`group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition duration-200 hover:-translate-y-0.5 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 ${card.borderHover}`}
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <div
+                      className={`flex h-11 w-11 items-center justify-center rounded-xl ${card.iconBg}`}
+                    >
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {card.badge}
+                    </span>
+                  </div>
+                  <h3 className="mt-4 text-base font-bold text-slate-900 group-hover:text-blue-600 dark:text-white dark:group-hover:text-blue-400">
+                    {card.title}
+                  </h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    {card.desc}
+                  </p>
+                </div>
+
+                <div className="mt-4 flex items-center text-xs font-semibold text-blue-600 opacity-80 transition group-hover:opacity-100 dark:text-blue-400">
+                  進入模組
+                  <ArrowRight className="ml-1 h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                </div>
+              </Link>
+            );
+          })}
         </div>
       </section>
     </div>

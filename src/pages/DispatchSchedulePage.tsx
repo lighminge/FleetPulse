@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
@@ -44,6 +45,7 @@ export function DispatchSchedulePage() {
   const modalTitleId = useId();
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [driverId, setDriverId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
@@ -121,17 +123,20 @@ export function DispatchSchedulePage() {
   const durationHours = calculateDispatchHours(startHour, endHour);
 
   const handleStartHourChange = (nextStart: string) => {
+    setModalError(null);
     setStartHour(nextStart);
     setEndHour(getNextHourString(nextStart));
   };
 
   const closeModal = () => {
     setModalOpen(false);
+    setModalError(null);
     setEditingId(null);
   };
 
   const openCreateModalForDate = (targetDateStr: string) => {
     setEditingId(null);
+    setModalError(null);
     setDate(targetDateStr);
     setDriverId(drivers[0]?.id || '');
     setVehicleId(vehicles[0]?.id || '');
@@ -143,6 +148,7 @@ export function DispatchSchedulePage() {
 
   const openEditModal = (d: Dispatch) => {
     setEditingId(d.id);
+    setModalError(null);
     setDriverId(d.driverId);
     setVehicleId(d.vehicleId || '');
     setDate(d.date);
@@ -152,14 +158,27 @@ export function DispatchSchedulePage() {
     setModalOpen(true);
   };
 
+  const liveConflict = useMemo(() => {
+    if (!modalOpen || !date || !vehicleId) return false;
+    return hasDispatchConflict(dispatches, {
+      date,
+      vehicleId,
+      startHour,
+      endHour,
+      excludeId: editingId,
+    });
+  }, [modalOpen, dispatches, date, vehicleId, startHour, endHour, editingId]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setModalError(null);
+
     if (durationHours <= 0) {
-      toast.error('結束時間有誤！');
+      setModalError('結束時間有誤，請重新確認起訖時段。');
       return;
     }
     if (!driverId || !vehicleId || !vendorId || !date) {
-      toast.error('請完整選擇司機、車輛、日期與目的地廠商');
+      setModalError('請完整選擇司機、車輛、日期與目的地廠商。');
       return;
     }
 
@@ -172,7 +191,7 @@ export function DispatchSchedulePage() {
     });
 
     if (conflict) {
-      toast.error('警告：該車輛在此時段已被預訂！請調整時間或更換車輛。');
+      setModalError('警告：該車輛在此時段已被預訂！請調整時間或更換車輛。');
       return;
     }
 
@@ -194,8 +213,8 @@ export function DispatchSchedulePage() {
     };
 
     await saveDispatch(payload);
-    toast.success(isNew ? '已送出排程' : '已儲存修改');
     closeModal();
+    toast.success(isNew ? '已送出排程' : '已儲存修改');
   };
 
   const handleConfirmDelete = async () => {
@@ -617,6 +636,23 @@ export function DispatchSchedulePage() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          {/* 彈窗內顯眼錯誤 / 衝突警告區塊（位於 Top Layer 內，不會被遮擋） */}
+          {(modalError || liveConflict) && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-3 text-sm font-semibold text-rose-800 shadow-xs dark:border-rose-500/50 dark:bg-rose-950/60 dark:text-rose-200"
+            >
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+                aria-hidden="true"
+              />
+              <span>
+                {modalError ||
+                  '警告：該車輛在此時段已被預訂！請調整時間或更換車輛。'}
+              </span>
+            </div>
+          )}
+
           {/* 顯示當日既有排程參考（避免衝突） */}
           {selectedDateExistingDispatches.length > 0 && (
             <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/50">
@@ -686,7 +722,10 @@ export function DispatchSchedulePage() {
               <select
                 id="disp-modal-vehicle"
                 value={vehicleId}
-                onChange={(e) => setVehicleId(e.target.value)}
+                onChange={(e) => {
+                  setModalError(null);
+                  setVehicleId(e.target.value);
+                }}
                 className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 {vehicles.map((v) => (
@@ -731,7 +770,10 @@ export function DispatchSchedulePage() {
               <select
                 id="disp-modal-end"
                 value={endHour}
-                onChange={(e) => setEndHour(e.target.value)}
+                onChange={(e) => {
+                  setModalError(null);
+                  setEndHour(e.target.value);
+                }}
                 className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-center text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
                 {HOUR_OPTIONS.map((h) => (
