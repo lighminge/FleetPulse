@@ -7,6 +7,7 @@ import {
   Car,
   Droplets,
   MapPin,
+  MapPinCheck,
   Printer,
   Users,
   Wrench,
@@ -38,6 +39,10 @@ export function HomePage() {
     let activeCount = 0;
     let upcomingCount = 0;
     let completedCount = 0;
+    let todayTotalHours = 0;
+    let todayArrivedCount = 0;
+    const todayVehicleIds = new Set<string>();
+    const todayDriverIds = new Set<string>();
     const now = new Date();
 
     for (const d of todayDispatches) {
@@ -45,6 +50,10 @@ export function HomePage() {
       if (status === 'active') activeCount++;
       else if (status === 'upcoming') upcomingCount++;
       else if (status === 'completed') completedCount++;
+      todayTotalHours += Number(d.hours) || 0;
+      if (d.arrivedAt) todayArrivedCount++;
+      if (d.vehicleId) todayVehicleIds.add(d.vehicleId);
+      if (d.driverId) todayDriverIds.add(d.driverId);
     }
 
     const activeVehicles = vehicles.filter((v) => v.isScrapped !== '是');
@@ -76,6 +85,10 @@ export function HomePage() {
       activeCount,
       upcomingCount,
       completedCount,
+      todayTotalHours,
+      todayArrivedCount,
+      todayVehicleCount: todayVehicleIds.size,
+      todayDriverCount: todayDriverIds.size,
       activeVehiclesCount: activeVehicles.length,
       totalVehiclesCount: vehicles.length,
       truckCount,
@@ -269,6 +282,9 @@ export function HomePage() {
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
               今日即時派車動態
             </h2>
+            <span className="font-mono-num rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              共 {kpi.todayDispatches.length} 筆
+            </span>
           </div>
           <div className="flex items-center gap-3">
             <Link
@@ -278,6 +294,49 @@ export function HomePage() {
               + 登記新派車
             </Link>
           </div>
+        </div>
+
+        {/* 今日即時派車統計條 */}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-slate-100 bg-slate-50/70 px-5 py-2.5 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-300">
+          <span>
+            總趟次{' '}
+            <strong className="font-mono-num text-sm text-slate-900 dark:text-white">
+              {kpi.todayDispatches.length}
+            </strong>{' '}
+            筆
+          </span>
+          <span className="text-slate-300 dark:text-slate-700">|</span>
+          <span>
+            預計總時長{' '}
+            <strong className="font-mono-num text-sm text-amber-600 dark:text-amber-400">
+              {kpi.todayTotalHours.toFixed(1)}
+            </strong>{' '}
+            h
+          </span>
+          <span className="text-slate-300 dark:text-slate-700">|</span>
+          <span>
+            出勤車輛{' '}
+            <strong className="font-mono-num text-sm text-sky-600 dark:text-sky-400">
+              {kpi.todayVehicleCount}
+            </strong>{' '}
+            輛
+          </span>
+          <span className="text-slate-300 dark:text-slate-700">|</span>
+          <span>
+            出勤司機{' '}
+            <strong className="font-mono-num text-sm text-teal-600 dark:text-teal-400">
+              {kpi.todayDriverCount}
+            </strong>{' '}
+            位
+          </span>
+          <span className="text-slate-300 dark:text-slate-700">|</span>
+          <span>
+            已抵達目的地{' '}
+            <strong className="font-mono-num text-sm text-emerald-600 dark:text-emerald-400">
+              {kpi.todayArrivedCount}
+            </strong>{' '}
+            / {kpi.todayDispatches.length}
+          </span>
         </div>
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -295,40 +354,57 @@ export function HomePage() {
               </Link>
             </div>
           ) : (
-            kpi.todayDispatches.map((d) => {
+            kpi.todayDispatches.map((d, idx) => {
               const drv = drivers.find((x) => x.id === d.driverId);
               const veh = vehicles.find((x) => x.id === d.vehicleId);
               const ven = vendors.find((x) => x.id === d.vendorId);
               const status = getDispatchLiveStatus(d.date, d.startTime, d.endTime);
               const accent = resolveDispatchAccent(d.color);
+              const arrivedShort = d.arrivedAt
+                ? d.arrivedAt.includes(' ')
+                  ? d.arrivedAt.split(' ')[1]
+                  : d.arrivedAt
+                : '';
 
               return (
                 <div
                   key={d.id}
                   className="flex flex-col gap-3 px-5 py-4 transition hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between dark:hover:bg-slate-800/40"
                 >
-                  <div className="flex items-center gap-3.5">
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono-num flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {idx + 1}
+                    </span>
                     <span className={`h-9 w-1.5 shrink-0 rounded-full ${accent.bar}`} />
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-white">
                           {d.startTime} - {d.endTime}
                         </span>
-                        {status === 'active' && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300">
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                            進行中
+                        {d.arrivedAt ? (
+                          <span className="font-mono-num inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-600/20 dark:bg-emerald-500/20 dark:text-emerald-300">
+                            <MapPinCheck className="h-3 w-3" aria-hidden="true" />
+                            已抵達 {arrivedShort}
                           </span>
-                        )}
-                        {status === 'upcoming' && (
-                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-600/20 dark:bg-amber-500/15 dark:text-amber-300">
-                            即將派車
-                          </span>
-                        )}
-                        {status === 'completed' && (
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                            已結束
-                          </span>
+                        ) : (
+                          <>
+                            {status === 'active' && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                                進行中
+                              </span>
+                            )}
+                            {status === 'upcoming' && (
+                              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-600/20 dark:bg-amber-500/15 dark:text-amber-300">
+                                即將派車
+                              </span>
+                            )}
+                            {status === 'completed' && (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                已結束
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300">

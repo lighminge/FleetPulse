@@ -83,6 +83,7 @@ export interface Dispatch {
   hours: string;
   vendorId: string;
   color: string;
+  arrivedAt?: string;
 }
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline';

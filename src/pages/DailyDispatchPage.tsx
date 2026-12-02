@@ -7,7 +7,9 @@ import {
   ChevronRight,
   Fuel,
   MapPin,
+  MapPinCheck,
   Printer,
+  RotateCcw,
   User,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -19,6 +21,18 @@ import {
   resolveDispatchAccent,
   shiftDateString,
 } from '../lib/dateUtils';
+import type { Dispatch } from '../types/fleet';
+
+function formatArrivalTime(arrivedAt?: string, dispatchDate?: string): string {
+  if (!arrivedAt) return '';
+  const parts = arrivedAt.trim().split(' ');
+  if (parts.length === 2) {
+    const [dPart, tPart] = parts;
+    if (dPart === dispatchDate) return tPart;
+    return `${dPart.slice(5)} ${tPart}`;
+  }
+  return arrivedAt;
+}
 
 export function DailyDispatchPage() {
   const vehicles = useFleetStore((s) => s.vehicles);
@@ -26,6 +40,7 @@ export function DailyDispatchPage() {
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
   const saveFuelLog = useFleetStore((s) => s.saveFuelLog);
+  const saveDispatch = useFleetStore((s) => s.saveDispatch);
 
   const fuelSectionRef = useRef<HTMLElement>(null);
   const fuelLitersInputRef = useRef<HTMLInputElement>(null);
@@ -77,6 +92,24 @@ export function DailyDispatchPage() {
     if (v) {
       toast.info(`已帶入車輛 ${v.plate}，請填寫加油公升數與費用`);
     }
+  };
+
+  const handleMarkArrived = async (dispatch: Dispatch) => {
+    const arrivedAt = formatClockString(new Date());
+    await saveDispatch({
+      ...dispatch,
+      arrivedAt,
+    });
+    const displayTime = formatArrivalTime(arrivedAt, dispatch.date);
+    toast.success(`已記錄抵達目的地時間：${displayTime}`);
+  };
+
+  const handleClearArrived = async (dispatch: Dispatch) => {
+    await saveDispatch({
+      ...dispatch,
+      arrivedAt: '',
+    });
+    toast.info('已重設抵達時間');
   };
 
   const handleQuickFuelSubmit = async (e: React.FormEvent) => {
@@ -140,6 +173,11 @@ export function DailyDispatchPage() {
 
   const totalDayHours = useMemo(
     () => dayDispatches.reduce((sum, d) => sum + (Number(d.hours) || 0), 0),
+    [dayDispatches]
+  );
+
+  const arrivedCount = useMemo(
+    () => dayDispatches.filter((d) => Boolean(d.arrivedAt)).length,
     [dayDispatches]
   );
 
@@ -218,7 +256,11 @@ export function DailyDispatchPage() {
               {targetDate} 派車明細表
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 print:text-black">
-              FleetPulse 企業派車管理系統 — 共 {dayDispatches.length} 筆任務，預計總時長{' '}
+              FleetPulse 企業派車管理系統 — 共 {dayDispatches.length} 筆任務，已抵達{' '}
+              <span className="font-mono-num font-bold text-emerald-600 dark:text-emerald-400 print:text-black">
+                {arrivedCount}
+              </span>{' '}
+              筆，預計總時長{' '}
               <span className="font-mono-num font-bold">
                 {totalDayHours.toFixed(1)}
               </span>{' '}
@@ -249,10 +291,14 @@ export function DailyDispatchPage() {
               const hasFuelToday = veh
                 ? fueledVehicleIdsOnDate.has(veh.id)
                 : false;
+              const arrivalDisplay = formatArrivalTime(d.arrivedAt, d.date);
 
               let cardHighlight =
                 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/80';
-              if (status === 'active') {
+              if (d.arrivedAt) {
+                cardHighlight =
+                  'border-emerald-300/90 bg-emerald-50/25 dark:border-emerald-500/40 dark:bg-emerald-950/15';
+              } else if (status === 'active') {
                 cardHighlight =
                   'border-emerald-500/70 bg-emerald-50/40 ring-1 ring-emerald-500/20 dark:border-emerald-500/60 dark:bg-emerald-950/20';
               } else if (status === 'upcoming') {
@@ -269,45 +315,91 @@ export function DailyDispatchPage() {
                   className={`print-card flex overflow-hidden rounded-2xl border-2 transition ${cardHighlight}`}
                 >
                   <div className={`w-2 shrink-0 ${accent.bar} print:hidden`} />
-                  <div className="flex flex-1 flex-col justify-between gap-4 p-4 sm:p-5 md:flex-row md:items-center">
-                    {/* 前方：加油登錄快捷按鈕 (不列印) */}
-                    <div className="no-print flex shrink-0 items-center gap-2 md:flex-col md:items-stretch">
+                  <div className="flex flex-1 flex-col justify-between gap-4 p-4 sm:p-5 lg:flex-row lg:items-center">
+                    {/* 前方：司機快速操作區（加油登錄 + 抵達目的地，不列印） */}
+                    <div className="no-print flex shrink-0 flex-wrap items-center gap-2 lg:w-36 lg:flex-col lg:items-stretch">
                       <button
                         type="button"
                         onClick={() => handleQuickFuelFromDispatch(d.vehicleId)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-700 shadow-xs transition hover:bg-sky-600 hover:text-white active:scale-[0.98] dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-600 dark:hover:text-white cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 shadow-xs transition hover:bg-sky-600 hover:text-white active:scale-[0.98] dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-600 dark:hover:text-white cursor-pointer"
                         title={`為 ${veh?.plate || '此車輛'} 登錄加油紀錄`}
                       >
-                        <Fuel className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <Fuel
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
                         <span>加油登錄</span>
                       </button>
+
+                      {!d.arrivedAt ? (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkArrived(d)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 active:scale-[0.98] cursor-pointer"
+                          title="記錄司機抵達目的地時間"
+                        >
+                          <MapPinCheck
+                            className="h-3.5 w-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>抵達目的地</span>
+                        </button>
+                      ) : (
+                        <div className="flex items-center justify-between gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
+                          <span className="font-mono-num inline-flex items-center gap-1 truncate">
+                            <MapPinCheck
+                              className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                              aria-hidden="true"
+                            />
+                            {arrivalDisplay}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleClearArrived(d)}
+                            title="重設抵達時間"
+                            aria-label="重設抵達時間"
+                            className="rounded-md p-0.5 text-emerald-700/70 transition hover:bg-emerald-200/70 hover:text-emerald-900 dark:text-emerald-300/70 dark:hover:bg-emerald-500/30 cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                          </button>
+                        </div>
+                      )}
+
                       {hasFuelToday && (
-                        <span className="inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                        <span className="inline-flex items-center justify-center gap-1 rounded-lg bg-sky-50/80 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:bg-sky-500/10 dark:text-sky-300">
                           <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                           本日已加油
                         </span>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 md:w-1/5">
+                    <div className="flex flex-wrap items-center gap-2 lg:w-44">
                       <span className="print-time-pill font-mono-num rounded-xl bg-slate-900 px-3.5 py-2 text-base font-bold tracking-wider text-white dark:bg-slate-800 dark:text-sky-300">
                         {d.startTime} - {d.endTime}
                       </span>
-                      {status === 'active' && (
-                        <span className="no-print inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                          進行中
+                      {d.arrivedAt ? (
+                        <span className="no-print font-mono-num inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-100/80 px-2.5 py-0.5 text-xs font-bold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300">
+                          已抵達 {arrivalDisplay}
                         </span>
-                      )}
-                      {status === 'upcoming' && (
-                        <span className="no-print rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
-                          即將派車
-                        </span>
-                      )}
-                      {status === 'completed' && (
-                        <span className="no-print rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-                          已結束
-                        </span>
+                      ) : (
+                        <>
+                          {status === 'active' && (
+                            <span className="no-print inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
+                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                              進行中
+                            </span>
+                          )}
+                          {status === 'upcoming' && (
+                            <span className="no-print rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
+                              即將派車
+                            </span>
+                          )}
+                          {status === 'completed' && (
+                            <span className="no-print rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                              已結束
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -349,10 +441,13 @@ export function DailyDispatchPage() {
                           />
                           {ven?.name || '未知'}
                         </span>
+                        <span className="hidden text-xs font-medium print:mt-0.5 print:block">
+                          抵達時間：{arrivalDisplay || '________'}
+                        </span>
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-baseline justify-between border-t border-slate-100 pt-2 md:w-20 md:flex-col md:items-end md:border-t-0 md:pt-0 dark:border-slate-800">
+                    <div className="flex shrink-0 items-baseline justify-between border-t border-slate-100 pt-2 lg:w-20 lg:flex-col lg:items-end lg:border-t-0 lg:pt-0 dark:border-slate-800">
                       <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         預計時長
                       </span>
@@ -380,7 +475,7 @@ export function DailyDispatchPage() {
         </div>
       </section>
 
-      {/* 3. 司機快速登記加油區塊 (移動至派車明細表下方，不列印) */}
+      {/* 3. 司機快速登記加油區塊 (位於派車明細表下方，不列印) */}
       <section
         ref={fuelSectionRef}
         className={`no-print rounded-2xl border bg-white p-5 shadow-xs transition-all duration-300 dark:bg-slate-900 ${

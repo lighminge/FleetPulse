@@ -129,6 +129,9 @@ export function DispatchSchedulePage() {
   };
 
   const closeModal = () => {
+    if (modalRef.current?.open) {
+      modalRef.current.close();
+    }
     setModalOpen(false);
     setModalError(null);
     setEditingId(null);
@@ -210,10 +213,12 @@ export function DispatchSchedulePage() {
       color: isNew
         ? EVENT_COLORS[dispatches.length % EVENT_COLORS.length]
         : existing?.color || EVENT_COLORS[0],
+      ...(existing?.arrivedAt ? { arrivedAt: existing.arrivedAt } : {}),
     };
 
-    await saveDispatch(payload);
+    // 先關閉彈窗再寫入 store，避免樂觀更新在彈窗尚未關閉前觸發自身假衝突警告
     closeModal();
+    await saveDispatch(payload);
     toast.success(isNew ? '已送出排程' : '已儲存修改');
   };
 
