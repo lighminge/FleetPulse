@@ -32,22 +32,93 @@ import { getWeekdayInfoFromDateStr } from '../lib/lunar';
 import type { Dispatch } from '../types/fleet';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 50, 100] as const;
+const MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) =>
+  String(i + 1).padStart(2, '0')
+);
+const HOUR_12_OPTIONS = [
+  '12',
+  '01',
+  '02',
+  '03',
+  '04',
+  '05',
+  '06',
+  '07',
+  '08',
+  '09',
+  '10',
+  '11',
+] as const;
+const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, i) =>
+  String(i).padStart(2, '0')
+);
 
-function toDateTimeLocalValue(arrivedAt?: string): string {
-  if (!arrivedAt) return '';
-  const trimmed = arrivedAt.trim();
-  if (/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}$/.test(trimmed)) {
-    return trimmed.replace(' ', 'T');
-  }
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) {
-    return trimmed.slice(0, 16);
-  }
-  return '';
+interface ArrivalParts {
+  year: string;
+  month: string;
+  day: string;
+  period: '' | 'AM' | 'PM';
+  hour12: string;
+  minute: string;
 }
 
-function fromDateTimeLocalValue(val: string): string {
-  if (!val) return '';
-  return val.replace('T', ' ').slice(0, 16);
+const EMPTY_ARRIVAL_PARTS: ArrivalParts = {
+  year: '',
+  month: '',
+  day: '',
+  period: '',
+  hour12: '',
+  minute: '',
+};
+
+function parseArrivalParts(arrivedAt?: string): ArrivalParts {
+  if (!arrivedAt) return { ...EMPTY_ARRIVAL_PARTS };
+  const match = arrivedAt
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})[\sT](\d{2}):(\d{2})/);
+  if (!match) return { ...EMPTY_ARRIVAL_PARTS };
+
+  const [, year, month, day, h24Str, minute] = match;
+  const h24 = parseInt(h24Str, 10);
+  const period: 'AM' | 'PM' = h24 >= 12 ? 'PM' : 'AM';
+  const h12Num = h24 % 12 === 0 ? 12 : h24 % 12;
+  const hour12 = String(h12Num).padStart(2, '0');
+
+  return { year, month, day, period, hour12, minute };
+}
+
+function buildArrivalString(parts: ArrivalParts): string | null {
+  const { year, month, day, period, hour12, minute } = parts;
+  const filledCount = [year, month, day, period, hour12, minute].filter(
+    Boolean
+  ).length;
+  if (filledCount === 0) return '';
+  if (filledCount < 6) return null;
+
+  const h12 = parseInt(hour12, 10);
+  let h24 = h12;
+  if (period === 'AM') {
+    h24 = h12 === 12 ? 0 : h12;
+  } else {
+    h24 = h12 === 12 ? 12 : h12 + 12;
+  }
+  const h24Str = String(h24).padStart(2, '0');
+  return `${year}-${month}-${day} ${h24Str}:${minute}`;
+}
+
+function getDaysInMonth(yearStr: string, monthStr: string): number {
+  const y = parseInt(yearStr, 10);
+  const m = parseInt(monthStr, 10);
+  if (!y || !m) return 31;
+  return new Date(y, m, 0).getDate();
+}
+
+function openNativeDatePicker(e: React.MouseEvent<HTMLInputElement>): void {
+  try {
+    e.currentTarget.showPicker?.();
+  } catch {
+    // 部分瀏覽器在非手勢上下文可能不支援 showPicker，靜默略過
+  }
 }
 
 function getMonthDateRange(): { start: string; end: string } {
@@ -78,7 +149,9 @@ export function DispatchManagementPage() {
   const [endDate, setEndDate] = useState('');
   const [filterVehicleId, setFilterVehicleId] = useState('');
   const [filterDriverId, setFilterDriverId] = useState('');
-  const [filterArrival, setFilterArrival] = useState<'all' | 'arrived' | 'pending'>('all');
+  const [filterArrival, setFilterArrival] = useState<
+    'all' | 'arrived' | 'pending'
+  >('all');
 
   // 分頁狀態（10 的倍數下拉）
   const [pageSize, setPageSize] = useState<number>(10);
@@ -94,11 +167,14 @@ export function DispatchManagementPage() {
   const [editVendorId, setEditVendorId] = useState('');
   const [editStartHour, setEditStartHour] = useState('09');
   const [editEndHour, setEditEndHour] = useState('10');
-  const [editArrivedLocal, setEditArrivedLocal] = useState('');
+  const [arrivalParts, setArrivalParts] = useState<ArrivalParts>({
+    ...EMPTY_ARRIVAL_PARTS,
+  });
 
   // 刪除確認
   const [deleteTarget, setDeleteTarget] = useState<Dispatch | null>(null);
 
+  // 同步原生 <dialog> 開啟與關閉
   useEffect(() => {
     const dialog = modalRef.current;
     if (!dialog) return;
@@ -109,47 +185,24 @@ export function DispatchManagementPage() {
     }
   }, [modalOpen]);
 
+  // 禁止點擊外部或 Esc 關閉：僅能透過「X」或「取消」按鈕關閉
   useEffect(() => {
     const dialog = modalRef.current;
     if (!dialog) return;
 
+    const handleCancel = (e: Event) => {
+      e.preventDefault();
+    };
     const handleClose = () => {
       dialog.returnValue = '';
       setModalOpen(false);
     };
+
+    dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('close', handleClose);
-
-    let removePointerListeners: (() => void) | undefined;
-    if (!('closedBy' in HTMLDialogElement.prototype)) {
-      let pressedOutside = false;
-      const isOutside = (e: PointerEvent) => {
-        const rect = dialog.getBoundingClientRect();
-        return (
-          e.clientX < rect.left ||
-          e.clientX > rect.right ||
-          e.clientY < rect.top ||
-          e.clientY > rect.bottom
-        );
-      };
-      const onPointerDown = (e: PointerEvent) => {
-        pressedOutside = isOutside(e);
-      };
-      const onPointerUp = (e: PointerEvent) => {
-        if (pressedOutside && isOutside(e)) {
-          dialog.close('');
-        }
-      };
-      dialog.addEventListener('pointerdown', onPointerDown);
-      dialog.addEventListener('pointerup', onPointerUp);
-      removePointerListeners = () => {
-        dialog.removeEventListener('pointerdown', onPointerDown);
-        dialog.removeEventListener('pointerup', onPointerUp);
-      };
-    }
-
     return () => {
+      dialog.removeEventListener('cancel', handleCancel);
       dialog.removeEventListener('close', handleClose);
-      removePointerListeners?.();
     };
   }, []);
 
@@ -234,6 +287,52 @@ export function DispatchManagementPage() {
     editEndHour,
   ]);
 
+  // 動態年份與當月天數選項
+  const arrivalYearOptions = useMemo(() => {
+    const baseYear = new Date().getFullYear();
+    const set = new Set<string>();
+    for (let y = baseYear - 3; y <= baseYear + 2; y++) {
+      set.add(String(y));
+    }
+    if (arrivalParts.year) set.add(arrivalParts.year);
+    if (editDate) {
+      const y = editDate.slice(0, 4);
+      if (/^\d{4}$/.test(y)) set.add(y);
+    }
+    return Array.from(set).sort();
+  }, [arrivalParts.year, editDate]);
+
+  const arrivalDayOptions = useMemo(() => {
+    const maxDay = getDaysInMonth(arrivalParts.year, arrivalParts.month);
+    return Array.from({ length: maxDay }, (_, i) =>
+      String(i + 1).padStart(2, '0')
+    );
+  }, [arrivalParts.year, arrivalParts.month]);
+
+  const updateArrivalPart = (key: keyof ArrivalParts, value: string) => {
+    setModalError(null);
+    setArrivalParts((prev) => {
+      const next = { ...prev, [key]: value };
+      // 若切換年份或月份，且原本選擇的日超過該月天數，自動夾至該月最後一日
+      if ((key === 'year' || key === 'month') && next.day) {
+        const maxDay = getDaysInMonth(next.year, next.month);
+        if (parseInt(next.day, 10) > maxDay) {
+          next.day = String(maxDay).padStart(2, '0');
+        }
+      }
+      return next;
+    });
+  };
+
+  const hasAnyArrivalPart = Boolean(
+    arrivalParts.year ||
+      arrivalParts.month ||
+      arrivalParts.day ||
+      arrivalParts.period ||
+      arrivalParts.hour12 ||
+      arrivalParts.minute
+  );
+
   const openEditModal = (d: Dispatch) => {
     setEditingDispatch(d);
     setModalError(null);
@@ -243,7 +342,7 @@ export function DispatchManagementPage() {
     setEditVendorId(d.vendorId || vendors[0]?.id || '');
     setEditStartHour((d.startTime || '09:00').split(':')[0]);
     setEditEndHour((d.endTime || '10:00').split(':')[0]);
-    setEditArrivedLocal(toDateTimeLocalValue(d.arrivedAt));
+    setArrivalParts(parseArrivalParts(d.arrivedAt));
     setModalOpen(true);
   };
 
@@ -270,6 +369,14 @@ export function DispatchManagementPage() {
       return;
     }
 
+    const builtArrival = buildArrivalString(arrivalParts);
+    if (builtArrival === null) {
+      setModalError(
+        '請完整選取抵達目的地時間的「年、月、日、上下午、時、分」，或點擊「清除時間」。'
+      );
+      return;
+    }
+
     const conflict = hasDispatchConflict(dispatches, {
       date: editDate,
       vehicleId: editVehicleId,
@@ -283,8 +390,6 @@ export function DispatchManagementPage() {
       return;
     }
 
-    const normalizedArrivedAt = fromDateTimeLocalValue(editArrivedLocal);
-
     const updated: Dispatch = {
       ...editingDispatch,
       date: editDate,
@@ -294,7 +399,7 @@ export function DispatchManagementPage() {
       startTime: `${editStartHour}:00`,
       endTime: `${editEndHour}:00`,
       hours: editDurationHours.toFixed(1),
-      arrivedAt: normalizedArrivedAt,
+      arrivedAt: builtArrival,
     };
 
     closeModal();
@@ -343,6 +448,9 @@ export function DispatchManagementPage() {
 
   const inputClass =
     'w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
+
+  const arrivalSelectClass =
+    'font-mono-num w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 cursor-pointer';
 
   return (
     <div className="space-y-5">
@@ -397,18 +505,22 @@ export function DispatchManagementPage() {
               htmlFor="dm-start-date"
               className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400"
             >
-              <CalendarRange className="h-3.5 w-3.5 text-violet-500" aria-hidden="true" />
+              <CalendarRange
+                className="h-3.5 w-3.5 text-violet-500"
+                aria-hidden="true"
+              />
               開始日期
             </label>
             <input
               id="dm-start-date"
               type="date"
               value={startDate}
+              onClick={openNativeDatePicker}
               onChange={(e) => {
                 setStartDate(e.target.value);
                 setCurrentPage(1);
               }}
-              className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              className="font-mono-num w-full cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </div>
 
@@ -417,18 +529,22 @@ export function DispatchManagementPage() {
               htmlFor="dm-end-date"
               className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400"
             >
-              <CalendarRange className="h-3.5 w-3.5 text-violet-500" aria-hidden="true" />
+              <CalendarRange
+                className="h-3.5 w-3.5 text-violet-500"
+                aria-hidden="true"
+              />
               結束日期
             </label>
             <input
               id="dm-end-date"
               type="date"
               value={endDate}
+              onClick={openNativeDatePicker}
               onChange={(e) => {
                 setEndDate(e.target.value);
                 setCurrentPage(1);
               }}
-              className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              className="font-mono-num w-full cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </div>
 
@@ -489,7 +605,10 @@ export function DispatchManagementPage() {
               htmlFor="dm-filter-arrival"
               className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400"
             >
-              <MapPinCheck className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
+              <MapPinCheck
+                className="h-3.5 w-3.5 text-emerald-500"
+                aria-hidden="true"
+              />
               抵達狀態
             </label>
             <select
@@ -803,12 +922,12 @@ export function DispatchManagementPage() {
         )}
       </section>
 
-      {/* 修改派車單原生 Modal（含抵達目的地時間編輯） */}
+      {/* 修改派車單原生 Modal（僅可透過 X 或取消按鈕關閉） */}
       <dialog
         ref={modalRef}
         aria-labelledby={modalTitleId}
-        {...({ closedby: 'any' } as Record<string, string>)}
-        className="no-print m-auto w-[calc(100%-2rem)] max-w-xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+        {...({ closedby: 'none' } as Record<string, string>)}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-2xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
       >
         <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-slate-950/60">
           <div className="flex items-center gap-2.5">
@@ -856,18 +975,19 @@ export function DispatchManagementPage() {
                 htmlFor="dm-edit-date"
                 className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
               >
-                派車日期
+                派車日期（點擊即可選取）
               </label>
               <input
                 id="dm-edit-date"
                 type="date"
                 autoFocus
                 value={editDate}
+                onClick={openNativeDatePicker}
                 onChange={(e) => {
                   setModalError(null);
                   setEditDate(e.target.value);
                 }}
-                className={`font-mono-num ${inputClass}`}
+                className={`font-mono-num cursor-pointer ${inputClass}`}
               />
             </div>
 
@@ -995,33 +1115,34 @@ export function DispatchManagementPage() {
               </select>
             </div>
 
-            {/* 抵達目的地時間欄位 */}
-            <div className="sm:col-span-2">
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="dm-edit-arrived"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
-                >
-                  <MapPinCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            {/* 抵達目的地時間：年、月、日 + 上下午 + 時、分 多欄位選取 */}
+            <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 sm:col-span-2 dark:border-emerald-500/30 dark:bg-emerald-950/20">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                  <MapPinCheck className="h-4 w-4" aria-hidden="true" />
                   抵達目的地時間
-                </label>
+                </span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() =>
-                      setEditArrivedLocal(
-                        toDateTimeLocalValue(formatClockString(new Date()))
-                      )
-                    }
-                    className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 cursor-pointer"
+                    onClick={() => {
+                      setModalError(null);
+                      setArrivalParts(
+                        parseArrivalParts(formatClockString(new Date()))
+                      );
+                    }}
+                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-emerald-700 cursor-pointer"
                   >
                     帶入現在時間
                   </button>
-                  {editArrivedLocal && (
+                  {hasAnyArrivalPart && (
                     <button
                       type="button"
-                      onClick={() => setEditArrivedLocal('')}
-                      className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                      onClick={() => {
+                        setModalError(null);
+                        setArrivalParts({ ...EMPTY_ARRIVAL_PARTS });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
                     >
                       <RotateCcw className="h-3 w-3" aria-hidden="true" />
                       清除時間
@@ -1029,13 +1150,143 @@ export function DispatchManagementPage() {
                   )}
                 </div>
               </div>
-              <input
-                id="dm-edit-arrived"
-                type="datetime-local"
-                value={editArrivedLocal}
-                onChange={(e) => setEditArrivedLocal(e.target.value)}
-                className={`font-mono-num ${inputClass}`}
-              />
+
+              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
+                <div>
+                  <label
+                    htmlFor="dm-arrived-year"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    年
+                  </label>
+                  <select
+                    id="dm-arrived-year"
+                    value={arrivalParts.year}
+                    onChange={(e) => updateArrivalPart('year', e.target.value)}
+                    className={arrivalSelectClass}
+                  >
+                    <option value="">--</option>
+                    {arrivalYearOptions.map((y) => (
+                      <option key={y} value={y}>
+                        {y} 年
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-arrived-month"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    月
+                  </label>
+                  <select
+                    id="dm-arrived-month"
+                    value={arrivalParts.month}
+                    onChange={(e) => updateArrivalPart('month', e.target.value)}
+                    className={arrivalSelectClass}
+                  >
+                    <option value="">--</option>
+                    {MONTH_OPTIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {parseInt(m, 10)} 月
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-arrived-day"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    日
+                  </label>
+                  <select
+                    id="dm-arrived-day"
+                    value={arrivalParts.day}
+                    onChange={(e) => updateArrivalPart('day', e.target.value)}
+                    className={arrivalSelectClass}
+                  >
+                    <option value="">--</option>
+                    {arrivalDayOptions.map((d) => (
+                      <option key={d} value={d}>
+                        {parseInt(d, 10)} 日
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-arrived-period"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    上下午
+                  </label>
+                  <select
+                    id="dm-arrived-period"
+                    value={arrivalParts.period}
+                    onChange={(e) =>
+                      updateArrivalPart('period', e.target.value)
+                    }
+                    className={arrivalSelectClass}
+                  >
+                    <option value="">--</option>
+                    <option value="AM">上午</option>
+                    <option value="PM">下午</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-arrived-hour"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    時
+                  </label>
+                  <select
+                    id="dm-arrived-hour"
+                    value={arrivalParts.hour12}
+                    onChange={(e) =>
+                      updateArrivalPart('hour12', e.target.value)
+                    }
+                    className={arrivalSelectClass}
+                  >
+                    <option value="">--</option>
+                    {HOUR_12_OPTIONS.map((h) => (
+                      <option key={h} value={h}>
+                        {h} 時
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-arrived-minute"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    分
+                  </label>
+                  <select
+                    id="dm-arrived-minute"
+                    value={arrivalParts.minute}
+                    onChange={(e) =>
+                      updateArrivalPart('minute', e.target.value)
+                    }
+                    className={arrivalSelectClass}
+                  >
+                    <option value="">--</option>
+                    {MINUTE_OPTIONS.map((min) => (
+                      <option key={min} value={min}>
+                        {min} 分
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
 
