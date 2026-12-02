@@ -455,16 +455,20 @@ export function DispatchManagementPage() {
   return (
     <div className="space-y-5">
       {/* 查詢條件與日期區間篩選區塊 */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+      <section className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
+        <div className="absolute inset-x-0 top-0 h-1 bg-violet-600" aria-hidden="true" />
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
           <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400">
+            <span className="occ-line-badge h-6 w-8 bg-violet-600 text-[10px] text-white dark:bg-violet-500">
+              L3
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-violet-500/25 bg-violet-500/10 text-violet-600 dark:text-violet-400">
               <ClipboardList className="h-4 w-4" aria-hidden="true" />
             </span>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               派車單管理清單
             </h2>
-            <span className="font-mono-num rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            <span className="occ-readout font-mono-num rounded-lg px-2.5 py-0.5 text-xs font-bold text-slate-700 dark:text-violet-300">
               共 {summary.totalCount} 筆
             </span>
           </div>
@@ -641,7 +645,7 @@ export function DispatchManagementPage() {
       </section>
 
       {/* 統計摘要與分頁工具列 */}
-      <section className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs lg:flex-row lg:items-center dark:border-slate-800 dark:bg-slate-900">
+      <section className="occ-panel flex flex-col items-stretch justify-between gap-3 rounded-2xl px-4 py-3 lg:flex-row lg:items-center">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
           <span>
             查詢結果{' '}
@@ -739,7 +743,7 @@ export function DispatchManagementPage() {
       </section>
 
       {/* 派車單清單表格 */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      <section className="occ-panel overflow-hidden rounded-2xl">
         <div
           tabIndex={0}
           role="region"

@@ -203,16 +203,20 @@ export function DriversPage() {
   return (
     <div className="space-y-5">
       {/* 頂部篩選、搜尋與新增控制列 */}
-      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:px-6 dark:border-slate-800 dark:bg-slate-900">
+      <section className="occ-panel relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl p-4 lg:flex-row lg:items-center lg:px-6">
+        <div className="absolute inset-x-0 top-0 h-1 bg-teal-500" aria-hidden="true" />
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-teal-600 dark:bg-teal-500/15 dark:text-teal-400">
+            <span className="occ-line-badge h-6 w-8 bg-teal-600 text-[10px] text-white dark:bg-teal-500 dark:text-slate-950">
+              L6
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-teal-500/25 bg-teal-500/10 text-teal-600 dark:text-teal-400">
               <Users className="h-4 w-4" aria-hidden="true" />
             </span>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               司機人事清單
             </h2>
-            <span className="font-mono-num rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            <span className="occ-readout font-mono-num rounded-lg px-2.5 py-0.5 text-xs font-bold text-slate-700 dark:text-teal-300">
               共 {filteredDrivers.length} 位
             </span>
           </div>
@@ -259,7 +263,7 @@ export function DriversPage() {
       </section>
 
       {/* 人員清單表格（最前方放置「修改」與「刪除」功能按鈕） */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      <section className="occ-panel overflow-hidden rounded-2xl">
         <div
           tabIndex={0}
           role="region"

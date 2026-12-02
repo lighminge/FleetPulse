@@ -521,16 +521,20 @@ export function VehiclesPage() {
     return (
       <div ref={topRef} className="space-y-5">
         {/* 頂部搜尋、狀態篩選與新增按鈕 */}
-        <section className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:px-6 dark:border-slate-800 dark:bg-slate-900">
+        <section className="occ-panel relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl p-4 lg:flex-row lg:items-center lg:px-6">
+          <div className="absolute inset-x-0 top-0 h-1 bg-sky-500" aria-hidden="true" />
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
+              <span className="occ-line-badge h-6 w-8 bg-sky-600 text-[10px] text-white dark:bg-sky-500 dark:text-slate-950">
+                L4
+              </span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-500/25 bg-sky-500/10 text-sky-600 dark:text-sky-400">
                 <Car className="h-4 w-4" aria-hidden="true" />
               </span>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
                 車隊車輛總覽
               </h2>
-              <span className="font-mono-num rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              <span className="occ-readout font-mono-num rounded-lg px-2.5 py-0.5 text-xs font-bold text-slate-700 dark:text-sky-300">
                 共 {filteredVehicles.length} 輛
               </span>
             </div>
@@ -609,12 +613,18 @@ export function VehiclesPage() {
               return (
                 <article
                   key={v.id}
-                  className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-xs transition hover:shadow-md dark:bg-slate-900 ${
+                  className={`occ-panel relative flex flex-col justify-between overflow-hidden rounded-2xl p-5 transition hover:shadow-lg ${
                     isScrapped
-                      ? 'border-slate-200 opacity-80 dark:border-slate-800'
-                      : 'border-slate-200 hover:border-sky-300 dark:border-slate-800 dark:hover:border-sky-500/40'
+                      ? 'opacity-80'
+                      : 'hover:border-sky-400/80 dark:hover:border-sky-400/60'
                   }`}
                 >
+                  <div
+                    className={`absolute inset-x-0 top-0 h-1 ${
+                      isScrapped ? 'bg-rose-500' : 'bg-sky-500'
+                    }`}
+                    aria-hidden="true"
+                  />
                   <div>
                     {/* 卡片標頭：車牌 + 類型 + 狀態 */}
                     <div className="flex items-start justify-between gap-3">
@@ -744,7 +754,8 @@ export function VehiclesPage() {
   return (
     <div ref={topRef} className="mx-auto max-w-6xl space-y-5">
       {/* 頂部返回與車輛操作列 */}
-      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:px-6 dark:border-slate-800 dark:bg-slate-900">
+      <section className="occ-panel relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl p-4 lg:flex-row lg:items-center lg:px-6">
+        <div className="absolute inset-x-0 top-0 h-1 bg-sky-500" aria-hidden="true" />
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -861,7 +872,7 @@ export function VehiclesPage() {
       </div>
 
       {/* 主內容面板 */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-slate-900">
+      <section className="occ-panel rounded-2xl p-5 sm:p-7">
         {/* ==================== 分頁 1：車籍資料 ==================== */}
         {activeTab === 'reg' && (
           <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">

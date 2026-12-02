@@ -195,11 +195,15 @@ export function DailyDispatchPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       {/* 1. 日期控制與列印操作列 */}
-      <section className="no-print flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:px-5 dark:border-slate-800 dark:bg-slate-900">
+      <section className="no-print occ-panel relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl p-4 sm:flex-row sm:items-center sm:px-5">
+        <div className="absolute inset-x-0 top-0 h-1 bg-amber-500" aria-hidden="true" />
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+            <span className="occ-line-badge h-6 w-8 bg-amber-600 text-[10px] text-white dark:bg-amber-500 dark:text-slate-950">
+              L1
+            </span>
             <Calendar
-              className="h-5 w-5 text-amber-600 dark:text-amber-400"
+              className="h-4 w-4 text-amber-600 dark:text-amber-400"
               aria-hidden="true"
             />
             單日派車明細
@@ -249,9 +253,12 @@ export function DailyDispatchPage() {
       </section>
 
       {/* 2. 派車明細表 (列印專屬區塊) */}
-      <section className="print-sheet rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-slate-900">
+      <section className="print-sheet occ-panel rounded-2xl p-5 sm:p-7">
         <div className="mb-6 flex flex-col items-center justify-between gap-2 border-b border-slate-200 pb-4 sm:flex-row dark:border-slate-800 print:border-black">
           <div>
+            <span className="no-print font-mono-num text-[10px] font-bold tracking-widest text-amber-600 uppercase dark:text-amber-400">
+              OCC DAILY DISPATCH SHEET
+            </span>
             <h2 className="font-mono-num text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-white print:text-black">
               {targetDate} 派車明細表
             </h2>
@@ -374,28 +381,28 @@ export function DailyDispatchPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 lg:w-44">
-                      <span className="print-time-pill font-mono-num rounded-xl bg-slate-900 px-3.5 py-2 text-base font-bold tracking-wider text-white dark:bg-slate-800 dark:text-sky-300">
+                      <span className="print-time-pill font-mono-num rounded-xl bg-slate-950 px-3.5 py-2 text-base font-bold tracking-wider text-cyan-300 ring-1 ring-cyan-500/35">
                         {d.startTime} - {d.endTime}
                       </span>
                       {d.arrivedAt ? (
-                        <span className="no-print font-mono-num inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-100/80 px-2.5 py-0.5 text-xs font-bold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300">
+                        <span className="no-print font-mono-num inline-flex items-center gap-1 rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-bold text-cyan-800 dark:text-cyan-300">
                           已抵達 {arrivalDisplay}
                         </span>
                       ) : (
                         <>
                           {status === 'active' && (
-                            <span className="no-print inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
-                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                              進行中
+                            <span className="no-print inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                              <span className="occ-beacon h-1.5 w-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                              行駛中
                             </span>
                           )}
                           {status === 'upcoming' && (
-                            <span className="no-print rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
-                              即將派車
+                            <span className="no-print rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                              即將發車
                             </span>
                           )}
                           {status === 'completed' && (
-                            <span className="no-print rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                            <span className="no-print rounded-md border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
                               已結束
                             </span>
                           )}
@@ -478,12 +485,13 @@ export function DailyDispatchPage() {
       {/* 3. 司機快速登記加油區塊 (位於派車明細表下方，不列印) */}
       <section
         ref={fuelSectionRef}
-        className={`no-print rounded-2xl border bg-white p-5 shadow-xs transition-all duration-300 dark:bg-slate-900 ${
+        className={`no-print occ-panel relative overflow-hidden rounded-2xl p-5 transition-all duration-300 ${
           highlightFuelForm
-            ? 'border-sky-500 ring-4 ring-sky-500/20 dark:border-sky-400'
-            : 'border-slate-200 dark:border-slate-800'
+            ? 'border-cyan-500 ring-4 ring-cyan-500/25 dark:border-cyan-400'
+            : ''
         }`}
       >
+        <div className="absolute inset-x-0 top-0 h-1 bg-sky-500" aria-hidden="true" />
         <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
           <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">

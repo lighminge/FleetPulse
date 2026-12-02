@@ -65,18 +65,18 @@ export function ThemeToggle() {
     <button
       type="button"
       onClick={handleToggle}
-      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-      title="切換日間 / 夜間模式"
+      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-xs transition hover:border-cyan-500/60 hover:bg-slate-50 dark:border-cyan-800/70 dark:bg-[#0d182b] dark:text-cyan-200 dark:hover:border-cyan-500/70 dark:hover:bg-[#13233d] cursor-pointer"
+      title="切換夜間行控室 / 日間簡報模式"
     >
       <span className="theme-opt-dark items-center gap-1.5">
-        <Moon className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-        <span className="hidden sm:inline">暗黑模式</span>
-        <span className="sr-only">切換至暗黑戰情模式</span>
+        <Moon className="h-3.5 w-3.5 text-cyan-600" aria-hidden="true" />
+        <span className="hidden sm:inline">夜間行控</span>
+        <span className="sr-only">切換至夜間行控室模式</span>
       </span>
       <span className="theme-opt-light items-center gap-1.5">
         <Sun className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-        <span className="hidden sm:inline">日間模式</span>
-        <span className="sr-only">切換至日間商務模式</span>
+        <span className="hidden sm:inline">日間簡報</span>
+        <span className="sr-only">切換至日間簡報模式</span>
       </span>
     </button>
   );

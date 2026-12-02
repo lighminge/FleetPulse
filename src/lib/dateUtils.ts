@@ -35,6 +35,14 @@ export function formatClockString(now: Date): string {
   return `${datePart} ${hh}:${mm}`;
 }
 
+export function formatClockParts(now: Date): { date: string; time: string } {
+  const date = formatLocalDate(now);
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  return { date, time: `${hh}:${mm}:${ss}` };
+}
+
 export function shiftDateString(dateStr: string, deltaDays: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   if (!y || !m || !d) return getTodayString();

@@ -90,16 +90,22 @@ export function ConfirmDialog({
       ref={dialogRef}
       aria-labelledby={titleId}
       {...({ closedby: 'any' } as Record<string, string>)}
-      className="no-print m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      className="no-print m-auto w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-2xl border border-rose-500/40 bg-white p-0 text-slate-900 shadow-2xl dark:border-rose-500/45 dark:bg-[#0b1426] dark:text-slate-100"
     >
-      <div className="flex items-start gap-3.5 border-b border-slate-100 p-5 dark:border-slate-800">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400">
+      {/* Top Signal Alert Strip */}
+      <div className="h-1 w-full bg-rose-600" aria-hidden="true" />
+
+      <div className="flex items-start gap-3.5 border-b border-slate-200 p-5 dark:border-slate-800">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400">
           <AlertTriangle className="h-5 w-5" aria-hidden="true" />
         </div>
         <div>
+          <span className="font-mono-num text-[10px] font-bold tracking-widest text-rose-600 uppercase dark:text-rose-400">
+            OCC SAFETY CONFIRMATION
+          </span>
           <h1
             id={titleId}
-            className="text-lg font-bold tracking-tight text-slate-900 dark:text-white"
+            className="mt-0.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white"
           >
             {title}
           </h1>
@@ -111,13 +117,13 @@ export function ConfirmDialog({
 
       <form
         method="dialog"
-        className="flex justify-end gap-2.5 bg-slate-50 px-5 py-3.5 dark:bg-slate-950/60"
+        className="flex justify-end gap-2.5 bg-slate-50 px-5 py-3.5 dark:bg-[#070e1c]"
       >
         <button
           type="submit"
           value="cancel"
           autoFocus
-          className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+          className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
         >
           {cancelLabel}
         </button>

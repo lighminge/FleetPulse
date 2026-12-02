@@ -298,22 +298,25 @@ export function DispatchSchedulePage() {
   return (
     <div className="space-y-4">
       {/* 操作引導提示列 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 px-4 py-3 text-sm text-indigo-900 dark:border-indigo-500/30 dark:bg-indigo-950/30 dark:text-indigo-200">
+      <div className="occ-panel relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-2xl px-4 py-3.5 text-sm">
+        <div className="absolute inset-x-0 top-0 h-1 bg-blue-600" aria-hidden="true" />
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
-            <CalendarClock className="h-4 w-4" aria-hidden="true" />
+          <span className="occ-line-badge h-7 w-9 shrink-0 bg-blue-600 text-[11px] text-white dark:bg-blue-500">
+            L2
           </span>
           <div>
-            <span className="font-bold">點選月曆日期即可登記派車</span>
-            <span className="ml-2 hidden text-xs text-indigo-700/80 sm:inline dark:text-indigo-300/80">
-              — 先選擇日期再填寫司機、車輛、時間與目的地；點擊既有排程卡片可立即修改
+            <span className="font-bold text-slate-900 dark:text-white">
+              點選月曆日期即可登記閉塞時段派車
+            </span>
+            <span className="ml-2 hidden text-xs text-slate-500 sm:inline dark:text-slate-400">
+              — 自動檢核同車輛時段衝突；點擊既有車次方塊可立即修改
             </span>
           </div>
         </div>
         <button
           type="button"
           onClick={() => openCreateModalForDate(todayStr)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-blue-700 cursor-pointer"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           登記今日派車
@@ -321,8 +324,8 @@ export function DispatchSchedulePage() {
       </div>
 
       {/* 互動月曆主區塊 */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-4 py-3.5 sm:flex-row sm:items-center sm:px-6 dark:border-slate-800 dark:bg-slate-900/80">
+      <section className="occ-panel overflow-hidden rounded-2xl">
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3.5 sm:flex-row sm:items-center sm:px-6 dark:border-slate-800 dark:bg-[#091224]">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -582,9 +585,10 @@ export function DispatchSchedulePage() {
         ref={modalRef}
         aria-labelledby={modalTitleId}
         {...({ closedby: 'any' } as Record<string, string>)}
-        className="no-print m-auto w-[calc(100%-2rem)] max-w-xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-2xl border border-cyan-500/35 bg-white p-0 text-slate-900 shadow-2xl dark:border-cyan-500/40 dark:bg-[#0b1426] dark:text-slate-100"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="h-1 w-full bg-blue-600" aria-hidden="true" />
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-[#08101f]">
           <div className="flex items-start gap-3">
             <div
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${

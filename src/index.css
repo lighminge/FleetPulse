@@ -11,15 +11,167 @@
   }
 }
 
+/* ==================== 捷運行控中心 (MRT OCC) 設計系統 Tokens ==================== */
 :root {
   color-scheme: light dark;
   font-family: 'Inter', 'Noto Sans TC', system-ui, -apple-system, sans-serif;
+
+  /* 原始亮色 / 暗色色票（保留獨立變數以利 fallback 與對比控管） */
+  --occ-bg-light: #edf2f7;
+  --occ-bg-dark: #060b14;
+  --occ-surface-light: #ffffff;
+  --occ-surface-dark: #0c1424;
+  --occ-surface-elevated-light: #f8fafc;
+  --occ-surface-elevated-dark: #111d33;
+  --occ-border-light: #cbd5e1;
+  --occ-border-dark: #1e2f4d;
+  --occ-text-light: #0f172a;
+  --occ-text-dark: #e2e8f0;
+  --occ-grid-dot-light: rgba(15, 23, 42, 0.065);
+  --occ-grid-dot-dark: rgba(56, 189, 248, 0.085);
+  --occ-accent-light: #0284c7;
+  --occ-accent-dark: #22d3ee;
+
+  /* 捲軸顏色（確保對比度 >= 3:1） */
+  --scrollbar-track-light: #e2e8f0;
+  --scrollbar-track-dark: #0b1322;
+  --scrollbar-thumb-light: #475569;
+  --scrollbar-thumb-dark: #38bdf8;
+
+  /* 基礎 fallback 預設值 */
+  --occ-bg: var(--occ-bg-light);
+  --occ-surface: var(--occ-surface-light);
+  --occ-surface-elevated: var(--occ-surface-elevated-light);
+  --occ-border: var(--occ-border-light);
+  --occ-text: var(--occ-text-light);
+  --occ-grid-dot: var(--occ-grid-dot-light);
+  --occ-accent: var(--occ-accent-light);
+  --scrollbar-track: var(--scrollbar-track-light);
+  --scrollbar-thumb: var(--scrollbar-thumb-light);
+
+  @media (prefers-color-scheme: dark) {
+    --occ-bg: var(--occ-bg-dark);
+    --occ-surface: var(--occ-surface-dark);
+    --occ-surface-elevated: var(--occ-surface-elevated-dark);
+    --occ-border: var(--occ-border-dark);
+    --occ-text: var(--occ-text-dark);
+    --occ-grid-dot: var(--occ-grid-dot-dark);
+    --occ-accent: var(--occ-accent-dark);
+    --scrollbar-track: var(--scrollbar-track-dark);
+    --scrollbar-thumb: var(--scrollbar-thumb-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --occ-bg: light-dark(var(--occ-bg-light), var(--occ-bg-dark));
+    --occ-surface: light-dark(var(--occ-surface-light), var(--occ-surface-dark));
+    --occ-surface-elevated: light-dark(
+      var(--occ-surface-elevated-light),
+      var(--occ-surface-elevated-dark)
+    );
+    --occ-border: light-dark(var(--occ-border-light), var(--occ-border-dark));
+    --occ-text: light-dark(var(--occ-text-light), var(--occ-text-dark));
+    --occ-grid-dot: light-dark(var(--occ-grid-dot-light), var(--occ-grid-dot-dark));
+    --occ-accent: light-dark(var(--occ-accent-light), var(--occ-accent-dark));
+    --scrollbar-track: light-dark(
+      var(--scrollbar-track-light),
+      var(--scrollbar-track-dark)
+    );
+    --scrollbar-thumb: light-dark(
+      var(--scrollbar-thumb-light),
+      var(--scrollbar-thumb-dark)
+    );
+  }
 
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;
   }
   &:has(> head > meta[name="color-scheme"][content="light"]) {
     color-scheme: light;
+  }
+}
+
+html {
+  accent-color: var(--occ-accent);
+}
+
+/* 行控中心背景微格線畫布（模擬 OCC 大型行控顯示牆） */
+.occ-canvas {
+  background-color: var(--occ-bg);
+  color: var(--occ-text);
+  background-image:
+    radial-gradient(circle at 1px 1px, var(--occ-grid-dot) 1px, transparent 0);
+  background-size: 24px 24px;
+}
+
+/* 行控儀表板機箱面板 */
+.occ-panel {
+  background-color: var(--occ-surface);
+  border: 1px solid var(--occ-border);
+  box-shadow:
+    0 1px 2px rgba(2, 6, 23, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* 行控中心微光主面板（用於頂部行控模擬軌道盤） */
+.occ-mimic-board {
+  background: linear-gradient(160deg, #071121 0%, #0b1930 55%, #081326 100%);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  box-shadow:
+    0 12px 32px -12px rgba(2, 6, 23, 0.55),
+    inset 0 1px 0 rgba(103, 232, 249, 0.14);
+  background-image:
+    linear-gradient(rgba(56, 189, 248, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.045) 1px, transparent 1px),
+    linear-gradient(160deg, #071121 0%, #0b1930 55%, #081326 100%);
+  background-size: 28px 28px, 28px 28px, 100% 100%;
+  color: #e2e8f0;
+}
+
+/* 行控中心電子鐘 / 數據凹槽視窗 */
+.occ-readout {
+  background-color: var(--occ-surface-elevated);
+  border: 1px solid var(--occ-border);
+  box-shadow: inset 0 1px 3px rgba(2, 6, 23, 0.12);
+}
+
+/* 捷運路線編碼徽章（仿台北捷運路線方塊標誌） */
+.occ-line-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', 'Inter', ui-monospace, monospace;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  border-radius: 0.45rem;
+}
+
+/* 行控車牌 / 列車編組銘牌 */
+.occ-plate-tag {
+  font-family: 'JetBrains Mono', 'Inter', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+/* 狀態 LED 燈號呼吸動畫 */
+@keyframes occ-beacon-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+}
+
+.occ-beacon {
+  animation: occ-beacon-pulse 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .occ-beacon {
+    animation: none;
   }
 }
 
@@ -35,8 +187,8 @@ dialog:modal {
 }
 
 dialog::backdrop {
-  background: rgba(15, 23, 42, 0.55);
-  backdrop-filter: blur(4px);
+  background: rgba(4, 10, 22, 0.72);
+  backdrop-filter: blur(6px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -60,6 +212,19 @@ dialog::backdrop {
   z-index: 10;
 }
 
+.fleet-table thead tr {
+  background-color: var(--occ-surface-elevated);
+  border-bottom: 1px solid var(--occ-border);
+}
+
+.fleet-table thead th {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border-bottom: 2px solid var(--occ-border);
+}
+
 @container (width < 640px) {
   .fleet-table-responsive,
   .fleet-table-responsive thead,
@@ -77,9 +242,9 @@ dialog::backdrop {
   .fleet-table-responsive tbody tr {
     margin-block-end: 0.75rem;
     border-radius: 0.75rem;
-    border: 1px solid light-dark(#e2e8f0, #1e293b);
+    border: 1px solid var(--occ-border);
     padding: 0.75rem;
-    background: light-dark(#ffffff, #0f172a);
+    background: var(--occ-surface);
   }
 
   .fleet-table-responsive tbody td,
@@ -98,7 +263,7 @@ dialog::backdrop {
     content: attr(data-label);
     font-weight: 600;
     font-size: 0.75rem;
-    color: light-dark(#64748b, #94a3b8);
+    color: light-dark(#475569, #94a3b8);
     text-align: left;
     flex-shrink: 0;
   }
@@ -132,27 +297,62 @@ dialog::backdrop {
   display: inline-flex;
 }
 
-/* 微調捲軸 */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+/* 標準捲軸樣式 + WebKit 舊版降級（遵循 customize-scrollbar-color-and-thickness 規範） */
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
+
+@supports not (scrollbar-color: auto) {
+  .custom-scrollbar {
+    scrollbar-width: auto;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
 }
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: light-dark(rgba(100, 116, 139, 0.28), rgba(148, 163, 184, 0.25));
-  border-radius: 9999px;
+
+/* 隱藏行動端底部導覽橫向捲軸 */
+.no-scrollbar {
+  scrollbar-width: none;
 }
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: light-dark(rgba(100, 116, 139, 0.48), rgba(148, 163, 184, 0.45));
+
+@supports not (scrollbar-width: none) {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Forced Colors Mode（Windows 高對比模式）無障礙安全降級 */
+@media (forced-colors: active) {
+  .occ-panel,
+  .occ-mimic-board,
+  .occ-readout,
+  .occ-line-badge {
+    border: 1px solid ButtonBorder;
+  }
+
+  .occ-beacon {
+    outline: 2px solid Highlight;
+  }
 }
 
 .grecaptcha-badge {
   z-index: 40 !important;
 }
 
-/* 專屬 A4 派車單黑白極簡列印樣式 */
+/* 專屬 A4 派車單黑白極簡列印樣式（完整保留不受行控暗色風格干擾） */
 @media print {
   @page {
     size: A4 portrait;
@@ -160,10 +360,12 @@ dialog::backdrop {
   }
 
   html,
-  body {
+  body,
+  .occ-canvas {
     height: auto !important;
     overflow: visible !important;
     background: #ffffff !important;
+    background-image: none !important;
     color: #000000 !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;

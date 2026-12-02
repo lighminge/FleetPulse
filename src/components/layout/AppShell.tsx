@@ -1,7 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
-  Activity,
   BarChart3,
   Building2,
   CalendarClock,
@@ -9,106 +8,149 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  Clock,
   LayoutDashboard,
+  Loader2,
   Printer,
+  Radio,
   Users,
   Wifi,
   WifiOff,
-  Loader2,
 } from 'lucide-react';
 import { useFleetStore } from '../../store/useFleetStore';
-import { formatClockString } from '../../lib/dateUtils';
+import {
+  formatClockParts,
+  getDispatchLiveStatus,
+  getTodayString,
+} from '../../lib/dateUtils';
 import { ThemeToggle } from '../ui/ThemeToggle';
 
 interface NavItem {
   to: string;
+  lineCode: string;
   label: string;
   shortLabel: string;
   subtitle: string;
   icon: typeof LayoutDashboard;
-  accent: string;
+  badgeBg: string;
+  activeRing: string;
+  barColor: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
   {
     to: '/',
-    label: '儀表板',
-    shortLabel: '儀表板',
-    subtitle: '今日車隊調度 KPI 與模組快速入口',
+    lineCode: 'OCC',
+    label: '行控儀表板',
+    shortLabel: '行控',
+    subtitle: '車隊即時運行軌道模擬盤、營運 KPI 與路線總控入口',
     icon: LayoutDashboard,
-    accent: 'text-blue-600 dark:text-blue-400',
+    badgeBg: 'bg-cyan-600 text-white dark:bg-cyan-500 dark:text-slate-950',
+    activeRing:
+      'bg-cyan-50/90 text-cyan-900 ring-1 ring-cyan-500/30 dark:bg-cyan-500/15 dark:text-cyan-200 dark:ring-cyan-400/35',
+    barColor: 'bg-cyan-500',
   },
   {
     to: '/daily',
+    lineCode: 'L1',
     label: '單日派車單',
     shortLabel: '派車單',
-    subtitle: '當日任務追蹤、A4 列印與司機快速加油',
+    subtitle: '當日車次執行追蹤、抵達回報、司機加油與 A4 列印',
     icon: Printer,
-    accent: 'text-amber-600 dark:text-amber-400',
+    badgeBg: 'bg-amber-600 text-white dark:bg-amber-500 dark:text-slate-950',
+    activeRing:
+      'bg-amber-50/90 text-amber-900 ring-1 ring-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200 dark:ring-amber-400/35',
+    barColor: 'bg-amber-500',
   },
   {
     to: '/dispatch',
+    lineCode: 'L2',
     label: '派車排程',
     shortLabel: '排程',
-    subtitle: '月曆排班、車輛時段衝突自動偵測',
+    subtitle: '月曆閉塞區間排班、同車時段衝突即時偵測',
     icon: CalendarClock,
-    accent: 'text-indigo-600 dark:text-indigo-400',
+    badgeBg: 'bg-blue-600 text-white dark:bg-blue-500 dark:text-white',
+    activeRing:
+      'bg-blue-50/90 text-blue-900 ring-1 ring-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200 dark:ring-blue-400/35',
+    barColor: 'bg-blue-500',
   },
   {
     to: '/dispatches',
+    lineCode: 'L3',
     label: '派車單管理',
     shortLabel: '管理',
-    subtitle: '派車單清單查詢、日期區間篩選與抵達時間編輯',
+    subtitle: '全域派車紀錄查詢、日期區間篩選與抵達時間校時',
     icon: ClipboardList,
-    accent: 'text-violet-600 dark:text-violet-400',
+    badgeBg: 'bg-violet-600 text-white dark:bg-violet-500 dark:text-white',
+    activeRing:
+      'bg-violet-50/90 text-violet-900 ring-1 ring-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200 dark:ring-violet-400/35',
+    barColor: 'bg-violet-500',
   },
   {
     to: '/vehicles',
+    lineCode: 'L4',
     label: '車輛資料',
     shortLabel: '車輛',
-    subtitle: '車籍檔案、加油紀錄、保養報價與 Excel 匯出',
+    subtitle: '車隊編組檔案、加油紀錄、保養報價與 Excel 匯出',
     icon: Car,
-    accent: 'text-sky-600 dark:text-sky-400',
+    badgeBg: 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950',
+    activeRing:
+      'bg-sky-50/90 text-sky-900 ring-1 ring-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200 dark:ring-sky-400/35',
+    barColor: 'bg-sky-500',
   },
   {
     to: '/statistics',
+    lineCode: 'L5',
     label: '統計作業',
     shortLabel: '統計',
-    subtitle: '加油支出、保養項目與目的地廠商多維度統計圖表',
+    subtitle: '油料能耗、維保項目與沿線站點廠商多維度營運分析',
     icon: BarChart3,
-    accent: 'text-emerald-600 dark:text-emerald-400',
+    badgeBg: 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950',
+    activeRing:
+      'bg-emerald-50/90 text-emerald-900 ring-1 ring-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200 dark:ring-emerald-400/35',
+    barColor: 'bg-emerald-500',
   },
   {
     to: '/drivers',
+    lineCode: 'L6',
     label: '司機人事',
     shortLabel: '司機',
-    subtitle: '部門人員檔案、代理人與執照健康管理',
+    subtitle: '部門司機員編制、職務代理人與執照健康管理',
     icon: Users,
-    accent: 'text-teal-600 dark:text-teal-400',
+    badgeBg: 'bg-teal-600 text-white dark:bg-teal-500 dark:text-slate-950',
+    activeRing:
+      'bg-teal-50/90 text-teal-900 ring-1 ring-teal-500/30 dark:bg-teal-500/15 dark:text-teal-200 dark:ring-teal-400/35',
+    barColor: 'bg-teal-500',
   },
   {
     to: '/vendors',
+    lineCode: 'L7',
     label: '廠商管理',
     shortLabel: '廠商',
-    subtitle: '配合廠商聯絡資料、統編與目的地建檔',
+    subtitle: '沿線站點配合廠商窗口、統編與配送座標建檔',
     icon: Building2,
-    accent: 'text-orange-600 dark:text-orange-400',
+    badgeBg: 'bg-orange-600 text-white dark:bg-orange-500 dark:text-slate-950',
+    activeRing:
+      'bg-orange-50/90 text-orange-900 ring-1 ring-orange-500/30 dark:bg-orange-500/15 dark:text-orange-200 dark:ring-orange-400/35',
+    barColor: 'bg-orange-500',
   },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
-  const [clock, setClock] = useState(() => formatClockString(new Date()));
+  const [now, setNow] = useState(() => new Date());
   const connectionStatus = useFleetStore((s) => s.connectionStatus);
+  const vehicles = useFleetStore((s) => s.vehicles);
+  const dispatches = useFleetStore((s) => s.dispatches);
   const location = useLocation();
 
   useEffect(() => {
     const id = setInterval(() => {
-      setClock(formatClockString(new Date()));
+      setNow(new Date());
     }, 1000);
     return () => clearInterval(id);
   }, []);
+
+  const clock = formatClockParts(now);
 
   const currentNav =
     NAV_ITEMS.find((item) =>
@@ -118,54 +160,119 @@ export function AppShell({ children }: { children: ReactNode }) {
           location.pathname.startsWith(`${item.to}/`)
     ) ?? NAV_ITEMS[0];
 
+  const todayStr = getTodayString();
+
+  const liveTelemetry = useMemo(() => {
+    const todayTrips = dispatches.filter((d) => d.date === todayStr);
+    let active = 0;
+    let upcoming = 0;
+    let arrived = 0;
+    for (const d of todayTrips) {
+      if (d.arrivedAt) {
+        arrived++;
+      } else {
+        const st = getDispatchLiveStatus(d.date, d.startTime, d.endTime, now);
+        if (st === 'active') active++;
+        else if (st === 'upcoming') upcoming++;
+      }
+    }
+    const activeVehicles = vehicles.filter((v) => v.isScrapped !== '是').length;
+    return {
+      totalToday: todayTrips.length,
+      active,
+      upcoming,
+      arrived,
+      activeVehicles,
+      totalVehicles: vehicles.length,
+    };
+  }, [dispatches, vehicles, todayStr, now]);
+
   const renderSyncBadge = (compact = false) => {
     if (connectionStatus === 'online') {
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+        <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-300">
+          <span
+            className="occ-beacon h-2 w-2 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
+            aria-hidden="true"
+          />
           <Wifi className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {!compact && <span>雲端即時同步</span>}
+          {!compact && (
+            <span className="font-mono-num tracking-tight">
+              ONLINE · 雲端同步
+            </span>
+          )}
         </span>
       );
     }
     if (connectionStatus === 'offline') {
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+        <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-300">
           <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {!compact && <span>單機離線模式</span>}
+          {!compact && (
+            <span className="font-mono-num tracking-tight">
+              OFFLINE · 單機模式
+            </span>
+          )}
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-        {!compact && <span>建立安全連線...</span>}
+      <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
+        <Loader2
+          className="h-3.5 w-3.5 shrink-0 animate-spin"
+          aria-hidden="true"
+        />
+        {!compact && (
+          <span className="font-mono-num tracking-tight">SYNCING...</span>
+        )}
       </span>
     );
   };
 
   return (
-    <div className="flex min-h-dvh w-full bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      {/* Desktop Left Sidebar */}
+    <div className="flex min-h-dvh w-full">
+      {/* Desktop Left OCC Navigation Console */}
       <aside
-        className={`no-print sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-slate-200 bg-white transition-[width] duration-200 lg:flex dark:border-slate-800 dark:bg-slate-900/95 ${
-          collapsed ? 'w-[76px]' : 'w-64'
+        className={`no-print sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-slate-300/80 bg-white/95 transition-[width] duration-200 lg:flex dark:border-cyan-950/80 dark:bg-[#08101f]/95 ${
+          collapsed ? 'w-[78px]' : 'w-64'
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
+        {/* Top MRT Multi-Line Accent Strip */}
+        <div className="grid h-1 w-full grid-cols-7 shrink-0" aria-hidden="true">
+          <div className="bg-cyan-500" />
+          <div className="bg-amber-500" />
+          <div className="bg-blue-600" />
+          <div className="bg-violet-600" />
+          <div className="bg-sky-500" />
+          <div className="bg-emerald-500" />
+          <div className="bg-orange-500" />
+        </div>
+
+        {/* OCC Brand Header */}
+        <div className="flex h-16 items-center justify-between border-b border-slate-200/90 px-3.5 dark:border-slate-800/90">
           <NavLink
             to="/"
             className="flex items-center gap-2.5 overflow-hidden focus:outline-none"
           >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm shadow-blue-600/25">
-              <Activity className="h-5 w-5" aria-hidden="true" />
+            <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-400/40 bg-slate-950 text-cyan-400 shadow-sm shadow-cyan-500/20">
+              <Radio className="h-5 w-5" aria-hidden="true" />
+              <span
+                className="occ-beacon absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 bg-emerald-400"
+                aria-hidden="true"
+              />
             </div>
             {!collapsed && (
               <div className="min-w-0">
-                <div className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-white">
-                  FleetPulse
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-base font-bold tracking-tight text-slate-900 dark:text-white">
+                    FleetPulse
+                  </span>
+                  <span className="occ-line-badge bg-cyan-600 px-1.5 py-0.5 text-[10px] text-white dark:bg-cyan-500 dark:text-slate-950">
+                    OCC
+                  </span>
                 </div>
-                <div className="truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  企業派車指揮中心
+                <div className="truncate text-[11px] font-semibold tracking-wide text-slate-500 dark:text-cyan-300/75">
+                  捷運行控調度中心
                 </div>
               </div>
             )}
@@ -173,8 +280,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
-            aria-label={collapsed ? '展開側邊導覽欄' : '收合側邊導覽欄'}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-transparent text-slate-400 transition hover:border-slate-200 hover:bg-slate-100 hover:text-slate-700 dark:hover:border-slate-700 dark:hover:bg-slate-800 dark:hover:text-cyan-300 cursor-pointer"
+            aria-label={collapsed ? '展開行控導覽欄' : '收合行控導覽欄'}
           >
             {collapsed ? (
               <ChevronRight className="h-4 w-4" />
@@ -184,7 +291,23 @@ export function AppShell({ children }: { children: ReactNode }) {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto p-3 custom-scrollbar">
+        {/* Navigation Section Header */}
+        {!collapsed && (
+          <div className="flex items-center justify-between px-4 pt-3.5 pb-1.5">
+            <span className="font-mono-num text-[10px] font-bold tracking-widest text-slate-400 uppercase dark:text-slate-500">
+              CONTROL LINES
+            </span>
+            <span className="font-mono-num text-[10px] font-semibold text-cyan-700 dark:text-cyan-400/80">
+              8 MODULES
+            </span>
+          </div>
+        )}
+
+        {/* MRT Line Navigation Links */}
+        <nav
+          aria-label="行控中心主導覽"
+          className="flex-1 space-y-1 overflow-y-auto px-2.5 py-2 custom-scrollbar"
+        >
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             return (
@@ -192,26 +315,45 @@ export function AppShell({ children }: { children: ReactNode }) {
                 key={item.to}
                 to={item.to}
                 end={item.to === '/'}
-                title={collapsed ? item.label : undefined}
+                title={
+                  collapsed ? `${item.lineCode} ${item.label}` : undefined
+                }
                 className={({ isActive }) =>
-                  `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                  `group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-sm font-semibold transition ${
                     isActive
-                      ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-600/15 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-400/20'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
-                  } ${collapsed ? 'justify-center px-2' : ''}`
+                      ? item.activeRing
+                      : 'text-slate-600 hover:bg-slate-100/90 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white'
+                  } ${collapsed ? 'justify-center px-1.5' : ''}`
                 }
               >
                 {({ isActive }) => (
                   <>
-                    <Icon
-                      className={`h-5 w-5 shrink-0 transition ${
-                        isActive
-                          ? 'text-blue-600 dark:text-blue-400'
-                          : `${item.accent} opacity-85 group-hover:opacity-100`
-                      }`}
-                      aria-hidden="true"
-                    />
-                    {!collapsed && <span className="truncate">{item.label}</span>}
+                    {isActive && (
+                      <span
+                        className={`absolute top-2 bottom-2 left-0 w-1 rounded-r-full ${item.barColor}`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span
+                      className={`occ-line-badge h-6 shrink-0 text-[10px] shadow-xs ${
+                        item.badgeBg
+                      } ${collapsed ? 'w-9' : 'w-9'}`}
+                    >
+                      {item.lineCode}
+                    </span>
+                    {!collapsed && (
+                      <>
+                        <span className="flex-1 truncate">{item.label}</span>
+                        <Icon
+                          className={`h-4 w-4 shrink-0 transition ${
+                            isActive
+                              ? 'opacity-100'
+                              : 'opacity-45 group-hover:opacity-85'
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </>
+                    )}
                   </>
                 )}
               </NavLink>
@@ -219,55 +361,170 @@ export function AppShell({ children }: { children: ReactNode }) {
           })}
         </nav>
 
-        <div className="border-t border-slate-200 p-3 dark:border-slate-800">
-          <div className={collapsed ? 'flex justify-center' : ''}>
-            {renderSyncBadge(collapsed)}
-          </div>
+        {/* Bottom OCC Telemetry Module */}
+        <div className="border-t border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-800/90 dark:bg-[#060c18]">
+          {!collapsed ? (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                {renderSyncBadge(false)}
+              </div>
+              <div className="occ-readout grid grid-cols-2 gap-2 rounded-xl px-2.5 py-2 text-[11px]">
+                <div>
+                  <span className="block text-[10px] font-semibold text-slate-400">
+                    今日車次
+                  </span>
+                  <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-cyan-300">
+                    {liveTelemetry.totalToday}
+                    <span className="ml-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                      趟
+                    </span>
+                  </span>
+                </div>
+                <div className="border-l border-slate-200 pl-2 dark:border-slate-700/80">
+                  <span className="block text-[10px] font-semibold text-slate-400">
+                    服役編組
+                  </span>
+                  <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-emerald-300">
+                    {liveTelemetry.activeVehicles}
+                    <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                      /{liveTelemetry.totalVehicles}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-center">{renderSyncBadge(true)}</div>
+          )}
         </div>
       </aside>
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Status Header */}
-        <header className="no-print sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-md lg:px-6 dark:border-slate-800 dark:bg-slate-900/90">
-          <div className="flex min-w-0 items-center gap-3">
-            <NavLink
-              to="/"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white lg:hidden"
-              aria-label="FleetPulse 首頁"
-            >
-              <Activity className="h-4 w-4" aria-hidden="true" />
-            </NavLink>
-            <div className="min-w-0">
-              <h1 className="truncate text-base font-bold tracking-tight text-slate-900 sm:text-lg dark:text-white">
-                {currentNav.label}
-              </h1>
-              <p className="hidden truncate text-xs text-slate-500 sm:block dark:text-slate-400">
-                {currentNav.subtitle}
-              </p>
+        {/* Top OCC Master Header */}
+        <header className="no-print sticky top-0 z-30 border-b border-slate-300/80 bg-white/92 backdrop-blur-md dark:border-cyan-950/90 dark:bg-[#091224]/92">
+          <div className="flex h-16 items-center justify-between gap-3 px-4 lg:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <NavLink
+                to="/"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-cyan-400/40 bg-slate-950 text-cyan-400 lg:hidden"
+                aria-label="FleetPulse OCC 首頁"
+              >
+                <Radio className="h-4 w-4" aria-hidden="true" />
+              </NavLink>
+              <span
+                className={`occ-line-badge hidden h-7 px-2.5 text-xs shadow-xs sm:inline-flex ${currentNav.badgeBg}`}
+              >
+                {currentNav.lineCode}
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h1 className="truncate text-base font-bold tracking-tight text-slate-900 sm:text-lg dark:text-white">
+                    {currentNav.label}
+                  </h1>
+                  <span className="font-mono-num hidden rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-slate-500 xl:inline-block dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-cyan-300/80">
+                    OCC-SYS
+                  </span>
+                </div>
+                <p className="hidden truncate text-xs text-slate-500 sm:block dark:text-slate-400">
+                  {currentNav.subtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+              <div className="lg:hidden">{renderSyncBadge(true)}</div>
+
+              {/* OCC Master Digital Clock */}
+              <div
+                aria-label="行控中心標準時間"
+                className="occ-readout hidden items-center gap-2 rounded-xl px-3 py-1.5 sm:inline-flex"
+              >
+                <span className="font-mono-num text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {clock.date}
+                </span>
+                <span
+                  className="h-3.5 w-px bg-slate-300 dark:bg-slate-700"
+                  aria-hidden="true"
+                />
+                <span className="font-mono-num text-sm font-bold tracking-wider text-cyan-700 dark:text-cyan-300">
+                  {clock.time}
+                </span>
+              </div>
+
+              <ThemeToggle />
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <div className="lg:hidden">{renderSyncBadge(true)}</div>
-            <div className="hidden items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 sm:inline-flex dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
-              <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-              <span className="font-mono-num">{clock}</span>
+          {/* Slim OCC Operational Status Ribbon */}
+          <div className="hidden items-center justify-between border-t border-slate-200/80 bg-slate-100/80 px-6 py-1.5 text-[11px] font-semibold text-slate-600 md:flex dark:border-slate-800/90 dark:bg-[#060c18]/90 dark:text-slate-300">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    connectionStatus === 'offline'
+                      ? 'bg-amber-500'
+                      : 'occ-beacon bg-emerald-500 dark:bg-emerald-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="font-mono-num tracking-wide text-slate-700 dark:text-slate-200">
+                  {connectionStatus === 'offline'
+                    ? 'STANDBY · 本地備援運作中'
+                    : 'NORMAL · 全線調度運作正常'}
+                </span>
+              </span>
+              <span className="text-slate-300 dark:text-slate-700">|</span>
+              <span className="text-slate-500 dark:text-slate-400">
+                今日行駛中{' '}
+                <strong className="font-mono-num text-emerald-700 dark:text-emerald-400">
+                  {liveTelemetry.active}
+                </strong>
+              </span>
+              <span className="text-slate-500 dark:text-slate-400">
+                即將發車{' '}
+                <strong className="font-mono-num text-amber-700 dark:text-amber-400">
+                  {liveTelemetry.upcoming}
+                </strong>
+              </span>
+              <span className="text-slate-500 dark:text-slate-400">
+                已抵達{' '}
+                <strong className="font-mono-num text-cyan-700 dark:text-cyan-400">
+                  {liveTelemetry.arrived}
+                </strong>
+              </span>
             </div>
-            <ThemeToggle />
+
+            <div className="flex items-center gap-3 font-mono-num text-[11px]">
+              <span className="text-slate-500 dark:text-slate-400">
+                服役可用{' '}
+                <strong className="text-slate-800 dark:text-white">
+                  {liveTelemetry.activeVehicles}/{liveTelemetry.totalVehicles}
+                </strong>{' '}
+                輛
+              </span>
+              <span className="hidden items-center gap-1 lg:inline-flex" aria-hidden="true">
+                <span className="h-2 w-2 rounded-xs bg-cyan-500" />
+                <span className="h-2 w-2 rounded-xs bg-amber-500" />
+                <span className="h-2 w-2 rounded-xs bg-blue-500" />
+                <span className="h-2 w-2 rounded-xs bg-violet-500" />
+                <span className="h-2 w-2 rounded-xs bg-emerald-500" />
+                <span className="h-2 w-2 rounded-xs bg-orange-500" />
+              </span>
+            </div>
           </div>
         </header>
 
         {/* Page Outlet */}
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 pb-24 sm:px-6 lg:pb-10 print:p-0 print:max-w-none">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 pb-24 sm:px-6 lg:pb-10 print:max-w-none print:p-0">
           {children}
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom OCC Navigation */}
       <nav
         aria-label="行動端主導覽"
-        className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+        className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-300/80 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden dark:border-cyan-950/90 dark:bg-[#08101f]/95"
       >
         <div className="flex items-center gap-0.5 overflow-x-auto py-1.5 no-scrollbar">
           {NAV_ITEMS.map((item) => {
@@ -278,9 +535,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 to={item.to}
                 end={item.to === '/'}
                 className={({ isActive }) =>
-                  `flex min-w-[54px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-medium transition ${
+                  `flex min-w-[58px] flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold transition ${
                     isActive
-                      ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+                      ? 'bg-cyan-50 text-cyan-800 ring-1 ring-cyan-500/30 dark:bg-cyan-500/15 dark:text-cyan-300 dark:ring-cyan-400/30'
                       : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                   }`
                 }

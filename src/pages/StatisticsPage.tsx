@@ -492,12 +492,17 @@ export function StatisticsPage() {
   return (
     <div className="space-y-5">
       {/* 1. 頂部統計模式分頁 + 視圖（清單/圖表）切換 */}
-      <section className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:flex-row lg:items-center dark:border-slate-800 dark:bg-slate-900">
-        <div
-          role="tablist"
-          aria-label="統計作業類別"
-          className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-950"
-        >
+      <section className="occ-panel relative flex flex-col justify-between gap-3 overflow-hidden rounded-2xl p-4 lg:flex-row lg:items-center">
+        <div className="absolute inset-x-0 top-0 h-1 bg-emerald-500" aria-hidden="true" />
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="occ-line-badge hidden h-7 w-9 shrink-0 bg-emerald-600 text-[11px] text-white sm:inline-flex dark:bg-emerald-500 dark:text-slate-950">
+            L5
+          </span>
+          <div
+            role="tablist"
+            aria-label="統計作業類別"
+            className="grid flex-1 grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:flex-initial dark:border-slate-700 dark:bg-slate-950"
+          >
           {[
             {
               key: 'fuel' as const,
@@ -541,6 +546,7 @@ export function StatisticsPage() {
               </button>
             );
           })}
+          </div>
         </div>
 
         {/* 清單 / 圖表 顯示切換 */}
@@ -580,7 +586,7 @@ export function StatisticsPage() {
       </section>
 
       {/* 2. 日期區間與篩選條件列 */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-800 dark:bg-slate-900">
+      <section className="occ-panel rounded-2xl p-4 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
             <CalendarRange
@@ -734,7 +740,8 @@ export function StatisticsPage() {
           aria-label="加油支出統計摘要"
           className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
         >
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-cyan-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               加油總支出
             </span>
@@ -746,7 +753,8 @@ export function StatisticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-sky-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               加油總公升數
             </span>
@@ -760,7 +768,8 @@ export function StatisticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-slate-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               加油總筆數
             </span>
@@ -772,7 +781,8 @@ export function StatisticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-emerald-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               平均每公升油價
             </span>
@@ -792,7 +802,8 @@ export function StatisticsPage() {
           aria-label="保養支出統計摘要"
           className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
         >
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-amber-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               保養總支出
             </span>
@@ -804,7 +815,8 @@ export function StatisticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-slate-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               保養工單總數
             </span>
@@ -816,7 +828,8 @@ export function StatisticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-indigo-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               保養項目總計
             </span>
@@ -828,7 +841,8 @@ export function StatisticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-sky-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               平均單次保養花費
             </span>
@@ -847,7 +861,8 @@ export function StatisticsPage() {
           aria-label="目的地廠商統計摘要"
           className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
         >
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-orange-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               合作目的地廠商數
             </span>
@@ -859,7 +874,8 @@ export function StatisticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-slate-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               區間總派車趟次
             </span>
@@ -871,7 +887,8 @@ export function StatisticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-indigo-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               累計預計總時長
             </span>
@@ -883,7 +900,8 @@ export function StatisticsPage() {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-emerald-500" aria-hidden="true" />
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               已抵達目的地紀錄
             </span>
