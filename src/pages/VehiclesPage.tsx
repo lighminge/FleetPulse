@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  Car,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -11,10 +13,13 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  Gauge,
   PenTool,
   Plus,
   Save,
+  Search,
   Trash2,
+  Truck,
   Wrench,
   X,
 } from 'lucide-react';
@@ -23,9 +28,15 @@ import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { getCurrentMonthString } from '../lib/dateUtils';
 import { exportVehicleLogsExcel } from '../lib/excel';
-import type { FuelLog, MaintenanceItem, MaintenanceLog, Vehicle } from '../types/fleet';
+import type {
+  FuelLog,
+  MaintenanceItem,
+  MaintenanceLog,
+  Vehicle,
+} from '../types/fleet';
 
 type VehicleTab = 'reg' | 'fuel' | 'main';
+type StatusFilter = 'all' | 'active' | 'scrapped';
 
 const EMPTY_VEHICLE: Omit<Vehicle, 'id' | 'fuelLogs' | 'maintenanceLogs'> = {
   plate: '',
@@ -53,7 +64,12 @@ export function VehiclesPage() {
 
   const topRef = useRef<HTMLDivElement>(null);
 
-  const [selectedId, setSelectedId] = useState('');
+  // 卡片總覽篩選狀態
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+
+  // 選取單一車輛詳情狀態（null 表示顯示所有車輛卡片總覽）
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<VehicleTab>('reg');
   const [isEditingReg, setIsEditingReg] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -108,88 +124,88 @@ export function VehiclesPage() {
   } | null>(null);
 
   const selectedVehicle = useMemo(
-    () => vehicles.find((v) => v.id === selectedId),
+    () => (selectedId ? vehicles.find((v) => v.id === selectedId) : undefined),
     [vehicles, selectedId]
   );
 
-  // Auto-select first vehicle when data loads
-  useEffect(() => {
-    if (!isCreating && vehicles.length > 0) {
-      if (!selectedId || !vehicles.some((v) => v.id === selectedId)) {
-        setSelectedId(vehicles[0].id);
-      }
-    }
-  }, [vehicles, selectedId, isCreating]);
-
-  // Sync registration form and sub-tab defaults whenever selected vehicle changes
-  useEffect(() => {
-    if (isCreating) return;
-    if (!selectedVehicle) return;
-
-    setRegForm({
-      plate: selectedVehicle.plate || '',
-      type: selectedVehicle.type || '貨車',
-      brand: selectedVehicle.brand || '',
-      model: selectedVehicle.model || '',
-      purchaseDate: selectedVehicle.purchaseDate || '',
-      purchaseCost: selectedVehicle.purchaseCost ?? '',
-      fuelType: selectedVehicle.fuelType || '柴油',
-      totalMileage: selectedVehicle.totalMileage ?? '',
-      isScrapped: selectedVehicle.isScrapped || '否',
-      scrapDate: selectedVehicle.scrapDate || '',
-      notes: selectedVehicle.notes || '',
+  const filteredVehicles = useMemo(() => {
+    const q = searchKeyword.trim().toLowerCase();
+    return vehicles.filter((v) => {
+      if (statusFilter === 'active' && v.isScrapped === '是') return false;
+      if (statusFilter === 'scrapped' && v.isScrapped !== '是') return false;
+      if (!q) return true;
+      return (
+        (v.plate || '').toLowerCase().includes(q) ||
+        (v.brand || '').toLowerCase().includes(q) ||
+        (v.model || '').toLowerCase().includes(q) ||
+        (v.type || '').toLowerCase().includes(q)
+      );
     });
-    setIsEditingReg(false);
+  }, [vehicles, searchKeyword, statusFilter]);
 
+  const syncFormWithVehicle = (v: Vehicle) => {
+    setRegForm({
+      plate: v.plate || '',
+      type: v.type || '貨車',
+      brand: v.brand || '',
+      model: v.model || '',
+      purchaseDate: v.purchaseDate || '',
+      purchaseCost: v.purchaseCost ?? '',
+      fuelType: v.fuelType || '柴油',
+      totalMileage: v.totalMileage ?? '',
+      isScrapped: v.isScrapped || '否',
+      scrapDate: v.scrapDate || '',
+      notes: v.notes || '',
+    });
+  };
+
+  // 當外部資料更新（例如新增加油後更新總里程），非編輯狀態下同步更新表單
+  useEffect(() => {
+    if (isCreating || isEditingReg || !selectedVehicle) return;
+    syncFormWithVehicle(selectedVehicle);
+  }, [selectedVehicle, isCreating, isEditingReg]);
+
+  const openVehicleDetail = (v: Vehicle, tab: VehicleTab) => {
+    setIsCreating(false);
+    setSelectedId(v.id);
+    setActiveTab(tab);
+    setIsEditingReg(false);
+    syncFormWithVehicle(v);
+
+    const defaultMonth = getCurrentMonthString();
     setEditingFuelId(null);
     setFuelDate('');
     setFuelLiters('');
     setFuelCost('');
-    setFuelMileage(String(selectedVehicle.totalMileage ?? ''));
+    setFuelMileage(String(v.totalMileage ?? ''));
+    setFuelFilterMonth(defaultMonth);
+    setFuelExportStart(defaultMonth);
+    setFuelExportEnd(defaultMonth);
+    setFuelPage(1);
 
     setEditingMainId(null);
     setMainDate('');
     setMainPurpose('');
     setMainGarage('');
     setMainChangedParts('否');
-    setMainMileage(String(selectedVehicle.totalMileage ?? ''));
+    setMainMileage(String(v.totalMileage ?? ''));
     setMainSuggestion('');
     setMainItems([]);
     setNewItemName('');
     setNewItemPrice('');
     setIsEditingSubItem(false);
-  }, [selectedVehicle?.id, isCreating]);
-
-  // Keep readonly registration fields synced when external updates arrive (e.g. mileage updated by fuel log)
-  useEffect(() => {
-    if (isCreating || isEditingReg || !selectedVehicle) return;
-    setRegForm({
-      plate: selectedVehicle.plate || '',
-      type: selectedVehicle.type || '貨車',
-      brand: selectedVehicle.brand || '',
-      model: selectedVehicle.model || '',
-      purchaseDate: selectedVehicle.purchaseDate || '',
-      purchaseCost: selectedVehicle.purchaseCost ?? '',
-      fuelType: selectedVehicle.fuelType || '柴油',
-      totalMileage: selectedVehicle.totalMileage ?? '',
-      isScrapped: selectedVehicle.isScrapped || '否',
-      scrapDate: selectedVehicle.scrapDate || '',
-      notes: selectedVehicle.notes || '',
-    });
-  }, [selectedVehicle, isCreating, isEditingReg]);
-
-  const handleSelectVehicle = (vid: string) => {
-    setIsCreating(false);
-    setSelectedId(vid);
-    const defaultMonth = getCurrentMonthString();
-    setFuelFilterMonth(defaultMonth);
     setMainFilterMonth(defaultMonth);
-    setFuelExportStart(defaultMonth);
-    setFuelExportEnd(defaultMonth);
     setMainExportStart(defaultMonth);
     setMainExportEnd(defaultMonth);
-    setFuelPage(1);
     setMainPage(1);
+
+    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleBackToCards = () => {
+    setIsCreating(false);
+    setIsEditingReg(false);
+    setSelectedId(null);
   };
 
   const handleSwitchTab = (tab: VehicleTab) => {
@@ -201,6 +217,7 @@ export function VehiclesPage() {
   };
 
   const handleStartCreate = () => {
+    setSelectedId(null);
     setIsCreating(true);
     setIsEditingReg(true);
     setActiveTab('reg');
@@ -210,27 +227,13 @@ export function VehiclesPage() {
   const handleCancelCreate = () => {
     setIsCreating(false);
     setIsEditingReg(false);
-    if (vehicles.length > 0) {
-      setSelectedId(vehicles[0].id);
-    }
+    setSelectedId(null);
   };
 
   const handleCancelEditReg = () => {
     if (!selectedVehicle) return;
     setIsEditingReg(false);
-    setRegForm({
-      plate: selectedVehicle.plate || '',
-      type: selectedVehicle.type || '貨車',
-      brand: selectedVehicle.brand || '',
-      model: selectedVehicle.model || '',
-      purchaseDate: selectedVehicle.purchaseDate || '',
-      purchaseCost: selectedVehicle.purchaseCost ?? '',
-      fuelType: selectedVehicle.fuelType || '柴油',
-      totalMileage: selectedVehicle.totalMileage ?? '',
-      isScrapped: selectedVehicle.isScrapped || '否',
-      scrapDate: selectedVehicle.scrapDate || '',
-      notes: selectedVehicle.notes || '',
-    });
+    syncFormWithVehicle(selectedVehicle);
   };
 
   const handleSaveReg = async () => {
@@ -269,7 +272,9 @@ export function VehiclesPage() {
   // --- Fuel Logs Logic ---
   const filteredFuelLogs = useMemo(() => {
     const logs = [...(selectedVehicle?.fuelLogs || [])];
-    logs.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    logs.sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+    );
     if (!fuelFilterMonth) return logs;
     return logs.filter((l) => (l.date || '').startsWith(fuelFilterMonth));
   }, [selectedVehicle, fuelFilterMonth]);
@@ -352,7 +357,9 @@ export function VehiclesPage() {
   // --- Maintenance Logs Logic ---
   const filteredMainLogs = useMemo(() => {
     const logs = [...(selectedVehicle?.maintenanceLogs || [])];
-    logs.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    logs.sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+    );
     if (!mainFilterMonth) return logs;
     return logs.filter((l) => (l.date || '').startsWith(mainFilterMonth));
   }, [selectedVehicle, mainFilterMonth]);
@@ -509,45 +516,276 @@ export function VehiclesPage() {
       ? 'w-full cursor-default rounded-xl border border-slate-200 bg-slate-100/80 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-200'
       : 'w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
 
+  // ==================== 視圖 A：車輛卡片總覽 ====================
+  if (!selectedId && !isCreating) {
+    return (
+      <div ref={topRef} className="space-y-5">
+        {/* 頂部搜尋、狀態篩選與新增按鈕 */}
+        <section className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:px-6 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
+                <Car className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                車隊車輛總覽
+              </h2>
+              <span className="font-mono-num rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                共 {filteredVehicles.length} 輛
+              </span>
+            </div>
+
+            <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950">
+              {(
+                [
+                  { id: 'all', label: '全部' },
+                  { id: 'active', label: '服役中' },
+                  { id: 'scrapped', label: '已報廢' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setStatusFilter(item.id)}
+                  className={`rounded-lg px-3 py-1 transition cursor-pointer ${
+                    statusFilter === item.id
+                      ? 'bg-white text-sky-700 shadow-xs dark:bg-slate-800 dark:text-sky-400'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 sm:w-56 sm:flex-initial">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchKeyword}
+                onChange={(e) => setSearchKeyword(e.target.value)}
+                placeholder="搜尋車牌、廠牌或型號..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleStartCreate}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-blue-700 active:scale-[0.99] cursor-pointer"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              新增車輛
+            </button>
+          </div>
+        </section>
+
+        {/* 車輛卡片網格 */}
+        {filteredVehicles.length === 0 ? (
+          <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center dark:border-slate-700 dark:bg-slate-900">
+            <Car className="h-12 w-12 text-slate-300 dark:text-slate-700" aria-hidden="true" />
+            <p className="mt-3 text-sm font-semibold text-slate-600 dark:text-slate-300">
+              {vehicles.length === 0
+                ? '目前尚無車輛資料，請點擊右上方「新增車輛」建檔'
+                : '找不到符合搜尋條件的車輛'}
+            </p>
+          </section>
+        ) : (
+          <section
+            aria-label="車輛卡片清單"
+            className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+          >
+            {filteredVehicles.map((v) => {
+              const isScrapped = v.isScrapped === '是';
+              const fuelCount = (v.fuelLogs || []).length;
+              const mainCount = (v.maintenanceLogs || []).length;
+              const TypeIcon = v.type === '貨車' ? Truck : Car;
+
+              return (
+                <article
+                  key={v.id}
+                  className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-xs transition hover:shadow-md dark:bg-slate-900 ${
+                    isScrapped
+                      ? 'border-slate-200 opacity-80 dark:border-slate-800'
+                      : 'border-slate-200 hover:border-sky-300 dark:border-slate-800 dark:hover:border-sky-500/40'
+                  }`}
+                >
+                  <div>
+                    {/* 卡片標頭：車牌 + 類型 + 狀態 */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                            isScrapped
+                              ? 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
+                              : 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400'
+                          }`}
+                        >
+                          <TypeIcon className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-mono-num truncate text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+                            {v.plate}
+                          </h3>
+                          <p className="truncate text-xs font-medium text-slate-500 dark:text-slate-400">
+                            {v.brand || '未填廠牌'}
+                            {v.model ? ` · ${v.model}` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            isScrapped
+                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                              : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                          }`}
+                        >
+                          {isScrapped ? '已報廢' : '服役中'}
+                        </span>
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {v.type || '車輛'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* 核心數據條 */}
+                    <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                      <div className="flex items-center gap-2">
+                        <Gauge
+                          className="h-4 w-4 shrink-0 text-sky-500"
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <span className="block text-[10px] font-semibold text-slate-400">
+                            總里程數
+                          </span>
+                          <span className="font-mono-num block truncate text-xs font-bold text-slate-800 dark:text-slate-200">
+                            {Number(v.totalMileage || 0).toLocaleString()} km
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Droplets
+                          className="h-4 w-4 shrink-0 text-cyan-500"
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <span className="block text-[10px] font-semibold text-slate-400">
+                            使用油料
+                          </span>
+                          <span className="block truncate text-xs font-bold text-slate-800 dark:text-slate-200">
+                            {v.fuelType || '柴油'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 三個功能按鈕：車籍資料 / 加油紀錄 / 保養紀錄 */}
+                  <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => openVehicleDetail(v, 'reg')}
+                      className="flex flex-col items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-xs font-bold text-slate-700 transition hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:border-blue-500/60 dark:hover:bg-blue-500/15 dark:hover:text-blue-300 cursor-pointer"
+                    >
+                      <FileText className="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                      <span>車籍資料</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openVehicleDetail(v, 'fuel')}
+                      className="flex flex-col items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-xs font-bold text-slate-700 transition hover:border-cyan-400 hover:bg-cyan-50 hover:text-cyan-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:border-cyan-500/60 dark:hover:bg-cyan-500/15 dark:hover:text-cyan-300 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-1">
+                        <Droplets className="h-4 w-4 text-cyan-600 dark:text-cyan-400" aria-hidden="true" />
+                        {fuelCount > 0 && (
+                          <span className="font-mono-num rounded-full bg-cyan-100 px-1.5 text-[10px] font-bold text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-300">
+                            {fuelCount}
+                          </span>
+                        )}
+                      </div>
+                      <span>加油紀錄</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openVehicleDetail(v, 'main')}
+                      className="flex flex-col items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-xs font-bold text-slate-700 transition hover:border-amber-400 hover:bg-amber-50 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:border-amber-500/60 dark:hover:bg-amber-500/15 dark:hover:text-amber-300 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-1">
+                        <Wrench className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                        {mainCount > 0 && (
+                          <span className="font-mono-num rounded-full bg-amber-100 px-1.5 text-[10px] font-bold text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                            {mainCount}
+                          </span>
+                        )}
+                      </div>
+                      <span>保養紀錄</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        )}
+      </div>
+    );
+  }
+
+  // ==================== 視圖 B：單一車輛詳情（車籍 / 加油 / 保養） ====================
   return (
     <div ref={topRef} className="mx-auto max-w-6xl space-y-5">
-      {/* 頂部車輛選擇與控制列 */}
+      {/* 頂部返回與車輛操作列 */}
       <section className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:px-6 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-          <label
-            htmlFor="v-select"
-            className="shrink-0 text-base font-bold text-sky-700 dark:text-sky-400"
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleBackToCards}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
           >
-            車輛管理
-          </label>
-          <select
-            id="v-select"
-            value={isCreating ? '' : selectedId}
-            disabled={isCreating}
-            onChange={(e) => handleSelectVehicle(e.target.value)}
-            className="font-mono-num min-w-[220px] rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-          >
-            {isCreating && <option value="">（新增車輛建檔中...）</option>}
-            {vehicles.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.plate} ({v.brand})
-              </option>
-            ))}
-          </select>
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            返回車輛卡片
+          </button>
+
+          <div className="h-5 w-px bg-slate-200 dark:bg-slate-700" />
+
+          {isCreating ? (
+            <span className="text-base font-bold text-blue-600 dark:text-sky-400">
+              新增車輛建檔
+            </span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-num text-lg font-bold text-slate-900 dark:text-white">
+                {selectedVehicle?.plate}
+              </span>
+              <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                {selectedVehicle?.brand}
+                {selectedVehicle?.model ? ` ${selectedVehicle.model}` : ''}
+              </span>
+              <span className="rounded-md bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
+                {selectedVehicle?.fuelType || '柴油'}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {!isEditingReg && !isCreating && (
+          {!isEditingReg && !isCreating && activeTab === 'reg' && (
             <button
               type="button"
-              onClick={() => {
-                setActiveTab('reg');
-                setIsEditingReg(true);
-              }}
+              onClick={() => setIsEditingReg(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-700 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-500/25 cursor-pointer"
             >
               <Edit3 className="h-4 w-4" aria-hidden="true" />
-              修改
+              修改車籍
             </button>
           )}
 
@@ -573,7 +811,7 @@ export function VehiclesPage() {
             </button>
           )}
 
-          {isCreating ? (
+          {isCreating && (
             <button
               type="button"
               onClick={handleCancelCreate}
@@ -582,20 +820,11 @@ export function VehiclesPage() {
               <X className="h-4 w-4" aria-hidden="true" />
               取消新增
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleStartCreate}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              新增車輛
-            </button>
           )}
         </div>
       </section>
 
-      {/* 分頁標籤 */}
+      {/* 分頁快速切換（同車輛內無縫切換三個功能） */}
       <div
         role="tablist"
         aria-label="車輛管理分頁"
@@ -1127,10 +1356,7 @@ export function VehiclesPage() {
                         >
                           $ {Number(l.cost).toLocaleString()}
                         </td>
-                        <td
-                          data-label="操作"
-                          className="px-4 py-3 text-right"
-                        >
+                        <td data-label="操作" className="px-4 py-3 text-right">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1594,10 +1820,7 @@ export function VehiclesPage() {
                         >
                           {l.garage || '-'}
                         </td>
-                        <td
-                          data-label="換零件"
-                          className="px-3 py-3 text-center"
-                        >
+                        <td data-label="換零件" className="px-3 py-3 text-center">
                           <span
                             className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
                               l.changedParts === '是'
@@ -1648,10 +1871,7 @@ export function VehiclesPage() {
                         >
                           {l.suggestion || '-'}
                         </td>
-                        <td
-                          data-label="操作"
-                          className="px-3 py-3 text-right"
-                        >
+                        <td data-label="操作" className="px-3 py-3 text-right">
                           <button
                             type="button"
                             onClick={(e) => {

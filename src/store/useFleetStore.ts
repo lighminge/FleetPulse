@@ -121,7 +121,9 @@ interface FleetState {
   initSync: () => void;
   saveVehicle: (vehicle: Vehicle) => Promise<void>;
   saveDriver: (driver: Driver) => Promise<void>;
+  deleteDriver: (id: string) => Promise<void>;
   saveVendor: (vendor: Vendor) => Promise<void>;
+  deleteVendor: (id: string) => Promise<void>;
   saveDispatch: (dispatch: Dispatch) => Promise<void>;
   deleteDispatch: (id: string) => Promise<void>;
   saveFuelLog: (vehicleId: string, log: FuelLog, isNew: boolean) => Promise<void>;
@@ -281,8 +283,16 @@ export const useFleetStore = create<FleetState>((set, get) => {
       await upsertToCollection('drivers', driver);
     },
 
+    deleteDriver: async (id) => {
+      await removeFromCollection('drivers', id);
+    },
+
     saveVendor: async (vendor) => {
       await upsertToCollection('vendors', vendor);
+    },
+
+    deleteVendor: async (id) => {
+      await removeFromCollection('vendors', id);
     },
 
     saveDispatch: async (dispatch) => {
