@@ -88,6 +88,7 @@ export function HomePage() {
     let upcomingCount = 0;
     let completedCount = 0;
     let todayTotalHours = 0;
+    let todayDepartedCount = 0;
     let todayArrivedCount = 0;
     const todayVehicleIds = new Set<string>();
     const todayDriverIds = new Set<string>();
@@ -98,6 +99,7 @@ export function HomePage() {
       else if (status === 'upcoming') upcomingCount++;
       else if (status === 'completed') completedCount++;
       todayTotalHours += Number(d.hours) || 0;
+      if (d.departedAt) todayDepartedCount++;
       if (d.arrivedAt) todayArrivedCount++;
       if (d.vehicleId) todayVehicleIds.add(d.vehicleId);
       if (d.driverId) todayDriverIds.add(d.driverId);
@@ -142,6 +144,7 @@ export function HomePage() {
       upcomingCount,
       completedCount,
       todayTotalHours,
+      todayDepartedCount,
       todayArrivedCount,
       todayVehicleCount: todayVehicleIds.size,
       todayDriverCount: todayDriverIds.size,
@@ -416,6 +419,10 @@ export function HomePage() {
             {/* Signal Legend */}
             <div className="hidden items-center gap-3 rounded-lg border border-slate-700/80 bg-slate-900/75 px-3 py-1.5 text-[11px] font-semibold text-slate-300 xl:flex">
               <span className="inline-flex items-center gap-1.5">
+                <span className="occ-beacon h-2 w-2 rounded-full bg-blue-400" />
+                已發車
+              </span>
+              <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 行駛中
               </span>
@@ -603,23 +610,37 @@ export function HomePage() {
                             now
                           );
 
+                          const departedShort = formatShortTime(d.departedAt);
+                          const arrivedShort = formatShortTime(d.arrivedAt);
+
                           let blockStyle =
                             'border-slate-500/60 bg-slate-700/85 text-slate-100';
                           let dotStyle = 'bg-slate-400';
                           let statusLabel = '已結束';
+                          let inlineStatusBadge: string | null = null;
 
                           if (d.arrivedAt) {
                             blockStyle =
-                              'border-cyan-400/80 bg-cyan-600/85 text-white shadow-sm shadow-cyan-500/30';
+                              'border-cyan-400/90 bg-cyan-600/90 text-white shadow-sm shadow-cyan-500/35';
                             dotStyle = 'bg-cyan-200';
-                            statusLabel = `已抵達 ${formatShortTime(d.arrivedAt)}`;
-                          } else if (d.departedAt || status === 'active') {
+                            statusLabel = d.departedAt
+                              ? `已發車 ${departedShort} → 已抵達 ${arrivedShort}`
+                              : `已抵達 ${arrivedShort}`;
+                            inlineStatusBadge = d.departedAt
+                              ? `發${departedShort}→抵${arrivedShort}`
+                              : `抵${arrivedShort}`;
+                          } else if (d.departedAt) {
+                            blockStyle =
+                              'border-blue-400 bg-blue-600/95 text-white shadow-md shadow-blue-500/45 ring-1 ring-blue-300/60';
+                            dotStyle = 'occ-beacon bg-sky-200';
+                            statusLabel = `已發車 ${departedShort}`;
+                            inlineStatusBadge = `發車 ${departedShort}`;
+                          } else if (status === 'active') {
                             blockStyle =
                               'border-emerald-400/90 bg-emerald-600/90 text-white shadow-sm shadow-emerald-500/40';
                             dotStyle = 'occ-beacon bg-emerald-200';
-                            statusLabel = d.departedAt
-                              ? `已發車 ${formatShortTime(d.departedAt)}`
-                              : '行駛中';
+                            statusLabel = '行駛中';
+                            inlineStatusBadge = '行駛中';
                           } else if (status === 'upcoming') {
                             blockStyle =
                               'border-amber-400/80 bg-amber-600/85 text-white shadow-sm shadow-amber-500/30';
@@ -646,6 +667,11 @@ export function HomePage() {
                                 className={`h-2 w-2 shrink-0 rounded-full ${dotStyle}`}
                                 aria-hidden="true"
                               />
+                              {inlineStatusBadge && (
+                                <span className="font-mono-num shrink-0 rounded bg-slate-950/45 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
+                                  {inlineStatusBadge}
+                                </span>
+                              )}
                               <span className="truncate">
                                 {ven}
                                 <span className="ml-1 font-normal opacity-85">
@@ -665,7 +691,7 @@ export function HomePage() {
         </div>
 
         {/* Bottom Telemetry Summary Strip inside Mimic Board */}
-        <div className="grid grid-cols-2 gap-3 border-t border-cyan-500/20 bg-slate-950/60 px-5 py-3 text-xs sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 border-t border-cyan-500/20 bg-slate-950/60 px-5 py-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
           <div>
             <span className="font-mono-num block text-[10px] text-slate-400">
               TODAY TRIPS
@@ -702,7 +728,18 @@ export function HomePage() {
               <span className="text-[11px] font-normal text-slate-400">位值勤</span>
             </span>
           </div>
-          <div className="col-span-2 sm:col-span-1">
+          <div>
+            <span className="font-mono-num block text-[10px] text-slate-400">
+              DEPARTED 已發車
+            </span>
+            <span className="font-mono-num text-sm font-bold text-blue-300">
+              {kpi.todayDepartedCount}/{kpi.todayDispatches.length}
+              <span className="ml-1 text-[11px] font-normal text-slate-400">
+                趟
+              </span>
+            </span>
+          </div>
+          <div>
             <span className="font-mono-num block text-[10px] text-slate-400">
               ARRIVAL RATE
             </span>

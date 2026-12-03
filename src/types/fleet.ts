@@ -19,6 +19,8 @@ export interface DriverLeave {
   date: string;
   leaveType: LeaveType | string;
   period: LeavePeriod | string;
+  startTime?: string;
+  endTime?: string;
   hours?: string;
   deputy?: string;
   reason?: string;

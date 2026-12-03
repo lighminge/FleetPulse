@@ -11,6 +11,7 @@ import {
   Edit3,
   Filter,
   MapPinCheck,
+  Navigation,
   RotateCcw,
   Save,
   Trash2,
@@ -167,6 +168,9 @@ export function DispatchManagementPage() {
   const [editVendorId, setEditVendorId] = useState('');
   const [editStartHour, setEditStartHour] = useState('09');
   const [editEndHour, setEditEndHour] = useState('10');
+  const [departureParts, setDepartureParts] = useState<ArrivalParts>({
+    ...EMPTY_ARRIVAL_PARTS,
+  });
   const [arrivalParts, setArrivalParts] = useState<ArrivalParts>({
     ...EMPTY_ARRIVAL_PARTS,
   });
@@ -241,14 +245,17 @@ export function DispatchManagementPage() {
 
   const summary = useMemo(() => {
     let totalHours = 0;
+    let departedCount = 0;
     let arrivedCount = 0;
     for (const d of filteredDispatches) {
       totalHours += Number(d.hours) || 0;
+      if (d.departedAt) departedCount++;
       if (d.arrivedAt) arrivedCount++;
     }
     return {
       totalCount: filteredDispatches.length,
       totalHours,
+      departedCount,
       arrivedCount,
     };
   }, [filteredDispatches]);
@@ -287,20 +294,28 @@ export function DispatchManagementPage() {
     editEndHour,
   ]);
 
-  // 動態年份與當月天數選項
+  // 動態年份與當月天數選項（同時涵蓋發車時間與抵達時間）
   const arrivalYearOptions = useMemo(() => {
     const baseYear = new Date().getFullYear();
     const set = new Set<string>();
     for (let y = baseYear - 3; y <= baseYear + 2; y++) {
       set.add(String(y));
     }
+    if (departureParts.year) set.add(departureParts.year);
     if (arrivalParts.year) set.add(arrivalParts.year);
     if (editDate) {
       const y = editDate.slice(0, 4);
       if (/^\d{4}$/.test(y)) set.add(y);
     }
     return Array.from(set).sort();
-  }, [arrivalParts.year, editDate]);
+  }, [departureParts.year, arrivalParts.year, editDate]);
+
+  const departureDayOptions = useMemo(() => {
+    const maxDay = getDaysInMonth(departureParts.year, departureParts.month);
+    return Array.from({ length: maxDay }, (_, i) =>
+      String(i + 1).padStart(2, '0')
+    );
+  }, [departureParts.year, departureParts.month]);
 
   const arrivalDayOptions = useMemo(() => {
     const maxDay = getDaysInMonth(arrivalParts.year, arrivalParts.month);
@@ -308,6 +323,20 @@ export function DispatchManagementPage() {
       String(i + 1).padStart(2, '0')
     );
   }, [arrivalParts.year, arrivalParts.month]);
+
+  const updateDeparturePart = (key: keyof ArrivalParts, value: string) => {
+    setModalError(null);
+    setDepartureParts((prev) => {
+      const next = { ...prev, [key]: value };
+      if ((key === 'year' || key === 'month') && next.day) {
+        const maxDay = getDaysInMonth(next.year, next.month);
+        if (parseInt(next.day, 10) > maxDay) {
+          next.day = String(maxDay).padStart(2, '0');
+        }
+      }
+      return next;
+    });
+  };
 
   const updateArrivalPart = (key: keyof ArrivalParts, value: string) => {
     setModalError(null);
@@ -323,6 +352,15 @@ export function DispatchManagementPage() {
       return next;
     });
   };
+
+  const hasAnyDeparturePart = Boolean(
+    departureParts.year ||
+      departureParts.month ||
+      departureParts.day ||
+      departureParts.period ||
+      departureParts.hour12 ||
+      departureParts.minute
+  );
 
   const hasAnyArrivalPart = Boolean(
     arrivalParts.year ||
@@ -342,6 +380,7 @@ export function DispatchManagementPage() {
     setEditVendorId(d.vendorId || vendors[0]?.id || '');
     setEditStartHour((d.startTime || '09:00').split(':')[0]);
     setEditEndHour((d.endTime || '10:00').split(':')[0]);
+    setDepartureParts(parseArrivalParts(d.departedAt));
     setArrivalParts(parseArrivalParts(d.arrivedAt));
     setModalOpen(true);
   };
@@ -366,6 +405,14 @@ export function DispatchManagementPage() {
     }
     if (!editDate || !editDriverId || !editVehicleId || !editVendorId) {
       setModalError('請完整填寫派車日期、司機、車輛與目的地廠商。');
+      return;
+    }
+
+    const builtDeparture = buildArrivalString(departureParts);
+    if (builtDeparture === null) {
+      setModalError(
+        '請完整選取發車時間的「年、月、日、上下午、時、分」，或點擊「清除時間」。'
+      );
       return;
     }
 
@@ -399,6 +446,7 @@ export function DispatchManagementPage() {
       startTime: `${editStartHour}:00`,
       endTime: `${editEndHour}:00`,
       hours: editDurationHours.toFixed(1),
+      departedAt: builtDeparture,
       arrivedAt: builtArrival,
     };
 
@@ -448,6 +496,9 @@ export function DispatchManagementPage() {
 
   const inputClass =
     'w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100';
+
+  const departureSelectClass =
+    'font-mono-num w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 cursor-pointer';
 
   const arrivalSelectClass =
     'font-mono-num w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 cursor-pointer';
@@ -664,6 +715,14 @@ export function DispatchManagementPage() {
           </span>
           <span className="text-slate-300 dark:text-slate-700">|</span>
           <span>
+            已發車{' '}
+            <strong className="font-mono-num text-sm text-blue-600 dark:text-blue-400">
+              {summary.departedCount}
+            </strong>{' '}
+            / {summary.totalCount} 筆
+          </span>
+          <span className="text-slate-300 dark:text-slate-700">|</span>
+          <span>
             已抵達{' '}
             <strong className="font-mono-num text-sm text-emerald-600 dark:text-emerald-400">
               {summary.arrivedCount}
@@ -762,6 +821,7 @@ export function DispatchManagementPage() {
                 <th className="px-4 py-3 whitespace-nowrap">司機姓名</th>
                 <th className="px-4 py-3 whitespace-nowrap">使用車輛</th>
                 <th className="px-4 py-3 whitespace-nowrap">目的地（廠商）</th>
+                <th className="px-4 py-3 whitespace-nowrap">發車時間</th>
                 <th className="px-4 py-3 whitespace-nowrap">抵達目的地時間</th>
               </tr>
             </thead>
@@ -769,7 +829,7 @@ export function DispatchManagementPage() {
               {pagedDispatches.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     data-no-label="true"
                     className="py-12 text-center text-sm text-slate-500 dark:text-slate-400"
                   >
@@ -882,6 +942,26 @@ export function DispatchManagementPage() {
                         className="px-4 py-3 whitespace-nowrap font-medium text-slate-800 dark:text-slate-200"
                       >
                         {ven?.name || '未知廠商'}
+                      </td>
+
+                      <td
+                        data-label="發車時間"
+                        className="px-4 py-3 whitespace-nowrap"
+                      >
+                        {d.departedAt ? (
+                          <span className="font-mono-num inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300">
+                            <Navigation
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            {d.departedAt}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                            <Clock className="h-3 w-3" aria-hidden="true" />
+                            尚未發車
+                          </span>
+                        )}
                       </td>
 
                       <td
@@ -1117,6 +1197,184 @@ export function DispatchManagementPage() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* 發車時間：年、月、日 + 上下午 + 時、分 多欄位選取 */}
+            <div className="rounded-2xl border border-blue-200/80 bg-blue-50/40 p-3.5 sm:col-span-2 dark:border-blue-500/30 dark:bg-blue-950/20">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-blue-800 dark:text-blue-300">
+                  <Navigation className="h-4 w-4" aria-hidden="true" />
+                  發車時間（可修改發車時段）
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalError(null);
+                      setDepartureParts(
+                        parseArrivalParts(formatClockString(new Date()))
+                      );
+                    }}
+                    className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-blue-700 cursor-pointer"
+                  >
+                    帶入現在時間
+                  </button>
+                  {hasAnyDeparturePart && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalError(null);
+                        setDepartureParts({ ...EMPTY_ARRIVAL_PARTS });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      清除時間
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
+                <div>
+                  <label
+                    htmlFor="dm-departed-year"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    年
+                  </label>
+                  <select
+                    id="dm-departed-year"
+                    value={departureParts.year}
+                    onChange={(e) =>
+                      updateDeparturePart('year', e.target.value)
+                    }
+                    className={departureSelectClass}
+                  >
+                    <option value="">--</option>
+                    {arrivalYearOptions.map((y) => (
+                      <option key={y} value={y}>
+                        {y} 年
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-departed-month"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    月
+                  </label>
+                  <select
+                    id="dm-departed-month"
+                    value={departureParts.month}
+                    onChange={(e) =>
+                      updateDeparturePart('month', e.target.value)
+                    }
+                    className={departureSelectClass}
+                  >
+                    <option value="">--</option>
+                    {MONTH_OPTIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {parseInt(m, 10)} 月
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-departed-day"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    日
+                  </label>
+                  <select
+                    id="dm-departed-day"
+                    value={departureParts.day}
+                    onChange={(e) => updateDeparturePart('day', e.target.value)}
+                    className={departureSelectClass}
+                  >
+                    <option value="">--</option>
+                    {departureDayOptions.map((d) => (
+                      <option key={d} value={d}>
+                        {parseInt(d, 10)} 日
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-departed-period"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    上下午
+                  </label>
+                  <select
+                    id="dm-departed-period"
+                    value={departureParts.period}
+                    onChange={(e) =>
+                      updateDeparturePart('period', e.target.value)
+                    }
+                    className={departureSelectClass}
+                  >
+                    <option value="">--</option>
+                    <option value="AM">上午</option>
+                    <option value="PM">下午</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-departed-hour"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    時
+                  </label>
+                  <select
+                    id="dm-departed-hour"
+                    value={departureParts.hour12}
+                    onChange={(e) =>
+                      updateDeparturePart('hour12', e.target.value)
+                    }
+                    className={departureSelectClass}
+                  >
+                    <option value="">--</option>
+                    {HOUR_12_OPTIONS.map((h) => (
+                      <option key={h} value={h}>
+                        {h} 時
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-departed-minute"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    分
+                  </label>
+                  <select
+                    id="dm-departed-minute"
+                    value={departureParts.minute}
+                    onChange={(e) =>
+                      updateDeparturePart('minute', e.target.value)
+                    }
+                    className={departureSelectClass}
+                  >
+                    <option value="">--</option>
+                    {MINUTE_OPTIONS.map((min) => (
+                      <option key={min} value={min}>
+                        {min} 分
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
 
             {/* 抵達目的地時間：年、月、日 + 上下午 + 時、分 多欄位選取 */}

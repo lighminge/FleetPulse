@@ -9,6 +9,7 @@ import {
   Filter,
   Plus,
   Trash2,
+  UserX,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -29,9 +30,30 @@ import {
   getWeekdayInfoFromDateStr,
   type TaiwanLunarInfo,
 } from '../lib/lunar';
-import type { Dispatch } from '../types/fleet';
+import type { Dispatch, Driver, DriverLeave } from '../types/fleet';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+
+function getDriverLeavesOnDate(driver: Driver, targetDate: string): DriverLeave[] {
+  if (!targetDate) return [];
+  return (driver.leaveLogs || []).filter((l) => l.date === targetDate);
+}
+
+function formatLeavePeriod(leave: DriverLeave): string {
+  if (leave.period === '自訂時段' && leave.startTime && leave.endTime) {
+    return `${leave.startTime}-${leave.endTime}`;
+  }
+  return leave.period || '全天';
+}
+
+function formatLeaveSummary(leaves: DriverLeave[]): string {
+  return leaves
+    .map(
+      (l) =>
+        `${l.leaveType} ${formatLeavePeriod(l)}${l.hours ? `(${l.hours}h)` : ''}`
+    )
+    .join('、');
+}
 
 export function DispatchSchedulePage() {
   const vehicles = useFleetStore((s) => s.vehicles);
@@ -141,7 +163,10 @@ export function DispatchSchedulePage() {
     setEditingId(null);
     setModalError(null);
     setDate(targetDateStr);
-    setDriverId(drivers[0]?.id || '');
+    const firstAvailableDriver = drivers.find(
+      (d) => getDriverLeavesOnDate(d, targetDateStr).length === 0
+    );
+    setDriverId(firstAvailableDriver?.id || '');
     setVehicleId(vehicles[0]?.id || '');
     setVendorId(vendors[0]?.id || '');
     setStartHour('09');
@@ -172,6 +197,26 @@ export function DispatchSchedulePage() {
     });
   }, [modalOpen, dispatches, date, vehicleId, startHour, endHour, editingId]);
 
+  const onLeaveDriversForDate = useMemo(() => {
+    if (!date) return [] as Array<{ driver: Driver; leaves: DriverLeave[] }>;
+    const list: Array<{ driver: Driver; leaves: DriverLeave[] }> = [];
+    for (const d of drivers) {
+      const leaves = getDriverLeavesOnDate(d, date);
+      if (leaves.length > 0) {
+        list.push({ driver: d, leaves });
+      }
+    }
+    return list;
+  }, [drivers, date]);
+
+  const selectedDriverLeaveEntry = useMemo(
+    () => onLeaveDriversForDate.find((x) => x.driver.id === driverId) ?? null,
+    [onLeaveDriversForDate, driverId]
+  );
+
+  const allDriversOnLeave =
+    drivers.length > 0 && onLeaveDriversForDate.length >= drivers.length;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setModalError(null);
@@ -180,8 +225,21 @@ export function DispatchSchedulePage() {
       setModalError('結束時間有誤，請重新確認起訖時段。');
       return;
     }
+    if (allDriversOnLeave) {
+      setModalError('當日所有司機皆已請假，無法指派派車，請改選其他日期。');
+      return;
+    }
     if (!driverId || !vehicleId || !vendorId || !date) {
       setModalError('請完整選擇司機、車輛、日期與目的地廠商。');
+      return;
+    }
+
+    if (selectedDriverLeaveEntry) {
+      setModalError(
+        `警告：司機「${selectedDriverLeaveEntry.driver.name}」於 ${date} 請假（${formatLeaveSummary(
+          selectedDriverLeaveEntry.leaves
+        )}），不可選取派車！請更換其他司機。`
+      );
       return;
     }
 
@@ -253,6 +311,7 @@ export function DispatchSchedulePage() {
       isWeekend?: boolean;
       lunar?: TaiwanLunarInfo;
       items?: Dispatch[];
+      leaveEntries?: Array<{ driverName: string; summary: string }>;
     }> = [];
 
     for (let i = 0; i < firstDay; i++) {
@@ -269,6 +328,18 @@ export function DispatchSchedulePage() {
         .filter((d) => d.date === dateStr)
         .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
 
+      const leaveEntries: Array<{ driverName: string; summary: string }> = [];
+      for (const drv of drivers) {
+        if (filterDriverId && drv.id !== filterDriverId) continue;
+        const lv = getDriverLeavesOnDate(drv, dateStr);
+        if (lv.length > 0) {
+          leaveEntries.push({
+            driverName: drv.name,
+            summary: formatLeaveSummary(lv),
+          });
+        }
+      }
+
       cells.push({
         day,
         dateStr,
@@ -276,11 +347,12 @@ export function DispatchSchedulePage() {
         isWeekend: dayOfWeek === 0 || dayOfWeek === 6,
         lunar,
         items,
+        leaveEntries,
       });
     }
 
     return cells;
-  }, [year, month, dispatches, todayStr, filterVehicleId, filterDriverId]);
+  }, [year, month, dispatches, drivers, todayStr, filterVehicleId, filterDriverId]);
 
   const modalDateLunar = useMemo(
     () => getTaiwanLunarInfoFromDateStr(date),
@@ -515,6 +587,27 @@ export function DispatchSchedulePage() {
                       </span>
                     </div>
 
+                    {/* 當日司機請假提示條 */}
+                    {cell.leaveEntries && cell.leaveEntries.length > 0 && (
+                      <div className="mb-1.5 flex flex-wrap gap-1">
+                        {cell.leaveEntries.map((lv) => (
+                          <span
+                            key={`${cell.dateStr}-lv-${lv.driverName}`}
+                            title={`${lv.driverName} 請假：${lv.summary}`}
+                            className="inline-flex max-w-full items-center gap-0.5 truncate rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 ring-1 ring-rose-300/70 dark:bg-rose-500/20 dark:text-rose-300 dark:ring-rose-500/40"
+                          >
+                            <UserX
+                              className="h-2.5 w-2.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">
+                              休：{lv.driverName}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     {/* 當日派車排程清單 */}
                     <div className="max-h-44 flex-1 space-y-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
                       {(cell.items || []).map((d) => {
@@ -646,8 +739,8 @@ export function DispatchSchedulePage() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 p-5">
-          {/* 彈窗內顯眼錯誤 / 衝突警告區塊（位於 Top Layer 內，不會被遮擋） */}
-          {(modalError || liveConflict) && (
+          {/* 彈窗內顯眼錯誤 / 衝突 / 請假警告區塊（位於 Top Layer 內，不會被遮擋） */}
+          {(modalError || liveConflict || selectedDriverLeaveEntry) && (
             <div
               role="alert"
               className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-3 text-sm font-semibold text-rose-800 shadow-xs dark:border-rose-500/50 dark:bg-rose-950/60 dark:text-rose-200"
@@ -658,8 +751,63 @@ export function DispatchSchedulePage() {
               />
               <span>
                 {modalError ||
-                  '警告：該車輛在此時段已被預訂！請調整時間或更換車輛。'}
+                  (selectedDriverLeaveEntry
+                    ? `警告：司機「${selectedDriverLeaveEntry.driver.name}」於 ${date} 請假（${formatLeaveSummary(
+                        selectedDriverLeaveEntry.leaves
+                      )}），不可指派派車！請改選其他司機。`
+                    : '警告：該車輛在此時段已被預訂！請調整時間或更換車輛。')}
               </span>
+            </div>
+          )}
+
+          {/* 當日請假司機狀況提醒區塊 */}
+          {onLeaveDriversForDate.length > 0 && (
+            <div className="rounded-xl border border-rose-300/90 bg-rose-50/75 p-3 dark:border-rose-500/45 dark:bg-rose-950/35">
+              <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-300">
+                <UserX className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                當日請假司機狀況（共 {onLeaveDriversForDate.length} 位 · 不可選取派車）
+              </div>
+              <div className="space-y-1.5">
+                {onLeaveDriversForDate.map(({ driver, leaves }) => (
+                  <div
+                    key={driver.id}
+                    className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-rose-200/90 bg-white/90 px-2.5 py-1.5 text-xs dark:border-rose-500/30 dark:bg-slate-900/80"
+                  >
+                    <span className="font-bold text-rose-700 dark:text-rose-300">
+                      {driver.name}
+                    </span>
+                    {driver.department && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {driver.department}
+                      </span>
+                    )}
+                    {leaves.map((lv) => (
+                      <span
+                        key={lv.id}
+                        className="inline-flex flex-wrap items-center gap-1 text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                      >
+                        <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          {lv.leaveType}
+                        </span>
+                        <span className="font-mono-num font-semibold">
+                          {formatLeavePeriod(lv)}
+                          {lv.hours ? ` (${lv.hours}h)` : ''}
+                        </span>
+                        {lv.deputy && (
+                          <span className="text-slate-500 dark:text-slate-400">
+                            · 代理：{lv.deputy}
+                          </span>
+                        )}
+                        {lv.reason && (
+                          <span className="text-slate-500 dark:text-slate-400">
+                            · {lv.reason}
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -711,14 +859,30 @@ export function DispatchSchedulePage() {
                 id="disp-modal-driver"
                 autoFocus
                 value={driverId}
-                onChange={(e) => setDriverId(e.target.value)}
+                onChange={(e) => {
+                  setModalError(null);
+                  setDriverId(e.target.value);
+                }}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
-                {drivers.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
+                {(allDriversOnLeave || !driverId) && (
+                  <option value="" disabled>
+                    {allDriversOnLeave
+                      ? '當日所有司機皆請假，無可指派人員'
+                      : '請選擇司機'}
                   </option>
-                ))}
+                )}
+                {drivers.map((d) => {
+                  const leaves = getDriverLeavesOnDate(d, date);
+                  const isOnLeave = leaves.length > 0;
+                  return (
+                    <option key={d.id} value={d.id} disabled={isOnLeave}>
+                      {isOnLeave
+                        ? `${d.name}（請假：${formatLeaveSummary(leaves)} · 不可派車）`
+                        : d.name}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -863,7 +1027,8 @@ export function DispatchSchedulePage() {
               </button>
               <button
                 type="submit"
-                className={`rounded-xl px-5 py-2 text-sm font-bold text-white shadow-xs transition active:scale-[0.99] cursor-pointer ${
+                disabled={allDriversOnLeave || Boolean(selectedDriverLeaveEntry)}
+                className={`rounded-xl px-5 py-2 text-sm font-bold text-white shadow-xs transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer ${
                   editingId
                     ? 'bg-blue-600 hover:bg-blue-700'
                     : 'bg-indigo-600 hover:bg-indigo-700'

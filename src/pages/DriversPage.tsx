@@ -18,7 +18,7 @@ import {
 import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
-import { getTodayString } from '../lib/dateUtils';
+import { getTodayString, HOUR_OPTIONS } from '../lib/dateUtils';
 import {
   getTaiwanLunarInfo,
   getTaiwanLunarInfoFromDateStr,
@@ -48,6 +48,21 @@ const LEAVE_TYPES: LeaveType[] = [
 ];
 
 const LEAVE_PERIODS: LeavePeriod[] = ['全天', '上午', '下午', '自訂時段'];
+
+const LEAVE_END_HOUR_OPTIONS: string[] = Array.from({ length: 24 }, (_, i) =>
+  String(i + 1).padStart(2, '0')
+);
+
+function formatLeavePeriodDisplay(leave: {
+  period: string;
+  startTime?: string;
+  endTime?: string;
+}): string {
+  if (leave.period === '自訂時段' && leave.startTime && leave.endTime) {
+    return `${leave.startTime}-${leave.endTime}`;
+  }
+  return leave.period;
+}
 
 function getLeaveBadgeClasses(leaveType: string): string {
   switch (leaveType) {
@@ -134,6 +149,8 @@ export function DriversPage() {
   const [leaveDriverId, setLeaveDriverId] = useState('');
   const [leaveType, setLeaveType] = useState<string>('特休');
   const [leavePeriod, setLeavePeriod] = useState<string>('全天');
+  const [leaveStartHour, setLeaveStartHour] = useState<string>('09');
+  const [leaveEndHour, setLeaveEndHour] = useState<string>('10');
   const [leaveHours, setLeaveHours] = useState<string>('8');
   const [leaveDeputy, setLeaveDeputy] = useState<string>('');
   const [leaveReason, setLeaveReason] = useState<string>('');
@@ -284,47 +301,24 @@ export function DriversPage() {
     }
   }, [leaveModalOpen]);
 
+  // 請假視窗禁止點擊外部或 Esc 關閉：僅能按下「X」或「取消」按鈕關閉
   useEffect(() => {
     const dialog = leaveModalRef.current;
     if (!dialog) return;
 
+    const handleCancel = (e: Event) => {
+      e.preventDefault();
+    };
     const handleClose = () => {
       dialog.returnValue = '';
       setLeaveModalOpen(false);
     };
+    dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('close', handleClose);
 
-    let removePointerListeners: (() => void) | undefined;
-    if (!('closedBy' in HTMLDialogElement.prototype)) {
-      let pressedOutside = false;
-      const isOutside = (e: PointerEvent) => {
-        const rect = dialog.getBoundingClientRect();
-        return (
-          e.clientX < rect.left ||
-          e.clientX > rect.right ||
-          e.clientY < rect.top ||
-          e.clientY > rect.bottom
-        );
-      };
-      const onPointerDown = (e: PointerEvent) => {
-        pressedOutside = isOutside(e);
-      };
-      const onPointerUp = (e: PointerEvent) => {
-        if (pressedOutside && isOutside(e)) {
-          dialog.close('');
-        }
-      };
-      dialog.addEventListener('pointerdown', onPointerDown);
-      dialog.addEventListener('pointerup', onPointerUp);
-      removePointerListeners = () => {
-        dialog.removeEventListener('pointerdown', onPointerDown);
-        dialog.removeEventListener('pointerup', onPointerUp);
-      };
-    }
-
     return () => {
+      dialog.removeEventListener('cancel', handleCancel);
       dialog.removeEventListener('close', handleClose);
-      removePointerListeners?.();
     };
   }, []);
 
@@ -432,6 +426,8 @@ export function DriversPage() {
     setLeaveDriverId(defaultDriver?.id || '');
     setLeaveType('特休');
     setLeavePeriod('全天');
+    setLeaveStartHour('09');
+    setLeaveEndHour('10');
     setLeaveHours('8');
     setLeaveDeputy(defaultDriver?.deputy || '');
     setLeaveReason('');
@@ -445,6 +441,8 @@ export function DriversPage() {
     setLeaveDriverId(item.driverId);
     setLeaveType(item.leaveType || '特休');
     setLeavePeriod(item.period || '全天');
+    setLeaveStartHour((item.startTime || '09:00').split(':')[0]);
+    setLeaveEndHour((item.endTime || '10:00').split(':')[0]);
     setLeaveHours(item.hours || '8');
     setLeaveDeputy(item.deputy || '');
     setLeaveReason(item.reason || '');
@@ -470,9 +468,43 @@ export function DriversPage() {
   };
 
   const handleLeavePeriodChange = (nextPeriod: string) => {
+    setLeaveModalError(null);
     setLeavePeriod(nextPeriod);
-    if (nextPeriod === '全天') setLeaveHours('8');
-    else if (nextPeriod === '上午' || nextPeriod === '下午') setLeaveHours('4');
+    if (nextPeriod === '全天') {
+      setLeaveHours('8');
+    } else if (nextPeriod === '上午' || nextPeriod === '下午') {
+      setLeaveHours('4');
+    } else if (nextPeriod === '自訂時段') {
+      const sh = parseInt(leaveStartHour, 10);
+      let eh = parseInt(leaveEndHour, 10);
+      if (Number.isNaN(eh) || eh <= sh) {
+        eh = Math.min(24, (Number.isNaN(sh) ? 9 : sh) + 1);
+        setLeaveEndHour(String(eh).padStart(2, '0'));
+      }
+      setLeaveHours(String(Math.max(1, eh - (Number.isNaN(sh) ? 9 : sh))));
+    }
+  };
+
+  const handleLeaveStartHourChange = (nextStart: string) => {
+    setLeaveModalError(null);
+    setLeaveStartHour(nextStart);
+    const sh = parseInt(nextStart, 10);
+    let eh = parseInt(leaveEndHour, 10);
+    if (eh <= sh) {
+      eh = Math.min(24, sh + 1);
+      setLeaveEndHour(String(eh).padStart(2, '0'));
+    }
+    setLeaveHours(String(Math.max(1, eh - sh)));
+  };
+
+  const handleLeaveEndHourChange = (nextEnd: string) => {
+    setLeaveModalError(null);
+    setLeaveEndHour(nextEnd);
+    const sh = parseInt(leaveStartHour, 10);
+    const eh = parseInt(nextEnd, 10);
+    if (eh > sh) {
+      setLeaveHours(String(eh - sh));
+    }
   };
 
   const handleLeaveSubmit = async (e: React.FormEvent) => {
@@ -492,14 +524,34 @@ export function DriversPage() {
       return;
     }
 
+    const isCustomPeriod = leavePeriod === '自訂時段';
+    const customStartNum = parseInt(leaveStartHour, 10);
+    const customEndNum = parseInt(leaveEndHour, 10);
+    if (isCustomPeriod && customEndNum <= customStartNum) {
+      setLeaveModalError('自訂時段的結束時間必須晚於開始時間，請重新選擇。');
+      return;
+    }
+
     const isNew = !editingLeave;
+    const computedCustomHours = isCustomPeriod
+      ? String(customEndNum - customStartNum)
+      : leavePeriod === '全天'
+        ? '8'
+        : '4';
+
     const payload: DriverLeave = {
       id: isNew ? `LV${Date.now()}` : editingLeave.id,
       driverId: leaveDriverId,
       date: leaveDate,
       leaveType,
       period: leavePeriod,
-      hours: leaveHours.trim() || (leavePeriod === '全天' ? '8' : '4'),
+      ...(isCustomPeriod
+        ? {
+            startTime: `${leaveStartHour}:00`,
+            endTime: `${leaveEndHour}:00`,
+          }
+        : { startTime: '', endTime: '' }),
+      hours: leaveHours.trim() || computedCustomHours,
       deputy: leaveDeputy,
       reason: leaveReason.trim(),
     };
@@ -1142,7 +1194,9 @@ export function DriversPage() {
                                   </span>
                                 </div>
                                 <div className="mt-0.5 truncate text-[10px] leading-tight opacity-90">
-                                  {lv.period}
+                                  <span className="font-mono-num">
+                                    {formatLeavePeriodDisplay(lv)}
+                                  </span>
                                   {lv.hours ? ` (${lv.hours}h)` : ''}
                                   {lv.deputy ? ` · 代:${lv.deputy}` : ''}
                                 </div>
@@ -1377,7 +1431,7 @@ export function DriversPage() {
       <dialog
         ref={leaveModalRef}
         aria-labelledby={leaveModalTitleId}
-        {...({ closedby: 'any' } as Record<string, string>)}
+        {...({ closedby: 'none' } as Record<string, string>)}
         className="no-print m-auto w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-2xl border border-teal-500/35 bg-white p-0 text-slate-900 shadow-2xl dark:border-teal-500/40 dark:bg-[#0b1426] dark:text-slate-100"
       >
         <div className="h-1 w-full bg-teal-500" aria-hidden="true" />
@@ -1465,8 +1519,8 @@ export function DriversPage() {
                       }`}
                     >
                       <span>{item.driverName}</span>
-                      <span className="opacity-75">
-                        ({item.leaveType} · {item.period})
+                      <span className="font-mono-num opacity-75">
+                        ({item.leaveType} · {formatLeavePeriodDisplay(item)})
                       </span>
                     </span>
                   );
@@ -1560,6 +1614,77 @@ export function DriversPage() {
                 className={`font-mono-num ${inputClass}`}
               />
             </div>
+
+            {leavePeriod === '自訂時段' && (
+              <div className="sm:col-span-2 rounded-xl border border-teal-300/80 bg-teal-50/60 p-3.5 dark:border-teal-500/40 dark:bg-teal-950/30">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-teal-800 dark:text-teal-200">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                    自訂請假時段（以 1 小時為單位）
+                  </span>
+                  <span className="font-mono-num rounded-md bg-teal-600/15 px-2 py-0.5 text-[11px] text-teal-800 dark:bg-teal-400/15 dark:text-teal-300">
+                    {leaveStartHour}:00 - {leaveEndHour}:00
+                    {parseInt(leaveEndHour, 10) > parseInt(leaveStartHour, 10)
+                      ? `（共 ${
+                          parseInt(leaveEndHour, 10) -
+                          parseInt(leaveStartHour, 10)
+                        } 小時）`
+                      : '（請確認結束時間）'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="leave-modal-start-hour"
+                      className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
+                    >
+                      開始時間 (整點)
+                    </label>
+                    <select
+                      id="leave-modal-start-hour"
+                      value={leaveStartHour}
+                      onChange={(e) =>
+                        handleLeaveStartHourChange(e.target.value)
+                      }
+                      className={`font-mono-num text-center font-bold ${inputClass}`}
+                    >
+                      {HOUR_OPTIONS.map((h) => (
+                        <option key={h} value={h}>
+                          {h}:00
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="leave-modal-end-hour"
+                      className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300"
+                    >
+                      結束時間 (整點)
+                    </label>
+                    <select
+                      id="leave-modal-end-hour"
+                      value={leaveEndHour}
+                      onChange={(e) => handleLeaveEndHourChange(e.target.value)}
+                      className={`font-mono-num text-center font-bold ${inputClass}`}
+                    >
+                      {LEAVE_END_HOUR_OPTIONS.map((h) => (
+                        <option
+                          key={h}
+                          value={h}
+                          disabled={
+                            parseInt(h, 10) <= parseInt(leaveStartHour, 10)
+                          }
+                        >
+                          {h}:00
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="sm:col-span-2">
               <label
