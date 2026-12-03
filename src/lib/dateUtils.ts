@@ -59,6 +59,88 @@ export function calculateDispatchHours(startHour: string, endHour: string): numb
   return diff;
 }
 
+export function parseLocalDateTime(
+  value?: string,
+  fallbackDate?: string
+): Date | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const fullMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})[\sT](\d{2}):(\d{2})/
+  );
+  if (fullMatch) {
+    const [, y, mo, d, h, mi] = fullMatch;
+    return new Date(
+      Number(y),
+      Number(mo) - 1,
+      Number(d),
+      Number(h),
+      Number(mi),
+      0,
+      0
+    );
+  }
+  const timeMatch = trimmed.match(/^(\d{2}):(\d{2})$/);
+  if (timeMatch && fallbackDate) {
+    const dParts = fallbackDate.split('-').map(Number);
+    if (dParts.length === 3 && !dParts.some(Number.isNaN)) {
+      return new Date(
+        dParts[0],
+        dParts[1] - 1,
+        dParts[2],
+        Number(timeMatch[1]),
+        Number(timeMatch[2]),
+        0,
+        0
+      );
+    }
+  }
+  return null;
+}
+
+export interface ActualDurationResult {
+  totalMinutes: number;
+  label: string;
+  hoursText: string;
+  isInvalid: boolean;
+}
+
+export function calculateActualDuration(
+  departedAt?: string,
+  arrivedAt?: string,
+  fallbackDate?: string
+): ActualDurationResult | null {
+  const start = parseLocalDateTime(departedAt, fallbackDate);
+  const end = parseLocalDateTime(arrivedAt, fallbackDate);
+  if (!start || !end) return null;
+
+  const totalMinutes = Math.round((end.getTime() - start.getTime()) / 60000);
+  if (totalMinutes < 0) {
+    return {
+      totalMinutes,
+      label: '時間異常',
+      hoursText: '',
+      isInvalid: true,
+    };
+  }
+
+  const hrs = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  const label =
+    hrs > 0
+      ? mins > 0
+        ? `${hrs}小時${mins}分`
+        : `${hrs}小時`
+      : `${mins}分`;
+
+  return {
+    totalMinutes,
+    label,
+    hoursText: `${(totalMinutes / 60).toFixed(1)}h`,
+    isInvalid: false,
+  };
+}
+
 export function getNextHourString(startHour: string): string {
   const startH = parseInt(startHour, 10);
   if (Number.isNaN(startH)) return '10';

@@ -15,11 +15,13 @@ import {
   Navigation,
   Plus,
   Radio,
+  Timer,
   Users,
   Wrench,
 } from 'lucide-react';
 import { useFleetStore } from '../store/useFleetStore';
 import {
+  calculateActualDuration,
   formatLocalDate,
   getCurrentMonthString,
   getDispatchLiveStatus,
@@ -1169,6 +1171,11 @@ export function HomePage() {
               const accent = resolveDispatchAccent(d.color);
               const departedShort = formatShortTime(d.departedAt);
               const arrivedShort = formatShortTime(d.arrivedAt);
+              const actualDuration = calculateActualDuration(
+                d.departedAt,
+                d.arrivedAt,
+                d.date
+              );
               const targetUrl = `/daily?date=${encodeURIComponent(
                 d.date
               )}&highlight=${encodeURIComponent(d.id)}`;
@@ -1254,9 +1261,29 @@ export function HomePage() {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between sm:justify-end sm:gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+                    {actualDuration && (
+                      <span
+                        title="依發車時間與抵達目的地時間自動計算之實際花費時間"
+                        className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                          actualDuration.isInvalid
+                            ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                            : 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                        }`}
+                      >
+                        <Timer className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          花費 {actualDuration.label}
+                          {!actualDuration.isInvalid && (
+                            <span className="ml-1 opacity-75">
+                              ({actualDuration.hoursText})
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                    )}
                     <span className="occ-readout font-mono-num rounded-lg px-2.5 py-1 text-xs font-bold text-amber-700 dark:text-amber-300">
-                      {d.hours} h
+                      預計 {d.hours} h
                     </span>
                   </div>
                 </Link>

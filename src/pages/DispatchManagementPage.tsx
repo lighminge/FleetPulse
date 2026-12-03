@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   CalendarRange,
@@ -14,6 +15,7 @@ import {
   Navigation,
   RotateCcw,
   Save,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,6 +23,7 @@ import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import {
+  calculateActualDuration,
   calculateDispatchHours,
   formatClockString,
   getCurrentMonthString,
@@ -144,6 +147,12 @@ export function DispatchManagementPage() {
 
   const modalRef = useRef<HTMLDialogElement>(null);
   const modalTitleId = useId();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialEditDispatch = useMemo(() => {
+    const editId = searchParams.get('edit');
+    if (!editId) return null;
+    return dispatches.find((d) => d.id === editId) ?? null;
+  }, [searchParams, dispatches]);
 
   // 日期區間與額外篩選
   const [startDate, setStartDate] = useState('');
@@ -158,22 +167,38 @@ export function DispatchManagementPage() {
   const [pageSize, setPageSize] = useState<number>(10);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // 編輯彈窗狀態
-  const [modalOpen, setModalOpen] = useState(false);
+  // 編輯彈窗狀態（支援從單日派車單帶入 ?edit=<id> 直接開啟修改視窗）
+  const [modalOpen, setModalOpen] = useState(() =>
+    Boolean(initialEditDispatch)
+  );
   const [modalError, setModalError] = useState<string | null>(null);
-  const [editingDispatch, setEditingDispatch] = useState<Dispatch | null>(null);
-  const [editDate, setEditDate] = useState('');
-  const [editDriverId, setEditDriverId] = useState('');
-  const [editVehicleId, setEditVehicleId] = useState('');
-  const [editVendorId, setEditVendorId] = useState('');
-  const [editStartHour, setEditStartHour] = useState('09');
-  const [editEndHour, setEditEndHour] = useState('10');
-  const [departureParts, setDepartureParts] = useState<ArrivalParts>({
-    ...EMPTY_ARRIVAL_PARTS,
-  });
-  const [arrivalParts, setArrivalParts] = useState<ArrivalParts>({
-    ...EMPTY_ARRIVAL_PARTS,
-  });
+  const [editingDispatch, setEditingDispatch] = useState<Dispatch | null>(
+    () => initialEditDispatch
+  );
+  const [editDate, setEditDate] = useState(
+    () => initialEditDispatch?.date || ''
+  );
+  const [editDriverId, setEditDriverId] = useState(
+    () => initialEditDispatch?.driverId || ''
+  );
+  const [editVehicleId, setEditVehicleId] = useState(
+    () => initialEditDispatch?.vehicleId || ''
+  );
+  const [editVendorId, setEditVendorId] = useState(
+    () => initialEditDispatch?.vendorId || ''
+  );
+  const [editStartHour, setEditStartHour] = useState(() =>
+    (initialEditDispatch?.startTime || '09:00').split(':')[0]
+  );
+  const [editEndHour, setEditEndHour] = useState(() =>
+    (initialEditDispatch?.endTime || '10:00').split(':')[0]
+  );
+  const [departureParts, setDepartureParts] = useState<ArrivalParts>(() =>
+    parseArrivalParts(initialEditDispatch?.departedAt)
+  );
+  const [arrivalParts, setArrivalParts] = useState<ArrivalParts>(() =>
+    parseArrivalParts(initialEditDispatch?.arrivedAt)
+  );
 
   // 刪除確認
   const [deleteTarget, setDeleteTarget] = useState<Dispatch | null>(null);
@@ -392,7 +417,19 @@ export function DispatchManagementPage() {
     setModalOpen(false);
     setModalError(null);
     setEditingDispatch(null);
+    if (searchParams.has('edit')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('edit');
+      setSearchParams(next, { replace: true });
+    }
   };
+
+  const liveModalActualDuration = useMemo(() => {
+    const depStr = buildArrivalString(departureParts);
+    const arrStr = buildArrivalString(arrivalParts);
+    if (!depStr || !arrStr) return null;
+    return calculateActualDuration(depStr, arrStr, editDate);
+  }, [departureParts, arrivalParts, editDate]);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -813,7 +850,7 @@ export function DispatchManagementPage() {
             <thead>
               <tr className="border-b border-slate-200 bg-slate-100 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-800/90 dark:text-slate-300">
                 <th className="w-28 px-2.5 py-3 whitespace-nowrap">操作</th>
-                <th className="w-11 px-2 py-3 text-center whitespace-nowrap">
+                <th className="w-10 px-2 py-3 text-center whitespace-nowrap">
                   序號
                 </th>
                 <th className="px-2.5 py-3 whitespace-nowrap">派車日期</th>
@@ -822,13 +859,14 @@ export function DispatchManagementPage() {
                 <th className="px-2.5 py-3 whitespace-nowrap">使用車輛</th>
                 <th className="px-2.5 py-3 whitespace-nowrap">目的地（廠商）</th>
                 <th className="px-2.5 py-3 whitespace-nowrap">發車 / 抵達時間</th>
+                <th className="px-2.5 py-3 whitespace-nowrap">花費時間</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {pagedDispatches.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     data-no-label="true"
                     className="py-12 text-center text-sm text-slate-500 dark:text-slate-400"
                   >
@@ -843,6 +881,11 @@ export function DispatchManagementPage() {
                   const veh = vehicles.find((x) => x.id === d.vehicleId);
                   const ven = vendors.find((x) => x.id === d.vendorId);
                   const wk = getWeekdayInfoFromDateStr(d.date);
+                  const actualDuration = calculateActualDuration(
+                    d.departedAt,
+                    d.arrivedAt,
+                    d.date
+                  );
 
                   return (
                     <tr
@@ -995,6 +1038,40 @@ export function DispatchManagementPage() {
                             </span>
                           )}
                         </div>
+                      </td>
+
+                      <td
+                        data-label="花費時間"
+                        className="px-2.5 py-2.5 whitespace-nowrap"
+                      >
+                        {actualDuration ? (
+                          actualDuration.isInvalid ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-xs font-bold text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300">
+                              <AlertTriangle
+                                className="h-3 w-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              時間異常
+                            </span>
+                          ) : (
+                            <div className="flex flex-col items-end leading-tight sm:items-start">
+                              <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-violet-300 bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-700 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-300">
+                                <Timer
+                                  className="h-3 w-3 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                {actualDuration.label}
+                              </span>
+                              <span className="font-mono-num mt-0.5 text-[10px] font-semibold text-slate-400">
+                                ({actualDuration.hoursText})
+                              </span>
+                            </div>
+                          )
+                        ) : (
+                          <span className="text-xs font-medium text-slate-400">
+                            —
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1565,6 +1642,26 @@ export function DispatchManagementPage() {
                   </select>
                 </div>
               </div>
+
+              {liveModalActualDuration && (
+                <div
+                  className={`mt-3 flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold ${
+                    liveModalActualDuration.isInvalid
+                      ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-300'
+                      : 'border-violet-300 bg-violet-50/90 text-violet-800 dark:border-violet-500/40 dark:bg-violet-950/40 dark:text-violet-200'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Timer className="h-3.5 w-3.5" aria-hidden="true" />
+                    自動計算花費時間
+                  </span>
+                  <span className="font-mono-num">
+                    {liveModalActualDuration.isInvalid
+                      ? '抵達時間早於發車時間，請檢查'
+                      : `${liveModalActualDuration.label}（${liveModalActualDuration.hoursText}）`}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 

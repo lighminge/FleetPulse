@@ -1,24 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   Calendar,
   Car,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Crosshair,
+  Edit3,
   Fuel,
   MapPin,
   MapPinCheck,
   Navigation,
   Printer,
   RotateCcw,
+  Timer,
   User,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import {
+  calculateActualDuration,
   formatClockString,
   getDispatchLiveStatus,
   getTodayString,
@@ -54,29 +58,62 @@ export function DailyDispatchPage() {
   const urlDate = searchParams.get('date');
   const highlightedId = searchParams.get('highlight') || '';
 
-  const fuelSectionRef = useRef<HTMLElement>(null);
+  const fuelModalRef = useRef<HTMLDialogElement>(null);
+  const fuelModalTitleId = useId();
   const fuelLitersInputRef = useRef<HTMLInputElement>(null);
   const highlightedCardRef = useRef<HTMLElement>(null);
 
   const [localDate, setLocalDate] = useState(() => getTodayString());
   const targetDate = isValidDateParam(urlDate) ? urlDate : localDate;
+
+  // 彈出式加油登錄視窗狀態
+  const [fuelModalOpen, setFuelModalOpen] = useState(false);
+  const [fuelModalError, setFuelModalError] = useState<string | null>(null);
   const [fuelVehicleId, setFuelVehicleId] = useState('');
+  const [fuelDate, setFuelDate] = useState(() => getTodayString());
   const [fuelMileage, setFuelMileage] = useState('');
   const [fuelLiters, setFuelLiters] = useState('');
   const [fuelCost, setFuelCost] = useState('');
-  const [highlightFuelForm, setHighlightFuelForm] = useState(false);
 
   const selectedVehicle = useMemo(
     () => vehicles.find((v) => v.id === fuelVehicleId) ?? vehicles[0],
     [vehicles, fuelVehicleId]
   );
 
+  // 同步加油登錄原生 <dialog> 開啟與關閉
   useEffect(() => {
-    if (!fuelVehicleId && vehicles.length > 0) {
-      setFuelVehicleId(vehicles[0].id);
-      setFuelMileage(String(vehicles[0].totalMileage ?? ''));
+    const dialog = fuelModalRef.current;
+    if (!dialog) return;
+    if (fuelModalOpen && !dialog.open) {
+      dialog.showModal();
+      setTimeout(() => {
+        fuelLitersInputRef.current?.focus();
+      }, 60);
+    } else if (!fuelModalOpen && dialog.open) {
+      dialog.close();
     }
-  }, [vehicles, fuelVehicleId]);
+  }, [fuelModalOpen]);
+
+  // 加油登錄視窗僅能透過「X」或「取消」關閉（避免誤點背景遺失輸入）
+  useEffect(() => {
+    const dialog = fuelModalRef.current;
+    if (!dialog) return;
+
+    const handleCancel = (e: Event) => {
+      e.preventDefault();
+    };
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setFuelModalOpen(false);
+    };
+
+    dialog.addEventListener('cancel', handleCancel);
+    dialog.addEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
+    };
+  }, []);
 
   const dayDispatches = useMemo(() => {
     return dispatches
@@ -87,7 +124,9 @@ export function DailyDispatchPage() {
   // 當帶有 highlight 參數且該筆派車單已渲染時，自動平滑捲動至畫面中央
   const hasHighlightedDispatch = useMemo(
     () =>
-      Boolean(highlightedId && dayDispatches.some((d) => d.id === highlightedId)),
+      Boolean(
+        highlightedId && dayDispatches.some((d) => d.id === highlightedId)
+      ),
     [highlightedId, dayDispatches]
   );
 
@@ -120,6 +159,7 @@ export function DailyDispatchPage() {
   };
 
   const handleVehicleChange = (vid: string) => {
+    setFuelModalError(null);
     setFuelVehicleId(vid);
     const v = vehicles.find((x) => x.id === vid);
     if (v) {
@@ -127,26 +167,28 @@ export function DailyDispatchPage() {
     }
   };
 
-  const handleQuickFuelFromDispatch = (vid: string) => {
-    const v = vehicles.find((x) => x.id === vid);
-    if (v) {
-      setFuelVehicleId(v.id);
-      setFuelMileage(String(v.totalMileage ?? ''));
+  const openFuelModal = (vid?: string) => {
+    if (vehicles.length === 0) {
+      toast.error('目前尚無車輛資料，請先於「車輛資料」建檔！');
+      return;
     }
-    setHighlightFuelForm(true);
-    setTimeout(() => setHighlightFuelForm(false), 1800);
+    const targetVeh =
+      (vid ? vehicles.find((x) => x.id === vid) : undefined) ?? vehicles[0];
+    setFuelModalError(null);
+    setFuelVehicleId(targetVeh.id);
+    setFuelDate(targetDate);
+    setFuelMileage(String(targetVeh.totalMileage ?? ''));
+    setFuelLiters('');
+    setFuelCost('');
+    setFuelModalOpen(true);
+  };
 
-    fuelSectionRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'center',
-    });
-    setTimeout(() => {
-      fuelLitersInputRef.current?.focus();
-    }, 350);
-
-    if (v) {
-      toast.info(`已帶入車輛 ${v.plate}，請填寫加油公升數與費用`);
+  const closeFuelModal = () => {
+    if (fuelModalRef.current?.open) {
+      fuelModalRef.current.close();
     }
+    setFuelModalOpen(false);
+    setFuelModalError(null);
   };
 
   const handleMarkDeparted = async (dispatch: Dispatch) => {
@@ -187,41 +229,46 @@ export function DailyDispatchPage() {
 
   const handleQuickFuelSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFuelModalError(null);
+
     if (!selectedVehicle) {
-      toast.error('請選擇車輛');
+      setFuelModalError('請選擇車輛');
       return;
     }
 
     const costNum = Number(fuelCost);
     const milNum = Number(fuelMileage);
 
-    if (!targetDate) {
-      toast.error('請填寫日期');
+    if (!fuelDate) {
+      setFuelModalError('請填寫加油日期');
+      return;
+    }
+    if (!fuelLiters || Number(fuelLiters) <= 0) {
+      setFuelModalError('請填寫正確的公升數！');
       return;
     }
     if (!costNum || costNum <= 0) {
-      toast.error('請填寫正確的費用！');
-      return;
-    }
-    if (!fuelLiters) {
-      toast.error('請填寫公升數！');
+      setFuelModalError('請填寫正確的費用！');
       return;
     }
 
-    // 原系統防呆：檢查當日是否有該車輛派車紀錄
+    // 原系統防呆：檢查該日期是否有該車輛派車紀錄
     const hasDispatch = dispatches.some(
-      (d) => d.vehicleId === selectedVehicle.id && d.date === targetDate
+      (d) => d.vehicleId === selectedVehicle.id && d.date === fuelDate
     );
     if (!hasDispatch) {
-      toast.error('警告：該車輛在選取的日期無派車紀錄，無法新增加油資料！');
+      setFuelModalError(
+        `警告：車輛 ${selectedVehicle.plate} 在 ${fuelDate} 無派車紀錄，無法新增加油資料！`
+      );
       return;
     }
 
+    closeFuelModal();
     await saveFuelLog(
       selectedVehicle.id,
       {
         id: Date.now().toString(),
-        date: targetDate,
+        date: fuelDate,
         cost: costNum,
         preMileage: milNum,
         type: selectedVehicle.fuelType || '柴油',
@@ -230,12 +277,7 @@ export function DailyDispatchPage() {
       true
     );
 
-    toast.success('加油紀錄已成功同步至車輛資料庫！');
-    setFuelCost('');
-    setFuelLiters('');
-    setFuelMileage(
-      String(Math.max(milNum, Number(selectedVehicle.totalMileage || 0)) || '')
-    );
+    toast.success(`已同步儲存 ${selectedVehicle.plate} 加油紀錄至車輛資料庫！`);
   };
 
   const totalDayHours = useMemo(
@@ -317,14 +359,24 @@ export function DailyDispatchPage() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-amber-700 active:scale-[0.99] cursor-pointer"
-        >
-          <Printer className="h-4 w-4" aria-hidden="true" />
-          列印派車單
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openFuelModal()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-sm font-bold text-sky-700 shadow-xs transition hover:bg-sky-600 hover:text-white dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-600 dark:hover:text-white cursor-pointer"
+          >
+            <Fuel className="h-4 w-4" aria-hidden="true" />
+            加油登錄
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-amber-700 active:scale-[0.99] cursor-pointer"
+          >
+            <Printer className="h-4 w-4" aria-hidden="true" />
+            列印派車單
+          </button>
+        </div>
       </section>
 
       {/* 從行控軌道模擬盤點選跳轉的焦點提示橫幅 */}
@@ -406,6 +458,11 @@ export function DailyDispatchPage() {
                 : false;
               const departedDisplay = formatEventTime(d.departedAt, d.date);
               const arrivalDisplay = formatEventTime(d.arrivedAt, d.date);
+              const actualDuration = calculateActualDuration(
+                d.departedAt,
+                d.arrivedAt,
+                d.date
+              );
               const isHighlighted = Boolean(
                 highlightedId && d.id === highlightedId
               );
@@ -461,7 +518,7 @@ export function DailyDispatchPage() {
                       } print:hidden`}
                     />
                     <div className="flex flex-1 flex-col justify-between gap-4 p-4 sm:p-5 lg:flex-row lg:items-center">
-                      {/* 前方：司機快速操作區（發車 + 抵達目的地 + 加油登錄，不列印） */}
+                      {/* 前方：司機快速操作區（發車 + 抵達目的地 + 彈出加油登錄 + 切換派車單管理修改，不列印） */}
                       <div className="no-print flex shrink-0 flex-wrap items-center gap-2 lg:w-40 lg:flex-col lg:items-stretch">
                         {/* 發車記錄按鈕 */}
                         {!d.departedAt ? (
@@ -533,12 +590,12 @@ export function DailyDispatchPage() {
                           </div>
                         )}
 
-                        {/* 加油登錄按鈕 */}
+                        {/* 彈出加油登錄視窗按鈕 */}
                         <button
                           type="button"
-                          onClick={() => handleQuickFuelFromDispatch(d.vehicleId)}
+                          onClick={() => openFuelModal(d.vehicleId)}
                           className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-700 shadow-xs transition hover:bg-sky-600 hover:text-white active:scale-[0.98] dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-600 dark:hover:text-white cursor-pointer"
-                          title={`為 ${veh?.plate || '此車輛'} 登錄加油紀錄`}
+                          title={`開啟 ${veh?.plate || '此車輛'} 加油登錄視窗`}
                         >
                           <Fuel
                             className="h-3.5 w-3.5 shrink-0"
@@ -546,6 +603,19 @@ export function DailyDispatchPage() {
                           />
                           <span>加油登錄</span>
                         </button>
+
+                        {/* 直接切換至「派車單管理」的修改畫面 */}
+                        <Link
+                          to={`/dispatches?edit=${encodeURIComponent(d.id)}`}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700 shadow-xs transition hover:bg-violet-600 hover:text-white active:scale-[0.98] dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300 dark:hover:bg-violet-600 dark:hover:text-white"
+                          title="切換至派車單管理並直接開啟此筆修改畫面"
+                        >
+                          <Edit3
+                            className="h-3.5 w-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>修改派車單</span>
+                        </Link>
 
                         {hasFuelToday && (
                           <span className="inline-flex items-center justify-center gap-1 rounded-lg bg-sky-50/80 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:bg-sky-500/10 dark:text-sky-300">
@@ -644,16 +714,30 @@ export function DailyDispatchPage() {
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-baseline justify-between border-t border-slate-100 pt-2 lg:w-20 lg:flex-col lg:items-end lg:border-t-0 lg:pt-0 dark:border-slate-800">
-                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          預計時長
-                        </span>
-                        <span className="font-mono-num text-xl font-bold text-amber-600 dark:text-amber-400">
-                          {d.hours}
-                          <span className="ml-0.5 text-xs font-semibold opacity-75">
-                            h
+                      <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-2 border-t border-slate-100 pt-2 lg:w-28 lg:flex-col lg:items-end lg:border-t-0 lg:pt-0 dark:border-slate-800">
+                        <div className="flex items-baseline gap-1.5 lg:flex-col lg:items-end lg:gap-0">
+                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                            預計時長
                           </span>
-                        </span>
+                          <span className="font-mono-num text-xl font-bold text-amber-600 dark:text-amber-400">
+                            {d.hours}
+                            <span className="ml-0.5 text-xs font-semibold opacity-75">
+                              h
+                            </span>
+                          </span>
+                        </div>
+                        {actualDuration && (
+                          <span
+                            className={`no-print font-mono-num inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                              actualDuration.isInvalid
+                                ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300'
+                                : 'border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-300'
+                            }`}
+                          >
+                            <Timer className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            花費 {actualDuration.label}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -673,152 +757,195 @@ export function DailyDispatchPage() {
         </div>
       </section>
 
-      {/* 3. 司機快速登記加油區塊 (位於派車明細表下方，不列印) */}
-      <section
-        ref={fuelSectionRef}
-        className={`no-print occ-panel relative overflow-hidden rounded-2xl p-5 transition-all duration-300 ${
-          highlightFuelForm
-            ? 'border-cyan-500 ring-4 ring-cyan-500/25 dark:border-cyan-400'
-            : ''
-        }`}
+      {/* 3. 彈出式「司機加油登錄」原生 Modal（僅可由 X 或取消關閉） */}
+      <dialog
+        ref={fuelModalRef}
+        aria-labelledby={fuelModalTitleId}
+        {...({ closedby: 'none' } as Record<string, string>)}
+        className="no-print m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-2xl border border-sky-500/40 bg-white p-0 text-slate-900 shadow-2xl open:flex open:flex-col dark:border-sky-500/45 dark:bg-[#0b1426] dark:text-slate-100"
       >
-        <div
-          className="absolute inset-x-0 top-0 h-1 bg-sky-500"
-          aria-hidden="true"
-        />
-        <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-          <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
-              <Fuel className="h-4 w-4" aria-hidden="true" />
+        <div className="h-1 w-full shrink-0 bg-sky-500" aria-hidden="true" />
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-[#08101f]">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300">
+              <Fuel className="h-5 w-5" aria-hidden="true" />
             </span>
-            司機快速登記加油
-          </h2>
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            同步寫入車輛資料與最新里程
-          </span>
+            <div>
+              <h1
+                id={fuelModalTitleId}
+                className="text-base font-bold text-slate-900 sm:text-lg dark:text-white"
+              >
+                司機加油登錄
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                送出後將自動同步寫入車輛資料庫與最新總里程
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={closeFuelModal}
+            aria-label="關閉加油登錄視窗"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
         <form
           onSubmit={handleQuickFuelSubmit}
-          className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 custom-scrollbar"
         >
-          <div className="sm:col-span-2">
-            <label
-              htmlFor="daily-fuel-vehicle"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+          {fuelModalError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-sm font-semibold text-rose-800 dark:border-rose-500/50 dark:bg-rose-950/60 dark:text-rose-200"
             >
-              選擇車輛
-            </label>
-            <select
-              id="daily-fuel-vehicle"
-              value={selectedVehicle?.id || ''}
-              onChange={(e) => handleVehicleChange(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            >
-              {vehicles.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.plate} ({v.brand})
-                </option>
-              ))}
-            </select>
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+                aria-hidden="true"
+              />
+              <span>{fuelModalError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="daily-fuel-vehicle"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                選擇車輛
+              </label>
+              <select
+                id="daily-fuel-vehicle"
+                value={selectedVehicle?.id || ''}
+                onChange={(e) => handleVehicleChange(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              >
+                {vehicles.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.plate} ({v.brand}
+                    {v.model ? ` ${v.model}` : ''})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="daily-fuel-date"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                加油日期
+              </label>
+              <input
+                id="daily-fuel-date"
+                type="date"
+                value={fuelDate}
+                onChange={(e) => {
+                  setFuelModalError(null);
+                  setFuelDate(e.target.value);
+                }}
+                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="daily-fuel-type"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                油料種類
+              </label>
+              <input
+                id="daily-fuel-type"
+                type="text"
+                disabled
+                value={selectedVehicle?.fuelType || '柴油'}
+                className="w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="daily-fuel-mil"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                目前里程數 (km)
+              </label>
+              <input
+                id="daily-fuel-mil"
+                type="number"
+                value={fuelMileage}
+                onChange={(e) => setFuelMileage(e.target.value)}
+                placeholder="輸入數字"
+                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-sky-700 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-sky-300"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="daily-fuel-lit"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                公升數 (L) <span className="text-rose-500">*</span>
+              </label>
+              <input
+                ref={fuelLitersInputRef}
+                id="daily-fuel-lit"
+                type="number"
+                step="any"
+                autoFocus
+                value={fuelLiters}
+                onChange={(e) => {
+                  setFuelModalError(null);
+                  setFuelLiters(e.target.value);
+                }}
+                placeholder="輸入公升數"
+                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="daily-fuel-cost"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                加油費用 (元) <span className="text-rose-500">*</span>
+              </label>
+              <input
+                id="daily-fuel-cost"
+                type="number"
+                value={fuelCost}
+                onChange={(e) => {
+                  setFuelModalError(null);
+                  setFuelCost(e.target.value);
+                }}
+                placeholder="輸入金額"
+                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="daily-fuel-date"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+          <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={closeFuelModal}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
             >
-              加油日期（聯動明細）
-            </label>
-            <input
-              id="daily-fuel-date"
-              type="date"
-              value={targetDate}
-              onChange={(e) => handleDateSelect(e.target.value)}
-              className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="daily-fuel-mil"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              目前里程數 (km)
-            </label>
-            <input
-              id="daily-fuel-mil"
-              type="number"
-              value={fuelMileage}
-              onChange={(e) => setFuelMileage(e.target.value)}
-              placeholder="輸入數字"
-              className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-sky-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-sky-300"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="daily-fuel-type"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              油料種類
-            </label>
-            <input
-              id="daily-fuel-type"
-              type="text"
-              disabled
-              value={selectedVehicle?.fuelType || '柴油'}
-              className="w-full cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="daily-fuel-lit"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              公升數 (L)
-            </label>
-            <input
-              ref={fuelLitersInputRef}
-              id="daily-fuel-lit"
-              type="number"
-              step="any"
-              value={fuelLiters}
-              onChange={(e) => setFuelLiters(e.target.value)}
-              placeholder="輸入公升數"
-              className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="daily-fuel-cost"
-              className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
-            >
-              費用 (元)
-            </label>
-            <input
-              id="daily-fuel-cost"
-              type="number"
-              value={fuelCost}
-              onChange={(e) => setFuelCost(e.target.value)}
-              placeholder="輸入金額"
-              className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
-
-          <div>
+              取消
+            </button>
             <button
               type="submit"
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 active:scale-[0.99] cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-5 py-2 text-sm font-bold text-white shadow-xs transition hover:bg-sky-700 active:scale-[0.99] cursor-pointer"
             >
               <Fuel className="h-4 w-4" aria-hidden="true" />
               送出加油紀錄
             </button>
           </div>
         </form>
-      </section>
+      </dialog>
     </div>
   );
 }
