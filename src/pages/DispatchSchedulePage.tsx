@@ -213,6 +213,7 @@ export function DispatchSchedulePage() {
       color: isNew
         ? EVENT_COLORS[dispatches.length % EVENT_COLORS.length]
         : existing?.color || EVENT_COLORS[0],
+      ...(existing?.departedAt ? { departedAt: existing.departedAt } : {}),
       ...(existing?.arrivedAt ? { arrivedAt: existing.arrivedAt } : {}),
     };
 

@@ -4,22 +4,23 @@ import {
   Activity,
   ArrowRight,
   BarChart3,
-  Building2,
   CalendarClock,
   Car,
-  ClipboardList,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Droplets,
   MapPin,
   MapPinCheck,
+  Navigation,
   Plus,
-  Printer,
   Radio,
   Users,
   Wrench,
 } from 'lucide-react';
 import { useFleetStore } from '../store/useFleetStore';
 import {
+  formatLocalDate,
   getCurrentMonthString,
   getDispatchLiveStatus,
   getTodayString,
@@ -27,12 +28,34 @@ import {
 } from '../lib/dateUtils';
 import type { Dispatch } from '../types/fleet';
 
+type ChartScope = 'week' | 'month';
+
+const WEEKDAY_SHORT = ['日', '一', '二', '三', '四', '五', '六'];
+
 function parseHour(timeStr?: string): number {
   if (!timeStr) return 0;
   const [hStr, mStr] = timeStr.split(':');
   const h = parseInt(hStr || '0', 10);
   const m = parseInt(mStr || '0', 10);
   return (Number.isNaN(h) ? 0 : h) + (Number.isNaN(m) ? 0 : m) / 60;
+}
+
+function formatShortTime(ts?: string): string {
+  if (!ts) return '';
+  return ts.includes(' ') ? ts.split(' ')[1] : ts;
+}
+
+/** 取得含 baseDate 的週一日期 */
+function getMondayOfWeek(baseDate: Date): Date {
+  const d = new Date(
+    baseDate.getFullYear(),
+    baseDate.getMonth(),
+    baseDate.getDate()
+  );
+  const dow = d.getDay(); // 0=Sun..6=Sat
+  const diffToMonday = dow === 0 ? -6 : 1 - dow;
+  d.setDate(d.getDate() + diffToMonday);
+  return d;
 }
 
 export function HomePage() {
@@ -47,6 +70,11 @@ export function HomePage() {
     const timer = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
   }, []);
+
+  // 最下方派車狀況統計圖表狀態（預設本週）
+  const [chartScope, setChartScope] = useState<ChartScope>('week');
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [monthOffset, setMonthOffset] = useState(0);
 
   const todayStr = getTodayString();
   const currentMonth = getCurrentMonthString();
@@ -159,9 +187,11 @@ export function HomePage() {
       lanesMap.set(key, existing);
     }
 
-    // 確保刻度區間為偶數整點，視覺對齊更像行控圖
     const startWindow = Math.max(0, Math.floor(minHour / 2) * 2);
-    const endWindow = Math.min(24, Math.max(startWindow + 12, Math.ceil(maxHour / 2) * 2));
+    const endWindow = Math.min(
+      24,
+      Math.max(startWindow + 12, Math.ceil(maxHour / 2) * 2)
+    );
     const spanHours = Math.max(1, endWindow - startWindow);
 
     const ticks: number[] = [];
@@ -189,86 +219,166 @@ export function HomePage() {
     };
   }, [kpi.todayDispatches, vehicles, now]);
 
-  const moduleCards = [
-    {
-      to: '/daily',
-      lineCode: 'L1',
-      title: '單日派車單',
-      desc: '檢視今日執行車次、抵達時間回報、司機快速加油與 A4 黑白派車單列印',
-      icon: Printer,
-      badge: `今日 ${kpi.todayDispatches.length} 筆`,
-      lineBar: 'bg-amber-500',
-      badgeBg: 'bg-amber-600 text-white dark:bg-amber-500 dark:text-slate-950',
-      borderHover: 'hover:border-amber-400/80 dark:hover:border-amber-400/60',
-    },
-    {
-      to: '/dispatch',
-      lineCode: 'L2',
-      title: '派車排程',
-      desc: '月曆式閉塞區間調度，自動偵測同車時段衝突與跨日時長',
-      icon: CalendarClock,
-      badge: `共 ${dispatches.length} 筆排程`,
-      lineBar: 'bg-blue-500',
-      badgeBg: 'bg-blue-600 text-white dark:bg-blue-500 dark:text-white',
-      borderHover: 'hover:border-blue-400/80 dark:hover:border-blue-400/60',
-    },
-    {
-      to: '/dispatches',
-      lineCode: 'L3',
-      title: '派車單管理',
-      desc: '全域派車紀錄查詢、日期區間篩選、分頁檢視與抵達時間校時',
-      icon: ClipboardList,
-      badge: `共 ${dispatches.length} 筆明細`,
-      lineBar: 'bg-violet-500',
-      badgeBg: 'bg-violet-600 text-white dark:bg-violet-500 dark:text-white',
-      borderHover: 'hover:border-violet-400/80 dark:hover:border-violet-400/60',
-    },
-    {
-      to: '/vehicles',
-      lineCode: 'L4',
-      title: '車輛資料',
-      desc: '管理車隊編組檔案、加油紀錄、保養報價明細與區間 Excel 匯出',
-      icon: Car,
-      badge: `${kpi.activeVehiclesCount} 輛服役中`,
-      lineBar: 'bg-sky-500',
-      badgeBg: 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950',
-      borderHover: 'hover:border-sky-400/80 dark:hover:border-sky-400/60',
-    },
-    {
-      to: '/statistics',
-      lineCode: 'L5',
-      title: '統計作業',
-      desc: '依日期區間統計油料公升與費用、維保項目與沿線站點廠商，支援清單與圖表切換',
-      icon: BarChart3,
-      badge: '圖表 / 清單',
-      lineBar: 'bg-emerald-500',
-      badgeBg:
-        'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950',
-      borderHover: 'hover:border-emerald-400/80 dark:hover:border-emerald-400/60',
-    },
-    {
-      to: '/drivers',
-      lineCode: 'L6',
-      title: '司機人事',
-      desc: '依所屬單位管理司機員編制、同單位代理人與職業執照記錄',
-      icon: Users,
-      badge: `${drivers.length} 位人員`,
-      lineBar: 'bg-teal-500',
-      badgeBg: 'bg-teal-600 text-white dark:bg-teal-500 dark:text-slate-950',
-      borderHover: 'hover:border-teal-400/80 dark:hover:border-teal-400/60',
-    },
-    {
-      to: '/vendors',
-      lineCode: 'L7',
-      title: '廠商管理',
-      desc: '維護沿線配合廠商聯絡窗口、統一編號、加工性質與配送地址',
-      icon: Building2,
-      badge: `${vendors.length} 家廠商`,
-      lineBar: 'bg-orange-500',
-      badgeBg: 'bg-orange-600 text-white dark:bg-orange-500 dark:text-slate-950',
-      borderHover: 'hover:border-orange-400/80 dark:hover:border-orange-400/60',
-    },
-  ];
+  // 週／月派車狀況統計圖表計算
+  const dispatchChart = useMemo(() => {
+    interface ChartBucket {
+      dateStr: string;
+      dayNum: number;
+      monthDayLabel: string;
+      weekdayLabel: string;
+      isWeekend: boolean;
+      isToday: boolean;
+      total: number;
+      arrived: number;
+      departedOnly: number;
+      scheduledOnly: number;
+      hours: number;
+    }
+
+    const buckets: ChartBucket[] = [];
+    let rangeTitle = '';
+    let rangeSubLabel = '';
+
+    if (chartScope === 'week') {
+      const monday = getMondayOfWeek(now);
+      monday.setDate(monday.getDate() + weekOffset * 7);
+      const sunday = new Date(monday);
+      sunday.setDate(monday.getDate() + 6);
+
+      rangeTitle = `${formatLocalDate(monday)} ～ ${formatLocalDate(sunday)}`;
+      rangeSubLabel =
+        weekOffset === 0
+          ? '本週'
+          : weekOffset < 0
+            ? `前 ${Math.abs(weekOffset)} 週`
+            : `後 ${weekOffset} 週`;
+
+      for (let i = 0; i < 7; i++) {
+        const dt = new Date(monday);
+        dt.setDate(monday.getDate() + i);
+        const dateStr = formatLocalDate(dt);
+        const dow = dt.getDay();
+        buckets.push({
+          dateStr,
+          dayNum: dt.getDate(),
+          monthDayLabel: `${String(dt.getMonth() + 1).padStart(2, '0')}/${String(
+            dt.getDate()
+          ).padStart(2, '0')}`,
+          weekdayLabel: `週${WEEKDAY_SHORT[dow]}`,
+          isWeekend: dow === 0 || dow === 6,
+          isToday: dateStr === todayStr,
+          total: 0,
+          arrived: 0,
+          departedOnly: 0,
+          scheduledOnly: 0,
+          hours: 0,
+        });
+      }
+    } else {
+      const targetMonthDate = new Date(
+        now.getFullYear(),
+        now.getMonth() + monthOffset,
+        1
+      );
+      const y = targetMonthDate.getFullYear();
+      const m = targetMonthDate.getMonth();
+      const daysInMonth = new Date(y, m + 1, 0).getDate();
+
+      rangeTitle = `${y} 年 ${m + 1} 月`;
+      rangeSubLabel =
+        monthOffset === 0
+          ? '當月'
+          : monthOffset < 0
+            ? `前 ${Math.abs(monthOffset)} 個月`
+            : `後 ${monthOffset} 個月`;
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dt = new Date(y, m, d);
+        const dateStr = formatLocalDate(dt);
+        const dow = dt.getDay();
+        buckets.push({
+          dateStr,
+          dayNum: d,
+          monthDayLabel: String(d).padStart(2, '0'),
+          weekdayLabel: WEEKDAY_SHORT[dow],
+          isWeekend: dow === 0 || dow === 6,
+          isToday: dateStr === todayStr,
+          total: 0,
+          arrived: 0,
+          departedOnly: 0,
+          scheduledOnly: 0,
+          hours: 0,
+        });
+      }
+    }
+
+    const bucketMap = new Map(buckets.map((b) => [b.dateStr, b]));
+    const vehicleCounts = new Map<
+      string,
+      { plate: string; trips: number; hours: number }
+    >();
+
+    let totalTrips = 0;
+    let totalHours = 0;
+    let totalDeparted = 0;
+    let totalArrived = 0;
+
+    for (const d of dispatches) {
+      const bucket = bucketMap.get(d.date);
+      if (!bucket) continue;
+
+      bucket.total += 1;
+      const hrs = Number(d.hours) || 0;
+      bucket.hours += hrs;
+      totalTrips += 1;
+      totalHours += hrs;
+
+      if (d.departedAt) totalDeparted += 1;
+      if (d.arrivedAt) {
+        bucket.arrived += 1;
+        totalArrived += 1;
+      } else if (d.departedAt) {
+        bucket.departedOnly += 1;
+      } else {
+        bucket.scheduledOnly += 1;
+      }
+
+      const plate =
+        vehicles.find((v) => v.id === d.vehicleId)?.plate || '未指派車輛';
+      const vKey = d.vehicleId || 'unassigned';
+      const prev = vehicleCounts.get(vKey) ?? { plate, trips: 0, hours: 0 };
+      prev.trips += 1;
+      prev.hours += hrs;
+      vehicleCounts.set(vKey, prev);
+    }
+
+    let maxCount = 0;
+    let peakBucket: ChartBucket | null = null;
+    for (const b of buckets) {
+      if (b.total > maxCount) {
+        maxCount = b.total;
+        peakBucket = b;
+      }
+    }
+
+    const chartMax = Math.max(4, maxCount);
+    const vehicleRanking = Array.from(vehicleCounts.values())
+      .sort((a, b) => b.trips - a.trips || b.hours - a.hours)
+      .slice(0, 6);
+
+    return {
+      buckets,
+      rangeTitle,
+      rangeSubLabel,
+      totalTrips,
+      totalHours,
+      totalDeparted,
+      totalArrived,
+      peakBucket,
+      chartMax,
+      vehicleRanking,
+    };
+  }, [chartScope, weekOffset, monthOffset, dispatches, vehicles, now, todayStr]);
 
   return (
     <div className="space-y-6">
@@ -297,7 +407,7 @@ export function HomePage() {
                 </span>
               </div>
               <p className="font-mono-num text-[11px] text-cyan-200/70">
-                OCC MIMIC DISPLAY · 閉塞區間時段與車輛動態即時監控
+                OCC MIMIC DISPLAY · 點選軌道車次方塊可直接定位至單日派車單
               </p>
             </div>
           </div>
@@ -344,7 +454,6 @@ export function HomePage() {
         <div className="px-5 py-4">
           {mimicData.lanes.length === 0 ? (
             <div className="rounded-xl border border-dashed border-cyan-500/30 bg-slate-950/45 px-6 py-7 text-center">
-              {/* Standby Schematic Track Graphic */}
               <div
                 className="mx-auto mb-4 flex max-w-xl items-center justify-between gap-2"
                 aria-hidden="true"
@@ -436,13 +545,11 @@ export function HomePage() {
 
                       {/* Right Schematic Rail Bar */}
                       <div className="relative h-10 flex-1">
-                        {/* Base Rail Line */}
                         <div
                           className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-slate-700/80"
                           aria-hidden="true"
                         />
 
-                        {/* Hour Grid Ticks */}
                         {mimicData.ticks.map((h) => {
                           const leftPct =
                             ((h - mimicData.startWindow) / mimicData.spanHours) *
@@ -457,7 +564,6 @@ export function HomePage() {
                           );
                         })}
 
-                        {/* Live Current Time Vertical Cursor */}
                         {mimicData.nowPercent !== null && (
                           <span
                             style={{ left: `${mimicData.nowPercent}%` }}
@@ -466,7 +572,7 @@ export function HomePage() {
                           />
                         )}
 
-                        {/* Dispatch Train Blocks */}
+                        {/* Dispatch Train Blocks -> 帶 date 與 highlight 參數跳轉單日派車單 */}
                         {lane.trips.map((d) => {
                           const sh = parseHour(d.startTime);
                           let eh = parseHour(d.endTime);
@@ -506,12 +612,14 @@ export function HomePage() {
                             blockStyle =
                               'border-cyan-400/80 bg-cyan-600/85 text-white shadow-sm shadow-cyan-500/30';
                             dotStyle = 'bg-cyan-200';
-                            statusLabel = '已抵達';
-                          } else if (status === 'active') {
+                            statusLabel = `已抵達 ${formatShortTime(d.arrivedAt)}`;
+                          } else if (d.departedAt || status === 'active') {
                             blockStyle =
                               'border-emerald-400/90 bg-emerald-600/90 text-white shadow-sm shadow-emerald-500/40';
                             dotStyle = 'occ-beacon bg-emerald-200';
-                            statusLabel = '行駛中';
+                            statusLabel = d.departedAt
+                              ? `已發車 ${formatShortTime(d.departedAt)}`
+                              : '行駛中';
                           } else if (status === 'upcoming') {
                             blockStyle =
                               'border-amber-400/80 bg-amber-600/85 text-white shadow-sm shadow-amber-500/30';
@@ -519,16 +627,20 @@ export function HomePage() {
                             statusLabel = '即將發車';
                           }
 
+                          const targetUrl = `/daily?date=${encodeURIComponent(
+                            d.date
+                          )}&highlight=${encodeURIComponent(d.id)}`;
+
                           return (
                             <Link
                               key={d.id}
-                              to="/daily"
-                              title={`${d.startTime}-${d.endTime}｜${drv}｜${ven}｜${statusLabel}`}
+                              to={targetUrl}
+                              title={`${d.startTime}-${d.endTime}｜${drv}｜${ven}｜${statusLabel}（點擊定位至單日派車單）`}
                               style={{
                                 left: `${leftPct}%`,
                                 width: `${Math.min(100 - leftPct, widthPct)}%`,
                               }}
-                              className={`absolute top-1 bottom-1 z-10 flex items-center gap-1.5 overflow-hidden rounded-lg border px-2 text-[11px] font-bold transition hover:brightness-110 ${blockStyle}`}
+                              className={`absolute top-1 bottom-1 z-10 flex items-center gap-1.5 overflow-hidden rounded-lg border px-2 text-[11px] font-bold transition hover:scale-[1.01] hover:brightness-115 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300 ${blockStyle}`}
                             >
                               <span
                                 className={`h-2 w-2 shrink-0 rounded-full ${dotStyle}`}
@@ -624,7 +736,10 @@ export function HomePage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {/* KPI 1 */}
           <div className="occ-panel relative overflow-hidden rounded-2xl p-5">
-            <div className="absolute inset-x-0 top-0 h-1 bg-cyan-500" aria-hidden="true" />
+            <div
+              className="absolute inset-x-0 top-0 h-1 bg-cyan-500"
+              aria-hidden="true"
+            />
             <div className="flex items-center justify-between">
               <div>
                 <span className="font-mono-num block text-[10px] font-bold tracking-widest text-cyan-700 uppercase dark:text-cyan-400">
@@ -662,7 +777,10 @@ export function HomePage() {
 
           {/* KPI 2 */}
           <div className="occ-panel relative overflow-hidden rounded-2xl p-5">
-            <div className="absolute inset-x-0 top-0 h-1 bg-sky-500" aria-hidden="true" />
+            <div
+              className="absolute inset-x-0 top-0 h-1 bg-sky-500"
+              aria-hidden="true"
+            />
             <div className="flex items-center justify-between">
               <div>
                 <span className="font-mono-num block text-[10px] font-bold tracking-widest text-sky-700 uppercase dark:text-sky-400">
@@ -721,7 +839,10 @@ export function HomePage() {
 
           {/* KPI 3 */}
           <div className="occ-panel relative overflow-hidden rounded-2xl p-5">
-            <div className="absolute inset-x-0 top-0 h-1 bg-emerald-500" aria-hidden="true" />
+            <div
+              className="absolute inset-x-0 top-0 h-1 bg-emerald-500"
+              aria-hidden="true"
+            />
             <div className="flex items-center justify-between">
               <div>
                 <span className="font-mono-num block text-[10px] font-bold tracking-widest text-emerald-700 uppercase dark:text-emerald-400">
@@ -754,7 +875,10 @@ export function HomePage() {
 
           {/* KPI 4 */}
           <div className="occ-panel relative overflow-hidden rounded-2xl p-5">
-            <div className="absolute inset-x-0 top-0 h-1 bg-amber-500" aria-hidden="true" />
+            <div
+              className="absolute inset-x-0 top-0 h-1 bg-amber-500"
+              aria-hidden="true"
+            />
             <div className="flex items-center justify-between">
               <div>
                 <span className="font-mono-num block text-[10px] font-bold tracking-widest text-amber-700 uppercase dark:text-amber-400">
@@ -851,15 +975,16 @@ export function HomePage() {
                 now
               );
               const accent = resolveDispatchAccent(d.color);
-              const arrivedShort = d.arrivedAt
-                ? d.arrivedAt.includes(' ')
-                  ? d.arrivedAt.split(' ')[1]
-                  : d.arrivedAt
-                : '';
+              const departedShort = formatShortTime(d.departedAt);
+              const arrivedShort = formatShortTime(d.arrivedAt);
+              const targetUrl = `/daily?date=${encodeURIComponent(
+                d.date
+              )}&highlight=${encodeURIComponent(d.id)}`;
 
               return (
-                <div
+                <Link
                   key={d.id}
+                  to={targetUrl}
                   className="flex flex-col gap-3 px-5 py-3.5 transition hover:bg-cyan-50/40 sm:flex-row sm:items-center sm:justify-between dark:hover:bg-cyan-950/25"
                 >
                   <div className="flex items-center gap-3">
@@ -874,9 +999,21 @@ export function HomePage() {
                         <span className="font-mono-num rounded-lg bg-slate-900 px-2.5 py-0.5 text-xs font-bold tracking-wider text-cyan-300 dark:bg-slate-950 dark:ring-1 dark:ring-cyan-500/35">
                           {d.startTime} - {d.endTime}
                         </span>
+                        {d.departedAt && (
+                          <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-300">
+                            <Navigation
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
+                            已發車 {departedShort}
+                          </span>
+                        )}
                         {d.arrivedAt ? (
                           <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-bold text-cyan-800 dark:text-cyan-300">
-                            <MapPinCheck className="h-3 w-3" aria-hidden="true" />
+                            <MapPinCheck
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
                             已抵達 {arrivedShort}
                           </span>
                         ) : (
@@ -930,72 +1067,390 @@ export function HomePage() {
                       {d.hours} h
                     </span>
                   </div>
-                </div>
+                </Link>
               );
             })
           )}
         </div>
       </section>
 
-      {/* 4. 全線行控子系統快速入口 (MRT Line Modules Grid) */}
-      <section aria-label="核心管理模組">
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-bold tracking-wide text-slate-800 dark:text-slate-100">
-              全線行控子系統入口
-            </h2>
-            <span className="font-mono-num text-[11px] font-semibold text-slate-400">
-              L1 — L7 SUBSYSTEMS
+      {/* 4. 本週／當月派車狀況統計圖表區塊（取代核心管理模組） */}
+      <section
+        aria-label="本週與當月派車狀況統計圖表"
+        className="occ-panel relative overflow-hidden rounded-2xl"
+      >
+        <div
+          className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-cyan-500 via-blue-500 to-emerald-500"
+          aria-hidden="true"
+        />
+
+        {/* 圖表標題與週／月切換控制列 */}
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 px-5 py-4 lg:flex-row lg:items-center dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-500/30 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400">
+              <BarChart3 className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900 sm:text-base dark:text-white">
+                  {chartScope === 'week'
+                    ? '本週派車狀況統計圖表'
+                    : '當月派車狀況統計圖表'}
+                </h2>
+                <span className="font-mono-num rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-bold text-cyan-800 dark:text-cyan-300">
+                  {dispatchChart.rangeSubLabel} · {dispatchChart.rangeTitle}
+                </span>
+              </div>
+              <p className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
+                DISPATCH ANALYTICS · 點擊任一日期長條可跳轉檢視當日派車單
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* 週／月視圖切換按鈕 */}
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-bold dark:border-slate-700 dark:bg-slate-950">
+              <button
+                type="button"
+                onClick={() => setChartScope('week')}
+                aria-pressed={chartScope === 'week'}
+                className={`rounded-lg px-3 py-1.5 transition cursor-pointer ${
+                  chartScope === 'week'
+                    ? 'bg-cyan-600 text-white shadow-xs dark:bg-cyan-500 dark:text-slate-950'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                }`}
+              >
+                週統計
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartScope('month')}
+                aria-pressed={chartScope === 'month'}
+                className={`rounded-lg px-3 py-1.5 transition cursor-pointer ${
+                  chartScope === 'month'
+                    ? 'bg-cyan-600 text-white shadow-xs dark:bg-cyan-500 dark:text-slate-950'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                }`}
+              >
+                當月統計
+              </button>
+            </div>
+
+            {/* 上一週 / 下一週 或 上一月 / 下一月 導覽按鈕 */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  chartScope === 'week'
+                    ? setWeekOffset((w) => w - 1)
+                    : setMonthOffset((m) => m - 1)
+                }
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:border-cyan-500 hover:text-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-400 dark:hover:text-cyan-300 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                {chartScope === 'week' ? '上一週' : '上一月'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  chartScope === 'week' ? setWeekOffset(0) : setMonthOffset(0)
+                }
+                disabled={
+                  chartScope === 'week' ? weekOffset === 0 : monthOffset === 0
+                }
+                className="rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-default disabled:opacity-45 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+              >
+                {chartScope === 'week' ? '本週' : '本月'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  chartScope === 'week'
+                    ? setWeekOffset((w) => w + 1)
+                    : setMonthOffset((m) => m + 1)
+                }
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:border-cyan-500 hover:text-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-400 dark:hover:text-cyan-300 cursor-pointer"
+              >
+                {chartScope === 'week' ? '下一週' : '下一月'}
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 區間統計摘要條 + 圖例 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-slate-50/70 px-5 py-3 text-xs dark:border-slate-800 dark:bg-[#08101f]">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 font-medium text-slate-600 dark:text-slate-300">
+            <span>
+              區間總趟次{' '}
+              <strong className="font-mono-num text-sm text-slate-900 dark:text-white">
+                {dispatchChart.totalTrips}
+              </strong>{' '}
+              趟
+            </span>
+            <span className="text-slate-300 dark:text-slate-700">|</span>
+            <span>
+              預計總時長{' '}
+              <strong className="font-mono-num text-sm text-amber-600 dark:text-amber-400">
+                {dispatchChart.totalHours.toFixed(1)}
+              </strong>{' '}
+              h
+            </span>
+            <span className="text-slate-300 dark:text-slate-700">|</span>
+            <span>
+              已發車{' '}
+              <strong className="font-mono-num text-sm text-blue-600 dark:text-blue-400">
+                {dispatchChart.totalDeparted}
+              </strong>{' '}
+              筆
+            </span>
+            <span className="text-slate-300 dark:text-slate-700">|</span>
+            <span>
+              已抵達{' '}
+              <strong className="font-mono-num text-sm text-cyan-700 dark:text-cyan-400">
+                {dispatchChart.totalArrived}
+              </strong>{' '}
+              筆
+            </span>
+            {dispatchChart.peakBucket && (
+              <>
+                <span className="text-slate-300 dark:text-slate-700">|</span>
+                <span>
+                  最高峰{' '}
+                  <strong className="font-mono-num text-sm text-emerald-700 dark:text-emerald-400">
+                    {dispatchChart.peakBucket.dateStr} (
+                    {dispatchChart.peakBucket.total} 趟)
+                  </strong>
+                </span>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-xs bg-cyan-500" />
+              已抵達
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-xs bg-blue-500" />
+              已發車
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-xs bg-amber-500" />
+              已排程待發
             </span>
           </div>
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {moduleCards.map((card) => {
-            const Icon = card.icon;
-            return (
-              <Link
-                key={card.to}
-                to={card.to}
-                className={`occ-panel group relative flex flex-col justify-between overflow-hidden rounded-2xl p-5 transition duration-200 hover:-translate-y-0.5 hover:shadow-lg ${card.borderHover}`}
-              >
+
+        {/* 主柱狀圖繪製區 */}
+        <div className="p-5">
+          <div className="overflow-x-auto pb-2 custom-scrollbar">
+            <div
+              className={
+                chartScope === 'week' ? 'min-w-[540px]' : 'min-w-[820px]'
+              }
+            >
+              <div className="relative h-60 pt-7 pb-2">
+                {/* 水平基準輔助線 */}
                 <div
-                  className={`absolute inset-x-0 top-0 h-1 ${card.lineBar}`}
+                  className="pointer-events-none absolute inset-x-0 top-7 bottom-2 flex flex-col justify-between"
                   aria-hidden="true"
-                />
-                <div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className={`occ-line-badge h-8 w-10 text-xs shadow-xs ${card.badgeBg}`}
-                      >
-                        {card.lineCode}
+                >
+                  {[
+                    dispatchChart.chartMax,
+                    Math.ceil(dispatchChart.chartMax / 2),
+                    0,
+                  ].map((val, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <span className="font-mono-num w-6 text-right text-[10px] font-semibold text-slate-400">
+                        {val}
                       </span>
-                      <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-300">
-                        <Icon className="h-4 w-4" aria-hidden="true" />
-                      </span>
+                      <div className="h-px flex-1 border-b border-dashed border-slate-200 dark:border-slate-800" />
                     </div>
-                    <span className="occ-readout font-mono-num rounded-lg px-2.5 py-0.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                      {card.badge}
-                    </span>
-                  </div>
-                  <h3 className="mt-4 text-base font-bold text-slate-900 transition group-hover:text-cyan-700 dark:text-white dark:group-hover:text-cyan-300">
-                    {card.title}
-                  </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    {card.desc}
-                  </p>
+                  ))}
                 </div>
 
-                <div className="mt-4 flex items-center text-xs font-bold text-cyan-700 opacity-85 transition group-hover:opacity-100 dark:text-cyan-400">
-                  進入行控單元
-                  <ArrowRight
-                    className="ml-1 h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  />
+                {/* 長條柱群組 */}
+                <div
+                  className={`relative z-10 flex h-full items-end pl-8 ${
+                    chartScope === 'week' ? 'gap-3 sm:gap-5' : 'gap-1'
+                  }`}
+                >
+                  {dispatchChart.buckets.map((b) => {
+                    const totalPct =
+                      b.total > 0
+                        ? Math.max(8, (b.total / dispatchChart.chartMax) * 100)
+                        : 0;
+                    const arrivedRatio =
+                      b.total > 0 ? (b.arrived / b.total) * 100 : 0;
+                    const departedRatio =
+                      b.total > 0 ? (b.departedOnly / b.total) * 100 : 0;
+                    const scheduledRatio =
+                      b.total > 0 ? (b.scheduledOnly / b.total) * 100 : 0;
+
+                    return (
+                      <Link
+                        key={b.dateStr}
+                        to={`/daily?date=${encodeURIComponent(b.dateStr)}`}
+                        title={`${b.dateStr}（${b.weekdayLabel}）｜總計 ${b.total} 趟（${b.hours.toFixed(
+                          1
+                        )} h）｜已抵達 ${b.arrived}、已發車 ${
+                          b.departedOnly
+                        }、待發 ${b.scheduledOnly}`}
+                        className="group flex h-full flex-1 flex-col items-center justify-end"
+                      >
+                        {/* 上方數值標籤 */}
+                        <div className="mb-1 flex flex-col items-center">
+                          {b.total > 0 ? (
+                            <>
+                              <span className="font-mono-num text-[11px] font-bold text-slate-800 group-hover:text-cyan-600 dark:text-slate-100 dark:group-hover:text-cyan-300">
+                                {b.total}
+                              </span>
+                              {chartScope === 'week' && (
+                                <span className="font-mono-num text-[10px] font-medium text-slate-400">
+                                  {b.hours.toFixed(1)}h
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="font-mono-num text-[10px] text-slate-300 dark:text-slate-700">
+                              0
+                            </span>
+                          )}
+                        </div>
+
+                        {/* 堆疊長條容器 */}
+                        <div
+                          className={`flex w-full items-end justify-center ${
+                            chartScope === 'week'
+                              ? 'max-w-[52px]'
+                              : 'max-w-[20px]'
+                          } h-[168px]`}
+                        >
+                          {b.total > 0 ? (
+                            <div
+                              style={{ height: `${totalPct}%` }}
+                              className={`flex w-full flex-col justify-end overflow-hidden rounded-t-lg shadow-xs transition duration-200 group-hover:brightness-110 ${
+                                b.isToday
+                                  ? 'ring-2 ring-cyan-400 ring-offset-1 dark:ring-offset-slate-900'
+                                  : ''
+                              }`}
+                            >
+                              {scheduledRatio > 0 && (
+                                <div
+                                  style={{ height: `${scheduledRatio}%` }}
+                                  className="w-full bg-amber-500"
+                                />
+                              )}
+                              {departedRatio > 0 && (
+                                <div
+                                  style={{ height: `${departedRatio}%` }}
+                                  className="w-full bg-blue-500"
+                                />
+                              )}
+                              {arrivedRatio > 0 && (
+                                <div
+                                  style={{ height: `${arrivedRatio}%` }}
+                                  className="w-full bg-cyan-500"
+                                />
+                              )}
+                            </div>
+                          ) : (
+                            <div
+                              className={`h-1.5 w-full rounded-full ${
+                                b.isToday
+                                  ? 'bg-cyan-500/60'
+                                  : 'bg-slate-200/80 dark:bg-slate-800'
+                              }`}
+                            />
+                          )}
+                        </div>
+                      </Link>
+                    );
+                  })}
                 </div>
-              </Link>
-            );
-          })}
+              </div>
+
+              {/* X 軸日期標籤列 */}
+              <div
+                className={`mt-1 flex pl-8 ${
+                  chartScope === 'week' ? 'gap-3 sm:gap-5' : 'gap-1'
+                }`}
+              >
+                {dispatchChart.buckets.map((b) => (
+                  <div
+                    key={b.dateStr}
+                    className="flex flex-1 flex-col items-center text-center"
+                  >
+                    <span
+                      className={`font-mono-num rounded px-1 py-0.5 text-[11px] font-bold ${
+                        b.isToday
+                          ? 'bg-cyan-600 text-white dark:bg-cyan-500 dark:text-slate-950'
+                          : b.isWeekend
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {b.monthDayLabel}
+                    </span>
+                    <span
+                      className={`mt-0.5 text-[10px] font-semibold ${
+                        b.isWeekend
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
+                      {b.weekdayLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 區間各車輛出勤分佈條（有資料時呈現） */}
+          {dispatchChart.vehicleRanking.length > 0 && (
+            <div className="mt-5 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+              <div className="mb-2.5 flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
+                <span>區間車輛出勤排行（Top 6）</span>
+                <span className="font-mono-num text-[11px] font-semibold text-slate-400">
+                  趟次 / 預計時長
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {dispatchChart.vehicleRanking.map((v) => {
+                  const maxTrips = dispatchChart.vehicleRanking[0]?.trips || 1;
+                  const pct = Math.max(10, Math.round((v.trips / maxTrips) * 100));
+                  return (
+                    <div
+                      key={v.plate}
+                      className="occ-readout rounded-xl px-3 py-2.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="occ-plate-tag font-bold text-slate-900 dark:text-sky-300">
+                          {v.plate}
+                        </span>
+                        <span className="font-mono-num font-bold text-slate-700 dark:text-slate-200">
+                          {v.trips} 趟{' '}
+                          <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                            ({v.hours.toFixed(1)}h)
+                          </span>
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-500"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </section>
     </div>

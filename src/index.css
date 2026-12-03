@@ -175,6 +175,39 @@ html {
   }
 }
 
+/* 行控分頁底線指示器（以偽元素 border 繪製，確保高對比模式可見且不改變尺寸） */
+.occ-tab {
+  position: relative;
+}
+
+.occ-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.75rem 0;
+  border-block-end: 3px solid currentColor;
+  border-radius: 9999px;
+}
+
+/* 從軌道模擬盤跳轉至單日派車單的焦點高亮動畫 */
+@keyframes occ-highlight-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 4px rgba(6, 182, 212, 0.35), 0 10px 25px -8px rgba(6, 182, 212, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(6, 182, 212, 0.55), 0 12px 30px -6px rgba(6, 182, 212, 0.5);
+  }
+}
+
+.occ-highlight-card {
+  animation: occ-highlight-pulse 2s ease-in-out 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .occ-highlight-card {
+    animation: none;
+  }
+}
+
 /* 等寬數字，讓車牌、時段、里程、金額精準對齊 */
 .font-mono-num {
   font-family: 'JetBrains Mono', 'Inter', ui-monospace, SFMono-Regular, monospace;

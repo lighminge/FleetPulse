@@ -14,6 +14,7 @@ import type {
   ConnectionStatus,
   Dispatch,
   Driver,
+  DriverLeave,
   FuelLog,
   MaintenanceLog,
   Vehicle,
@@ -122,6 +123,13 @@ interface FleetState {
   saveVehicle: (vehicle: Vehicle) => Promise<void>;
   saveDriver: (driver: Driver) => Promise<void>;
   deleteDriver: (id: string) => Promise<void>;
+  saveDriverLeave: (
+    driverId: string,
+    leave: DriverLeave,
+    isNew: boolean,
+    previousDriverId?: string
+  ) => Promise<void>;
+  deleteDriverLeave: (driverId: string, leaveId: string) => Promise<void>;
   saveVendor: (vendor: Vendor) => Promise<void>;
   deleteVendor: (id: string) => Promise<void>;
   saveDispatch: (dispatch: Dispatch) => Promise<void>;
@@ -285,6 +293,48 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
     deleteDriver: async (id) => {
       await removeFromCollection('drivers', id);
+    },
+
+    saveDriverLeave: async (driverId, leave, isNew, previousDriverId) => {
+      // 若編輯時變更了請假人員，先從原人員的 leaveLogs 移除
+      if (previousDriverId && previousDriverId !== driverId) {
+        const prevDriver = get().drivers.find((d) => d.id === previousDriverId);
+        if (prevDriver) {
+          await upsertToCollection('drivers', {
+            ...prevDriver,
+            leaveLogs: (prevDriver.leaveLogs || []).filter(
+              (l) => l.id !== leave.id
+            ),
+          });
+        }
+      }
+
+      const target = get().drivers.find((d) => d.id === driverId);
+      if (!target) return;
+
+      const existingLeaves = target.leaveLogs || [];
+      const existsInTarget = existingLeaves.some((l) => l.id === leave.id);
+      const nextLeaves =
+        isNew || !existsInTarget
+          ? [...existingLeaves, { ...leave, driverId }]
+          : existingLeaves.map((item) =>
+              item.id === leave.id ? { ...leave, driverId } : item
+            );
+
+      await upsertToCollection('drivers', {
+        ...target,
+        leaveLogs: nextLeaves,
+      });
+    },
+
+    deleteDriverLeave: async (driverId, leaveId) => {
+      const target = get().drivers.find((d) => d.id === driverId);
+      if (!target) return;
+
+      await upsertToCollection('drivers', {
+        ...target,
+        leaveLogs: (target.leaveLogs || []).filter((l) => l.id !== leaveId),
+      });
     },
 
     saveVendor: async (vendor) => {

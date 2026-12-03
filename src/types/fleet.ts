@@ -2,6 +2,27 @@ export type FuelType = '柴油' | '92無鉛' | '95無鉛' | '98無鉛';
 export type VehicleType = '貨車' | '小客車';
 export type YesNo = '否' | '是';
 export type Gender = '男' | '女';
+export type LeaveType =
+  | '特休'
+  | '事假'
+  | '病假'
+  | '公假'
+  | '婚假'
+  | '喪假'
+  | '補休'
+  | '其他';
+export type LeavePeriod = '全天' | '上午' | '下午' | '自訂時段';
+
+export interface DriverLeave {
+  id: string;
+  driverId: string;
+  date: string;
+  leaveType: LeaveType | string;
+  period: LeavePeriod | string;
+  hours?: string;
+  deputy?: string;
+  reason?: string;
+}
 
 export interface FuelLog {
   id: string;
@@ -56,6 +77,7 @@ export interface Driver {
   other: string;
   licenses: string;
   medical: string;
+  leaveLogs?: DriverLeave[];
 }
 
 export interface Vendor {
@@ -83,6 +105,7 @@ export interface Dispatch {
   hours: string;
   vendorId: string;
   color: string;
+  departedAt?: string;
   arrivedAt?: string;
 }
 
