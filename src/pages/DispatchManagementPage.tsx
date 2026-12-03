@@ -821,15 +821,14 @@ export function DispatchManagementPage() {
                 <th className="px-4 py-3 whitespace-nowrap">司機姓名</th>
                 <th className="px-4 py-3 whitespace-nowrap">使用車輛</th>
                 <th className="px-4 py-3 whitespace-nowrap">目的地（廠商）</th>
-                <th className="px-4 py-3 whitespace-nowrap">發車時間</th>
-                <th className="px-4 py-3 whitespace-nowrap">抵達目的地時間</th>
+                <th className="px-4 py-3 whitespace-nowrap">發車 / 抵達時間</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {pagedDispatches.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={9}
+                    colSpan={8}
                     data-no-label="true"
                     className="py-12 text-center text-sm text-slate-500 dark:text-slate-400"
                   >
@@ -945,43 +944,52 @@ export function DispatchManagementPage() {
                       </td>
 
                       <td
-                        data-label="發車時間"
-                        className="px-4 py-3 whitespace-nowrap"
+                        data-label="發車 / 抵達時間"
+                        className="px-4 py-2.5 whitespace-nowrap"
                       >
-                        {d.departedAt ? (
-                          <span className="font-mono-num inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300">
-                            <Navigation
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            {d.departedAt}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                            <Clock className="h-3 w-3" aria-hidden="true" />
-                            尚未發車
-                          </span>
-                        )}
-                      </td>
+                        <div className="flex flex-col items-end gap-1.5 sm:items-start">
+                          {d.departedAt ? (
+                            <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-blue-300 bg-blue-50 px-2 py-0.5 text-xs font-bold text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300">
+                              <Navigation
+                                className="h-3 w-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="font-sans text-[11px] opacity-80">
+                                發
+                              </span>
+                              {d.departedAt}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                              <Clock
+                                className="h-3 w-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              發：尚未發車
+                            </span>
+                          )}
 
-                      <td
-                        data-label="抵達目的地時間"
-                        className="px-4 py-3 whitespace-nowrap"
-                      >
-                        {d.arrivedAt ? (
-                          <span className="font-mono-num inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
-                            <MapPinCheck
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            {d.arrivedAt}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                            <Clock className="h-3 w-3" aria-hidden="true" />
-                            尚未記錄
-                          </span>
-                        )}
+                          {d.arrivedAt ? (
+                            <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
+                              <MapPinCheck
+                                className="h-3 w-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="font-sans text-[11px] opacity-80">
+                                抵
+                              </span>
+                              {d.arrivedAt}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                              <Clock
+                                className="h-3 w-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              抵：尚未抵達
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

@@ -25,6 +25,7 @@ import {
   getDispatchLiveStatus,
   getTodayString,
   resolveDispatchAccent,
+  shiftDateString,
 } from '../lib/dateUtils';
 import type { Dispatch } from '../types/fleet';
 
@@ -71,10 +72,21 @@ export function HomePage() {
     return () => clearInterval(timer);
   }, []);
 
+  // 軌道模擬盤檢視日期（預設今日，可切換前後日期檢視預排或歷史行程）
+  const [mimicDate, setMimicDate] = useState(() => getTodayString());
+
   // 最下方派車狀況統計圖表狀態（預設本週）
   const [chartScope, setChartScope] = useState<ChartScope>('week');
   const [weekOffset, setWeekOffset] = useState(0);
   const [monthOffset, setMonthOffset] = useState(0);
+
+  const openNativeDatePicker = (e: React.MouseEvent<HTMLInputElement>) => {
+    try {
+      e.currentTarget.showPicker?.();
+    } catch {
+      // 靜默略過不支援 showPicker 的環境
+    }
+  };
 
   const todayStr = getTodayString();
   const currentMonth = getCurrentMonthString();
@@ -161,8 +173,12 @@ export function HomePage() {
     };
   }, [vehicles, dispatches, todayStr, currentMonth, now]);
 
-  // 依車輛分組今日車次，渲染 OCC 軌道模擬盤 (Mimic Track Lanes)
+  // 依車輛分組指定日期（mimicDate）車次，渲染 OCC 軌道模擬盤 (Mimic Track Lanes)
   const mimicData = useMemo(() => {
+    const dayDispatches = dispatches
+      .filter((d) => d.date === mimicDate)
+      .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
+
     const lanesMap = new Map<
       string,
       { vehicleId: string; plate: string; brand: string; trips: Dispatch[] }
@@ -170,13 +186,24 @@ export function HomePage() {
 
     let minHour = 7;
     let maxHour = 21;
+    let totalHours = 0;
+    let departedCount = 0;
+    let arrivedCount = 0;
+    const vehicleIds = new Set<string>();
+    const driverIds = new Set<string>();
 
-    for (const d of kpi.todayDispatches) {
+    for (const d of dayDispatches) {
       const sh = parseHour(d.startTime);
       let eh = parseHour(d.endTime);
       if (eh <= sh) eh = Math.min(24, sh + Number(d.hours || 1));
       if (sh < minHour) minHour = Math.floor(sh);
       if (eh > maxHour) maxHour = Math.min(24, Math.ceil(eh));
+
+      totalHours += Number(d.hours) || 0;
+      if (d.departedAt) departedCount++;
+      if (d.arrivedAt) arrivedCount++;
+      if (d.vehicleId) vehicleIds.add(d.vehicleId);
+      if (d.driverId) driverIds.add(d.driverId);
 
       const veh = vehicles.find((v) => v.id === d.vehicleId);
       const key = d.vehicleId || `unassigned-${d.id}`;
@@ -202,17 +229,36 @@ export function HomePage() {
       ticks.push(h);
     }
 
+    const isToday = mimicDate === todayStr;
+    const isFuture = mimicDate > todayStr;
+    const isPast = mimicDate < todayStr;
+
     const nowHour = now.getHours() + now.getMinutes() / 60;
     const nowPercent =
-      nowHour >= startWindow && nowHour <= endWindow
+      isToday && nowHour >= startWindow && nowHour <= endWindow
         ? ((nowHour - startWindow) / spanHours) * 100
         : null;
     const nowLabel = `${String(now.getHours()).padStart(2, '0')}:${String(
       now.getMinutes()
     ).padStart(2, '0')}`;
 
+    const arrivalRatePct =
+      dayDispatches.length > 0
+        ? Math.round((arrivedCount / dayDispatches.length) * 100)
+        : 0;
+
     return {
       lanes: Array.from(lanesMap.values()),
+      totalTrips: dayDispatches.length,
+      totalHours,
+      vehicleCount: vehicleIds.size,
+      driverCount: driverIds.size,
+      departedCount,
+      arrivedCount,
+      arrivalRatePct,
+      isToday,
+      isFuture,
+      isPast,
       startWindow,
       endWindow,
       spanHours,
@@ -220,7 +266,7 @@ export function HomePage() {
       nowPercent,
       nowLabel,
     };
-  }, [kpi.todayDispatches, vehicles, now]);
+  }, [dispatches, mimicDate, todayStr, vehicles, now]);
 
   // 週／月派車狀況統計圖表計算
   const dispatchChart = useMemo(() => {
@@ -391,33 +437,102 @@ export function HomePage() {
         className="occ-mimic-board overflow-hidden rounded-2xl"
       >
         {/* Top Mimic Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/20 bg-slate-950/55 px-5 py-3.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
-              <Radio className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold tracking-wide text-white sm:text-base">
-                  車隊即時運行軌道模擬盤
-                </h2>
-                <span className="font-mono-num inline-flex items-center gap-1.5 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold tracking-wider text-emerald-300">
-                  <span
-                    className="occ-beacon h-1.5 w-1.5 rounded-full bg-emerald-400"
-                    aria-hidden="true"
-                  />
-                  LIVE · {todayStr}
-                </span>
+        <div className="flex flex-col gap-3 border-b border-cyan-500/20 bg-slate-950/55 px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
+                <Radio className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-bold tracking-wide text-white sm:text-base">
+                    車隊即時運行軌道模擬盤
+                  </h2>
+                  {mimicData.isToday ? (
+                    <span className="font-mono-num inline-flex items-center gap-1.5 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold tracking-wider text-emerald-300">
+                      <span
+                        className="occ-beacon h-1.5 w-1.5 rounded-full bg-emerald-400"
+                        aria-hidden="true"
+                      />
+                      LIVE · {mimicDate}
+                    </span>
+                  ) : mimicData.isFuture ? (
+                    <span className="font-mono-num inline-flex items-center gap-1.5 rounded-md border border-indigo-400/45 bg-indigo-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wider text-indigo-200">
+                      PRE-PLAN 預排 · {mimicDate}
+                    </span>
+                  ) : (
+                    <span className="font-mono-num inline-flex items-center gap-1.5 rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold tracking-wider text-amber-200">
+                      HISTORY 歷史 · {mimicDate}
+                    </span>
+                  )}
+                </div>
+                <p className="font-mono-num text-[11px] text-cyan-200/70">
+                  OCC MIMIC DISPLAY · 可切換日期檢視預排行程，點選方塊定位至單日派車單
+                </p>
               </div>
-              <p className="font-mono-num text-[11px] text-cyan-200/70">
-                OCC MIMIC DISPLAY · 點選軌道車次方塊可直接定位至單日派車單
-              </p>
+            </div>
+
+            {/* 切換檢視日期控制列 + 快速動作 */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1 rounded-xl border border-cyan-500/30 bg-slate-900/85 p-1">
+                <button
+                  type="button"
+                  onClick={() => setMimicDate((d) => shiftDateString(d, -1))}
+                  aria-label="軌道模擬盤前一天"
+                  title="前一天"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-cyan-200 transition hover:bg-cyan-500/20 hover:text-white cursor-pointer"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <input
+                  type="date"
+                  aria-label="選擇軌道模擬盤日期"
+                  value={mimicDate}
+                  onClick={openNativeDatePicker}
+                  onChange={(e) => {
+                    if (e.target.value) setMimicDate(e.target.value);
+                  }}
+                  className="font-mono-num cursor-pointer rounded-lg border border-slate-700/80 bg-slate-950 px-2 py-1 text-xs font-bold text-cyan-200 outline-none focus:border-cyan-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => setMimicDate((d) => shiftDateString(d, 1))}
+                  aria-label="軌道模擬盤後一天"
+                  title="後一天"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-cyan-200 transition hover:bg-cyan-500/20 hover:text-white cursor-pointer"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMimicDate(todayStr)}
+                  disabled={mimicData.isToday}
+                  className="rounded-lg bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 transition hover:bg-cyan-500/30 disabled:cursor-default disabled:opacity-40 cursor-pointer"
+                >
+                  今天
+                </button>
+              </div>
+
+              <Link
+                to="/dispatch"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-sm shadow-cyan-500/25 transition hover:bg-cyan-400"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                登記新派車
+              </Link>
+              <Link
+                to={`/daily?date=${encodeURIComponent(mimicDate)}`}
+                className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-3 py-2 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/20"
+              >
+                單日派車單
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Signal Legend */}
-            <div className="hidden items-center gap-3 rounded-lg border border-slate-700/80 bg-slate-900/75 px-3 py-1.5 text-[11px] font-semibold text-slate-300 xl:flex">
+          {/* Signal Legend Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-300">
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
               <span className="inline-flex items-center gap-1.5">
                 <span className="occ-beacon h-2 w-2 rounded-full bg-blue-400" />
                 已發車
@@ -431,6 +546,10 @@ export function HomePage() {
                 即將發車
               </span>
               <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-indigo-400" />
+                預排行程
+              </span>
+              <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-cyan-400" />
                 已抵達
               </span>
@@ -439,21 +558,14 @@ export function HomePage() {
                 已結束
               </span>
             </div>
-
-            <Link
-              to="/dispatch"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-sm shadow-cyan-500/25 transition hover:bg-cyan-400"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              登記新派車
-            </Link>
-            <Link
-              to="/daily"
-              className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-3 py-2 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/20"
-            >
-              單日派車單
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
+            <div className="hidden items-center gap-2 text-[10px] text-slate-400 sm:flex">
+              <span className="font-mono-num rounded border border-blue-400/70 bg-blue-950/90 px-1.5 py-0.5 font-bold text-blue-200">
+                左上浮貼：發 HH:MM
+              </span>
+              <span className="font-mono-num rounded border border-emerald-400/70 bg-emerald-950/90 px-1.5 py-0.5 font-bold text-emerald-200">
+                右上浮貼：抵 HH:MM
+              </span>
+            </div>
           </div>
         </div>
 
@@ -487,10 +599,11 @@ export function HomePage() {
                 </div>
               </div>
               <p className="text-sm font-semibold text-slate-200">
-                今日（{todayStr}）全線軌道淨空 · 尚無排定派車車次
+                {mimicData.isToday ? '今日' : mimicData.isFuture ? '預排日' : '歷史日'}
+                （{mimicDate}）全線軌道淨空 · 尚無排定派車車次
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                立即進入派車排程新增車次，系統將自動於行控模擬盤呈現即時運行區間
+                可點擊右上方日期切換器檢視其他日期行程，或前往派車排程新增車次
               </p>
             </div>
           ) : (
@@ -527,14 +640,14 @@ export function HomePage() {
                 </div>
 
                 {/* Vehicle Track Lanes */}
-                <div className="relative space-y-2.5">
+                <div className="relative space-y-3">
                   {mimicData.lanes.map((lane, laneIdx) => (
                     <div
                       key={lane.vehicleId}
                       className="flex items-center rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2.5"
                     >
                       {/* Left Track / Vehicle ID */}
-                      <div className="flex w-36 shrink-0 items-center gap-2 pr-3">
+                      <div className="flex w-36 shrink-0 items-center gap-2 pr-3 pt-2">
                         <span className="occ-line-badge bg-cyan-500/20 px-1.5 py-1 text-[10px] text-cyan-300 ring-1 ring-cyan-400/35">
                           T{String(laneIdx + 1).padStart(2, '0')}
                         </span>
@@ -550,10 +663,10 @@ export function HomePage() {
                         </div>
                       </div>
 
-                      {/* Right Schematic Rail Bar */}
-                      <div className="relative h-10 flex-1">
+                      {/* Right Schematic Rail Bar（預留上方空間給浮貼印章，不遮蓋派車資料） */}
+                      <div className="relative h-14 flex-1">
                         <div
-                          className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-slate-700/80"
+                          className="absolute inset-x-0 top-[64%] h-0.5 -translate-y-1/2 bg-slate-700/80"
                           aria-hidden="true"
                         />
 
@@ -565,7 +678,7 @@ export function HomePage() {
                             <span
                               key={h}
                               style={{ left: `${leftPct}%` }}
-                              className="absolute top-1 bottom-1 w-px bg-slate-800/90"
+                              className="absolute top-3 bottom-0.5 w-px bg-slate-800/90"
                               aria-hidden="true"
                             />
                           );
@@ -579,7 +692,7 @@ export function HomePage() {
                           />
                         )}
 
-                        {/* Dispatch Train Blocks -> 帶 date 與 highlight 參數跳轉單日派車單 */}
+                        {/* Dispatch Train Blocks + 左上角發車／右上角抵達浮貼印章 */}
                         {lane.trips.map((d) => {
                           const sh = parseHour(d.startTime);
                           let eh = parseHour(d.endTime);
@@ -592,7 +705,7 @@ export function HomePage() {
                               mimicData.spanHours) *
                             100;
                           const widthPct = Math.max(
-                            6,
+                            7,
                             ((clampedEnd - clampedStart) / mimicData.spanHours) *
                               100
                           );
@@ -617,7 +730,6 @@ export function HomePage() {
                             'border-slate-500/60 bg-slate-700/85 text-slate-100';
                           let dotStyle = 'bg-slate-400';
                           let statusLabel = '已結束';
-                          let inlineStatusBadge: string | null = null;
 
                           if (d.arrivedAt) {
                             blockStyle =
@@ -626,21 +738,21 @@ export function HomePage() {
                             statusLabel = d.departedAt
                               ? `已發車 ${departedShort} → 已抵達 ${arrivedShort}`
                               : `已抵達 ${arrivedShort}`;
-                            inlineStatusBadge = d.departedAt
-                              ? `發${departedShort}→抵${arrivedShort}`
-                              : `抵${arrivedShort}`;
                           } else if (d.departedAt) {
                             blockStyle =
                               'border-blue-400 bg-blue-600/95 text-white shadow-md shadow-blue-500/45 ring-1 ring-blue-300/60';
                             dotStyle = 'occ-beacon bg-sky-200';
                             statusLabel = `已發車 ${departedShort}`;
-                            inlineStatusBadge = `發車 ${departedShort}`;
+                          } else if (mimicData.isFuture) {
+                            blockStyle =
+                              'border-indigo-400/85 bg-indigo-600/85 text-white shadow-sm shadow-indigo-500/30';
+                            dotStyle = 'bg-indigo-200';
+                            statusLabel = '預排行程';
                           } else if (status === 'active') {
                             blockStyle =
                               'border-emerald-400/90 bg-emerald-600/90 text-white shadow-sm shadow-emerald-500/40';
                             dotStyle = 'occ-beacon bg-emerald-200';
                             statusLabel = '行駛中';
-                            inlineStatusBadge = '行駛中';
                           } else if (status === 'upcoming') {
                             blockStyle =
                               'border-amber-400/80 bg-amber-600/85 text-white shadow-sm shadow-amber-500/30';
@@ -661,23 +773,51 @@ export function HomePage() {
                                 left: `${leftPct}%`,
                                 width: `${Math.min(100 - leftPct, widthPct)}%`,
                               }}
-                              className={`absolute top-1 bottom-1 z-10 flex items-center gap-1.5 overflow-hidden rounded-lg border px-2 text-[11px] font-bold transition hover:scale-[1.01] hover:brightness-115 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300 ${blockStyle}`}
+                              className="group absolute top-4 bottom-0.5 z-10 overflow-visible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
                             >
-                              <span
-                                className={`h-2 w-2 shrink-0 rounded-full ${dotStyle}`}
-                                aria-hidden="true"
-                              />
-                              {inlineStatusBadge && (
-                                <span className="font-mono-num shrink-0 rounded bg-slate-950/45 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
-                                  {inlineStatusBadge}
+                              {/* 左上角浮貼印章：發車時間（不蓋住方塊內派車資料） */}
+                              {d.departedAt && (
+                                <span
+                                  aria-label={`發車時間 ${departedShort}`}
+                                  className="font-mono-num pointer-events-none absolute -top-3.5 left-0 z-30 inline-flex items-center gap-0.5 rounded border border-blue-300/90 bg-blue-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold whitespace-nowrap text-blue-200 shadow-md shadow-blue-950/80 -rotate-1"
+                                >
+                                  <Navigation
+                                    className="h-2.5 w-2.5 shrink-0 text-blue-400"
+                                    aria-hidden="true"
+                                  />
+                                  發 {departedShort}
                                 </span>
                               )}
-                              <span className="truncate">
-                                {ven}
-                                <span className="ml-1 font-normal opacity-85">
-                                  ({drv})
+
+                              {/* 右上角浮貼印章：抵達時間（不蓋住方塊內派車資料） */}
+                              {d.arrivedAt && (
+                                <span
+                                  aria-label={`抵達時間 ${arrivedShort}`}
+                                  className="font-mono-num pointer-events-none absolute -top-3.5 right-0 z-30 inline-flex items-center gap-0.5 rounded border border-emerald-300/90 bg-emerald-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold whitespace-nowrap text-emerald-200 shadow-md shadow-emerald-950/80 rotate-1"
+                                >
+                                  <MapPinCheck
+                                    className="h-2.5 w-2.5 shrink-0 text-emerald-400"
+                                    aria-hidden="true"
+                                  />
+                                  抵 {arrivedShort}
                                 </span>
-                              </span>
+                              )}
+
+                              {/* 派車方塊主體（完整呈現廠商與司機，無遮蓋） */}
+                              <div
+                                className={`flex h-full w-full items-center gap-1.5 overflow-hidden rounded-lg border px-2 text-[11px] font-bold transition group-hover:scale-[1.01] group-hover:brightness-115 ${blockStyle}`}
+                              >
+                                <span
+                                  className={`h-2 w-2 shrink-0 rounded-full ${dotStyle}`}
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate">
+                                  {ven}
+                                  <span className="ml-1 font-normal opacity-85">
+                                    ({drv})
+                                  </span>
+                                </span>
+                              </div>
                             </Link>
                           );
                         })}
@@ -694,10 +834,10 @@ export function HomePage() {
         <div className="grid grid-cols-2 gap-3 border-t border-cyan-500/20 bg-slate-950/60 px-5 py-3 text-xs sm:grid-cols-3 lg:grid-cols-6">
           <div>
             <span className="font-mono-num block text-[10px] text-slate-400">
-              TODAY TRIPS
+              {mimicData.isToday ? 'TODAY TRIPS' : 'SCHEDULED TRIPS'}
             </span>
             <span className="font-mono-num text-sm font-bold text-white">
-              {kpi.todayDispatches.length}{' '}
+              {mimicData.totalTrips}{' '}
               <span className="text-[11px] font-normal text-slate-400">趟次</span>
             </span>
           </div>
@@ -706,7 +846,7 @@ export function HomePage() {
               EST. HOURS
             </span>
             <span className="font-mono-num text-sm font-bold text-amber-300">
-              {kpi.todayTotalHours.toFixed(1)}{' '}
+              {mimicData.totalHours.toFixed(1)}{' '}
               <span className="text-[11px] font-normal text-slate-400">h</span>
             </span>
           </div>
@@ -715,7 +855,7 @@ export function HomePage() {
               ACTIVE FLEET
             </span>
             <span className="font-mono-num text-sm font-bold text-sky-300">
-              {kpi.todayVehicleCount}{' '}
+              {mimicData.vehicleCount}{' '}
               <span className="text-[11px] font-normal text-slate-400">輛出勤</span>
             </span>
           </div>
@@ -724,7 +864,7 @@ export function HomePage() {
               ON-DUTY DRIVERS
             </span>
             <span className="font-mono-num text-sm font-bold text-teal-300">
-              {kpi.todayDriverCount}{' '}
+              {mimicData.driverCount}{' '}
               <span className="text-[11px] font-normal text-slate-400">位值勤</span>
             </span>
           </div>
@@ -733,7 +873,7 @@ export function HomePage() {
               DEPARTED 已發車
             </span>
             <span className="font-mono-num text-sm font-bold text-blue-300">
-              {kpi.todayDepartedCount}/{kpi.todayDispatches.length}
+              {mimicData.departedCount}/{mimicData.totalTrips}
               <span className="ml-1 text-[11px] font-normal text-slate-400">
                 趟
               </span>
@@ -744,9 +884,9 @@ export function HomePage() {
               ARRIVAL RATE
             </span>
             <span className="font-mono-num text-sm font-bold text-emerald-300">
-              {kpi.todayArrivedCount}/{kpi.todayDispatches.length}
+              {mimicData.arrivedCount}/{mimicData.totalTrips}
               <span className="ml-1.5 text-[11px] font-semibold text-emerald-400/90">
-                ({kpi.arrivalRatePct}%)
+                ({mimicData.arrivalRatePct}%)
               </span>
             </span>
           </div>
