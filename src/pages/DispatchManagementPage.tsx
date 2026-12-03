@@ -812,16 +812,16 @@ export function DispatchManagementPage() {
           <table className="fleet-table fleet-table-responsive text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-100 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-800/90 dark:text-slate-300">
-                <th className="w-36 px-4 py-3 whitespace-nowrap">操作</th>
-                <th className="w-14 px-3 py-3 text-center whitespace-nowrap">
+                <th className="w-28 px-2.5 py-3 whitespace-nowrap">操作</th>
+                <th className="w-11 px-2 py-3 text-center whitespace-nowrap">
                   序號
                 </th>
-                <th className="px-4 py-3 whitespace-nowrap">派車日期</th>
-                <th className="px-4 py-3 whitespace-nowrap">派車時段</th>
-                <th className="px-4 py-3 whitespace-nowrap">司機姓名</th>
-                <th className="px-4 py-3 whitespace-nowrap">使用車輛</th>
-                <th className="px-4 py-3 whitespace-nowrap">目的地（廠商）</th>
-                <th className="px-4 py-3 whitespace-nowrap">發車 / 抵達時間</th>
+                <th className="px-2.5 py-3 whitespace-nowrap">派車日期</th>
+                <th className="px-2.5 py-3 whitespace-nowrap">派車時段</th>
+                <th className="px-2.5 py-3 whitespace-nowrap">司機姓名</th>
+                <th className="px-2.5 py-3 whitespace-nowrap">使用車輛</th>
+                <th className="px-2.5 py-3 whitespace-nowrap">目的地（廠商）</th>
+                <th className="px-2.5 py-3 whitespace-nowrap">發車 / 抵達時間</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -851,24 +851,24 @@ export function DispatchManagementPage() {
                     >
                       <td
                         data-label="操作"
-                        className="px-4 py-3 whitespace-nowrap"
+                        className="px-2.5 py-2.5 whitespace-nowrap"
                       >
-                        <div className="flex items-center justify-end gap-1.5 sm:justify-start">
+                        <div className="flex items-center justify-end gap-1 sm:justify-start">
                           <button
                             type="button"
                             onClick={() => openEditModal(d)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-xs font-bold text-violet-700 transition hover:bg-violet-600 hover:text-white dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300 dark:hover:bg-violet-600 dark:hover:text-white cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2 py-1 text-xs font-bold text-violet-700 transition hover:bg-violet-600 hover:text-white dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300 dark:hover:bg-violet-600 dark:hover:text-white cursor-pointer"
                           >
-                            <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <Edit3 className="h-3 w-3" aria-hidden="true" />
                             修改
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(d)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white cursor-pointer"
                           >
                             <Trash2
-                              className="h-3.5 w-3.5"
+                              className="h-3 w-3"
                               aria-hidden="true"
                             />
                             刪除
@@ -878,21 +878,21 @@ export function DispatchManagementPage() {
 
                       <td
                         data-label="序號"
-                        className="font-mono-num px-3 py-3 text-center font-semibold text-slate-400"
+                        className="font-mono-num px-2 py-2.5 text-center text-xs font-semibold text-slate-400"
                       >
                         {startIdx + idx + 1}
                       </td>
 
                       <td
                         data-label="派車日期"
-                        className="font-mono-num px-4 py-3 whitespace-nowrap"
+                        className="font-mono-num px-2.5 py-2.5 whitespace-nowrap text-xs sm:text-sm"
                       >
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
                           {d.date}
                         </span>
                         {wk.label && (
                           <span
-                            className={`ml-1.5 rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                            className={`ml-1 rounded px-1 py-0.5 text-[10px] font-bold ${
                               wk.isWeekend
                                 ? 'bg-red-100 text-red-600 dark:bg-red-500/20 dark:text-red-400'
                                 : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
@@ -905,47 +905,52 @@ export function DispatchManagementPage() {
 
                       <td
                         data-label="派車時段"
-                        className="font-mono-num px-4 py-3 whitespace-nowrap"
+                        className="font-mono-num px-2.5 py-2.5 whitespace-nowrap text-xs sm:text-sm"
                       >
                         <span className="font-bold text-slate-800 dark:text-slate-100">
-                          {d.startTime} - {d.endTime}
+                          {d.startTime}-{d.endTime}
                         </span>
-                        <span className="ml-1.5 rounded-md bg-amber-50 px-1.5 py-0.5 text-xs font-bold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                        <span className="ml-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
                           {d.hours}h
                         </span>
                       </td>
 
                       <td
                         data-label="司機姓名"
-                        className="px-4 py-3 whitespace-nowrap font-semibold text-teal-700 dark:text-teal-400"
+                        className="px-2.5 py-2.5 whitespace-nowrap font-semibold text-teal-700 dark:text-teal-400"
                       >
                         {drv?.name || '未知司機'}
                       </td>
 
                       <td
                         data-label="使用車輛"
-                        className="px-4 py-3 whitespace-nowrap"
+                        className="px-2.5 py-2.5 whitespace-nowrap"
                       >
-                        <span className="font-mono-num font-bold text-sky-700 dark:text-sky-400">
-                          {veh?.plate || '未知車輛'}
-                        </span>
-                        {veh?.brand && (
-                          <span className="ml-1.5 text-xs text-slate-400">
-                            ({veh.brand})
+                        <div className="flex flex-col items-end leading-tight sm:items-start">
+                          <span className="font-mono-num font-bold text-sky-700 dark:text-sky-400">
+                            {veh?.plate || '未知車輛'}
                           </span>
-                        )}
+                          {(veh?.brand || veh?.model) && (
+                            <span className="mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {[veh?.brand, veh?.model]
+                                .filter(Boolean)
+                                .join(' ')}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td
                         data-label="目的地（廠商）"
-                        className="px-4 py-3 whitespace-nowrap font-medium text-slate-800 dark:text-slate-200"
+                        title={ven?.name || '未知廠商'}
+                        className="max-w-[160px] truncate px-2.5 py-2.5 font-medium text-slate-800 dark:text-slate-200"
                       >
                         {ven?.name || '未知廠商'}
                       </td>
 
                       <td
                         data-label="發車 / 抵達時間"
-                        className="px-4 py-2.5 whitespace-nowrap"
+                        className="px-2.5 py-2.5 whitespace-nowrap"
                       >
                         <div className="flex flex-col items-end gap-1.5 sm:items-start">
                           {d.departedAt ? (
@@ -1014,14 +1019,14 @@ export function DispatchManagementPage() {
         )}
       </section>
 
-      {/* 修改派車單原生 Modal（僅可透過 X 或取消按鈕關閉） */}
+      {/* 修改派車單原生 Modal（僅可透過 X 或取消按鈕關閉，內容過長時可捲動） */}
       <dialog
         ref={modalRef}
         aria-labelledby={modalTitleId}
         {...({ closedby: 'none' } as Record<string, string>)}
-        className="no-print m-auto w-[calc(100%-2rem)] max-w-2xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+        className="no-print m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl open:flex open:flex-col dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-slate-950/60">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">
               <Edit3 className="h-4 w-4" aria-hidden="true" />
@@ -1044,7 +1049,10 @@ export function DispatchManagementPage() {
           </button>
         </div>
 
-        <form onSubmit={handleSaveEdit} className="space-y-4 p-5">
+        <form
+          onSubmit={handleSaveEdit}
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 custom-scrollbar"
+        >
           {(modalError || liveConflict) && (
             <div
               role="alert"

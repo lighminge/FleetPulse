@@ -560,10 +560,10 @@ export function HomePage() {
             </div>
             <div className="hidden items-center gap-2 text-[10px] text-slate-400 sm:flex">
               <span className="font-mono-num rounded border border-blue-400/70 bg-blue-950/90 px-1.5 py-0.5 font-bold text-blue-200">
-                左上浮貼：發 HH:MM
+                浮貼印章：發 HH:MM
               </span>
               <span className="font-mono-num rounded border border-emerald-400/70 bg-emerald-950/90 px-1.5 py-0.5 font-bold text-emerald-200">
-                右上浮貼：抵 HH:MM
+                抵 HH:MM
               </span>
             </div>
           </div>
@@ -663,10 +663,10 @@ export function HomePage() {
                         </div>
                       </div>
 
-                      {/* Right Schematic Rail Bar（預留上方空間給浮貼印章，不遮蓋派車資料） */}
-                      <div className="relative h-14 flex-1">
+                      {/* Right Schematic Rail Bar（預留上方空間給浮貼印章，不遮蓋派車資料且不互相重疊） */}
+                      <div className="relative h-15 flex-1">
                         <div
-                          className="absolute inset-x-0 top-[64%] h-0.5 -translate-y-1/2 bg-slate-700/80"
+                          className="absolute inset-x-0 top-[66%] h-0.5 -translate-y-1/2 bg-slate-700/80"
                           aria-hidden="true"
                         />
 
@@ -678,7 +678,7 @@ export function HomePage() {
                             <span
                               key={h}
                               style={{ left: `${leftPct}%` }}
-                              className="absolute top-3 bottom-0.5 w-px bg-slate-800/90"
+                              className="absolute top-4 bottom-0.5 w-px bg-slate-800/90"
                               aria-hidden="true"
                             />
                           );
@@ -692,7 +692,7 @@ export function HomePage() {
                           />
                         )}
 
-                        {/* Dispatch Train Blocks + 左上角發車／右上角抵達浮貼印章 */}
+                        {/* Dispatch Train Blocks + 不重疊浮貼印章（窄方塊自動並排隔開、寬方塊左右分列） */}
                         {lane.trips.map((d) => {
                           const sh = parseHour(d.startTime);
                           let eh = parseHour(d.endTime);
@@ -763,6 +763,8 @@ export function HomePage() {
                           const targetUrl = `/daily?date=${encodeURIComponent(
                             d.date
                           )}&highlight=${encodeURIComponent(d.id)}`;
+                          const anchorRight = leftPct + widthPct > 84;
+                          const spreadStamps = widthPct >= 24;
 
                           return (
                             <Link
@@ -773,34 +775,47 @@ export function HomePage() {
                                 left: `${leftPct}%`,
                                 width: `${Math.min(100 - leftPct, widthPct)}%`,
                               }}
-                              className="group absolute top-4 bottom-0.5 z-10 overflow-visible focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                              className="group absolute top-5 bottom-0.5 z-10 overflow-visible hover:z-40 focus-visible:z-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
                             >
-                              {/* 左上角浮貼印章：發車時間（不蓋住方塊內派車資料） */}
-                              {d.departedAt && (
-                                <span
-                                  aria-label={`發車時間 ${departedShort}`}
-                                  className="font-mono-num pointer-events-none absolute -top-3.5 left-0 z-30 inline-flex items-center gap-0.5 rounded border border-blue-300/90 bg-blue-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold whitespace-nowrap text-blue-200 shadow-md shadow-blue-950/80 -rotate-1"
+                              {/* 上方浮貼印章列：同一 flex 容器確保發車與抵達永遠保留間距、絕不互相重疊 */}
+                              {(d.departedAt || d.arrivedAt) && (
+                                <div
+                                  className={`pointer-events-none absolute -top-4.5 z-30 flex items-center gap-1 whitespace-nowrap ${
+                                    anchorRight ? 'right-0 justify-end' : 'left-0'
+                                  } ${
+                                    spreadStamps
+                                      ? 'min-w-full justify-between'
+                                      : ''
+                                  }`}
                                 >
-                                  <Navigation
-                                    className="h-2.5 w-2.5 shrink-0 text-blue-400"
-                                    aria-hidden="true"
-                                  />
-                                  發 {departedShort}
-                                </span>
-                              )}
+                                  {d.departedAt ? (
+                                    <span
+                                      aria-label={`發車時間 ${departedShort}`}
+                                      className="font-mono-num inline-flex items-center gap-0.5 rounded border border-blue-300/90 bg-blue-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold text-blue-200 shadow-md shadow-blue-950/80"
+                                    >
+                                      <Navigation
+                                        className="h-2.5 w-2.5 shrink-0 text-blue-400"
+                                        aria-hidden="true"
+                                      />
+                                      發 {departedShort}
+                                    </span>
+                                  ) : (
+                                    spreadStamps && <span />
+                                  )}
 
-                              {/* 右上角浮貼印章：抵達時間（不蓋住方塊內派車資料） */}
-                              {d.arrivedAt && (
-                                <span
-                                  aria-label={`抵達時間 ${arrivedShort}`}
-                                  className="font-mono-num pointer-events-none absolute -top-3.5 right-0 z-30 inline-flex items-center gap-0.5 rounded border border-emerald-300/90 bg-emerald-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold whitespace-nowrap text-emerald-200 shadow-md shadow-emerald-950/80 rotate-1"
-                                >
-                                  <MapPinCheck
-                                    className="h-2.5 w-2.5 shrink-0 text-emerald-400"
-                                    aria-hidden="true"
-                                  />
-                                  抵 {arrivedShort}
-                                </span>
+                                  {d.arrivedAt && (
+                                    <span
+                                      aria-label={`抵達時間 ${arrivedShort}`}
+                                      className="font-mono-num inline-flex items-center gap-0.5 rounded border border-emerald-300/90 bg-emerald-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold text-emerald-200 shadow-md shadow-emerald-950/80"
+                                    >
+                                      <MapPinCheck
+                                        className="h-2.5 w-2.5 shrink-0 text-emerald-400"
+                                        aria-hidden="true"
+                                      />
+                                      抵 {arrivedShort}
+                                    </span>
+                                  )}
+                                </div>
                               )}
 
                               {/* 派車方塊主體（完整呈現廠商與司機，無遮蓋） */}

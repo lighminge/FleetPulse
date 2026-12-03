@@ -674,15 +674,15 @@ export function DispatchSchedulePage() {
         </div>
       </section>
 
-      {/* 點選月曆日期後開啟之登記 / 修改派車原生 Modal */}
+      {/* 點選月曆日期後開啟之登記 / 修改派車原生 Modal（內容超過視窗高度時可順暢捲動） */}
       <dialog
         ref={modalRef}
         aria-labelledby={modalTitleId}
         {...({ closedby: 'any' } as Record<string, string>)}
-        className="no-print m-auto w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-2xl border border-cyan-500/35 bg-white p-0 text-slate-900 shadow-2xl dark:border-cyan-500/40 dark:bg-[#0b1426] dark:text-slate-100"
+        className="no-print m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-hidden rounded-2xl border border-cyan-500/35 bg-white p-0 text-slate-900 shadow-2xl open:flex open:flex-col dark:border-cyan-500/40 dark:bg-[#0b1426] dark:text-slate-100"
       >
-        <div className="h-1 w-full bg-blue-600" aria-hidden="true" />
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-[#08101f]">
+        <div className="h-1 w-full shrink-0 bg-blue-600" aria-hidden="true" />
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-[#08101f]">
           <div className="flex items-start gap-3">
             <div
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
@@ -738,7 +738,10 @@ export function DispatchSchedulePage() {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+        <form
+          onSubmit={handleSubmit}
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 custom-scrollbar"
+        >
           {/* 彈窗內顯眼錯誤 / 衝突 / 請假警告區塊（位於 Top Layer 內，不會被遮擋） */}
           {(modalError || liveConflict || selectedDriverLeaveEntry) && (
             <div
