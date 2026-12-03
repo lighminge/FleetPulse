@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -59,6 +59,40 @@ function getMondayOfWeek(baseDate: Date): Date {
   const diffToMonday = dow === 0 ? -6 : 1 - dow;
   d.setDate(d.getDate() + diffToMonday);
   return d;
+}
+
+/** 單行溢位偵測與滑鼠移入自動跑馬燈元件 */
+function MimicMarqueeLabel({ text }: { text: string }) {
+  const containerRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateOverflow = () => {
+      const hiddenWidth = Math.ceil(el.scrollWidth - el.clientWidth);
+      const isTruncated = hiddenWidth > 1;
+      el.classList.toggle('is-truncated', isTruncated);
+      if (isTruncated) {
+        el.style.setProperty('--scroll-width', String(Math.max(60, hiddenWidth)));
+      } else {
+        el.style.removeProperty('--scroll-width');
+      }
+    };
+
+    updateOverflow();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+
+  return (
+    <span ref={containerRef} className="occ-marquee">
+      <span>{text}</span>
+    </span>
+  );
 }
 
 export function HomePage() {
@@ -186,8 +220,9 @@ export function HomePage() {
       { vehicleId: string; plate: string; brand: string; trips: Dispatch[] }
     >();
 
-    let minHour = 7;
-    let maxHour = 21;
+    // 預設核心派車營運區段為 08:00 - 17:00（9 小時高解析顯示，遇超時排程則自動擴展）
+    let minHour = 8;
+    let maxHour = 17;
     let totalHours = 0;
     let departedCount = 0;
     let arrivedCount = 0;
@@ -219,16 +254,17 @@ export function HomePage() {
       lanesMap.set(key, existing);
     }
 
-    const startWindow = Math.max(0, Math.floor(minHour / 2) * 2);
-    const endWindow = Math.min(
-      24,
-      Math.max(startWindow + 12, Math.ceil(maxHour / 2) * 2)
-    );
+    const startWindow = Math.max(0, Math.min(8, Math.floor(minHour)));
+    const endWindow = Math.min(24, Math.max(17, Math.ceil(maxHour)));
     const spanHours = Math.max(1, endWindow - startWindow);
+    const tickStep = spanHours <= 12 ? 1 : 2;
 
     const ticks: number[] = [];
-    for (let h = startWindow; h <= endWindow; h += 2) {
+    for (let h = startWindow; h <= endWindow; h += tickStep) {
       ticks.push(h);
+    }
+    if (ticks[ticks.length - 1] !== endWindow) {
+      ticks.push(endWindow);
     }
 
     const isToday = mimicDate === todayStr;
@@ -469,7 +505,7 @@ export function HomePage() {
                   )}
                 </div>
                 <p className="font-mono-num text-[11px] text-cyan-200/70">
-                  OCC MIMIC DISPLAY · 可切換日期檢視預排行程，點選方塊定位至單日派車單
+                  營運區段 08:00–17:00 · 滑鼠移至車次方塊自動跑馬顯示完整文字，點擊定位至單日派車單
                 </p>
               </div>
             </div>
@@ -610,21 +646,27 @@ export function HomePage() {
             </div>
           ) : (
             <div className="overflow-x-auto pb-1 custom-scrollbar">
-              <div className="min-w-[680px]">
+              <div className="min-w-[760px]">
                 {/* Time Axis Header */}
                 <div className="mb-2 flex items-center">
-                  <div className="font-mono-num w-36 shrink-0 text-[10px] font-bold tracking-widest text-cyan-300/80 uppercase">
+                  <div className="font-mono-num w-32 shrink-0 text-[10px] font-bold tracking-widest text-cyan-300/80 uppercase">
                     TRACK / PLATE
                   </div>
                   <div className="relative h-6 flex-1">
                     {mimicData.ticks.map((h) => {
                       const leftPct =
                         ((h - mimicData.startWindow) / mimicData.spanHours) * 100;
+                      const alignClass =
+                        h === mimicData.startWindow
+                          ? 'translate-x-0'
+                          : h === mimicData.endWindow
+                            ? '-translate-x-full'
+                            : '-translate-x-1/2';
                       return (
                         <span
                           key={h}
                           style={{ left: `${leftPct}%` }}
-                          className="font-mono-num absolute top-0 -translate-x-1/2 text-[10px] font-semibold text-slate-400"
+                          className={`font-mono-num absolute top-0 text-[10px] font-semibold text-slate-400 ${alignClass}`}
                         >
                           {String(h).padStart(2, '0')}:00
                         </span>
@@ -649,7 +691,7 @@ export function HomePage() {
                       className="flex items-center rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2.5"
                     >
                       {/* Left Track / Vehicle ID */}
-                      <div className="flex w-36 shrink-0 items-center gap-2 pr-3 pt-2">
+                      <div className="flex w-32 shrink-0 items-center gap-2 pr-2.5 pt-2">
                         <span className="occ-line-badge bg-cyan-500/20 px-1.5 py-1 text-[10px] text-cyan-300 ring-1 ring-cyan-400/35">
                           T{String(laneIdx + 1).padStart(2, '0')}
                         </span>
@@ -766,7 +808,8 @@ export function HomePage() {
                             d.date
                           )}&highlight=${encodeURIComponent(d.id)}`;
                           const anchorRight = leftPct + widthPct > 84;
-                          const spreadStamps = widthPct >= 24;
+                          const spreadStamps = widthPct >= 20;
+                          const blockLabelText = `${ven} (${drv}) · ${d.startTime}-${d.endTime}`;
 
                           return (
                             <Link
@@ -777,7 +820,7 @@ export function HomePage() {
                                 left: `${leftPct}%`,
                                 width: `${Math.min(100 - leftPct, widthPct)}%`,
                               }}
-                              className="group absolute top-5 bottom-0.5 z-10 overflow-visible hover:z-40 focus-visible:z-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                              className="occ-mimic-block group absolute top-5 bottom-0.5 z-10 overflow-visible hover:z-40 focus-visible:z-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
                             >
                               {/* 上方浮貼印章列：同一 flex 容器確保發車與抵達永遠保留間距、絕不互相重疊 */}
                               {(d.departedAt || d.arrivedAt) && (
@@ -820,20 +863,15 @@ export function HomePage() {
                                 </div>
                               )}
 
-                              {/* 派車方塊主體（完整呈現廠商與司機，無遮蓋） */}
+                              {/* 派車方塊主體（完整呈現廠商、司機與時段，溢位時滑鼠移入自動跑馬燈捲動） */}
                               <div
-                                className={`flex h-full w-full items-center gap-1.5 overflow-hidden rounded-lg border px-2 text-[11px] font-bold transition group-hover:scale-[1.01] group-hover:brightness-115 ${blockStyle}`}
+                                className={`flex h-full w-full items-center gap-1.5 overflow-hidden rounded-lg border px-2 text-xs font-bold transition group-hover:scale-[1.01] group-hover:brightness-115 ${blockStyle}`}
                               >
                                 <span
                                   className={`h-2 w-2 shrink-0 rounded-full ${dotStyle}`}
                                   aria-hidden="true"
                                 />
-                                <span className="truncate">
-                                  {ven}
-                                  <span className="ml-1 font-normal opacity-85">
-                                    ({drv})
-                                  </span>
-                                </span>
+                                <MimicMarqueeLabel text={blockLabelText} />
                               </div>
                             </Link>
                           );

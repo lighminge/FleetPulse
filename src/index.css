@@ -208,6 +208,61 @@ html {
   }
 }
 
+/* 單行溢位懸停跑馬燈（遵循 modern-web-guidance single-line-overflow 規範） */
+@property --truncated {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@keyframes occ-truncated-flag {
+  from, to {
+    --truncated: 1;
+  }
+}
+
+.occ-marquee {
+  display: block;
+  min-inline-size: 0;
+  flex: 1 1 0%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: occ-truncated-flag linear both;
+  animation-timeline: scroll(self inline);
+}
+
+.occ-marquee.is-truncated {
+  --truncated: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .occ-mimic-block:is(:hover, :focus-visible) .occ-marquee {
+    text-overflow: clip;
+  }
+
+  @container style(--truncated: 1) {
+    .occ-mimic-block:is(:hover, :focus-visible) .occ-marquee > span {
+      display: inline-block;
+      margin-inline-start: 100%;
+      translate: calc(1px - 100%);
+      transition-property: margin-inline-start, translate;
+      transition-duration: calc(max(120, var(--scroll-width, 160)) * 18ms);
+      transition-timing-function: ease-in;
+    }
+  }
+
+  /* 瀏覽器不支援 container style queries 時以 ResizeObserver 切換的 .is-truncated 降級 */
+  .occ-mimic-block:is(:hover, :focus-visible) .occ-marquee.is-truncated > span {
+    display: inline-block;
+    margin-inline-start: 100%;
+    translate: calc(1px - 100%);
+    transition-property: margin-inline-start, translate;
+    transition-duration: calc(max(120, var(--scroll-width, 160)) * 18ms);
+    transition-timing-function: ease-in;
+  }
+}
+
 /* 等寬數字，讓車牌、時段、里程、金額精準對齊 */
 .font-mono-num {
   font-family: 'JetBrains Mono', 'Inter', ui-monospace, SFMono-Regular, monospace;

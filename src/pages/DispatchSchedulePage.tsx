@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   CalendarClock,
@@ -76,7 +77,13 @@ export function DispatchSchedulePage() {
   const [startHour, setStartHour] = useState('09');
   const [endHour, setEndHour] = useState('10');
 
+  const [searchParams] = useSearchParams();
   const [currentMonth, setCurrentMonth] = useState(() => {
+    const paramDate = searchParams.get('date');
+    if (paramDate && /^\d{4}-\d{2}-\d{2}$/.test(paramDate)) {
+      const [y, m] = paramDate.split('-').map(Number);
+      if (y && m) return new Date(y, m - 1, 1);
+    }
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
