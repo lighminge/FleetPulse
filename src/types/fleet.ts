@@ -103,6 +103,26 @@ export interface Vendor {
   notes: string;
 }
 
+export type MaterialContainerType = '鐵桶' | '塑膠箱' | '紙箱';
+export type OutsourcedReturnStatus = 'pending' | 'dispatched';
+
+export interface OutsourcedReturn {
+  id: string;
+  vendorId: string;
+  materialName: string;
+  containerType: MaterialContainerType;
+  containerQty: number;
+  notes?: string;
+  createdAt: string;
+  status: OutsourcedReturnStatus;
+  dispatchId?: string;
+  dispatchedDate?: string;
+  dispatchedStartTime?: string;
+  dispatchedEndTime?: string;
+  dispatchedDriverId?: string;
+  dispatchedVehicleId?: string;
+}
+
 export interface Dispatch {
   id: string;
   driverId: string;
@@ -115,6 +135,8 @@ export interface Dispatch {
   color: string;
   departedAt?: string;
   arrivedAt?: string;
+  outsourcedReturnId?: string;
+  materialSummary?: string;
 }
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline';

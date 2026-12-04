@@ -10,6 +10,7 @@ import {
   ClipboardList,
   LayoutDashboard,
   Loader2,
+  PackageCheck,
   Printer,
   Radio,
   Users,
@@ -74,8 +75,20 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-blue-500',
   },
   {
-    to: '/dispatches',
+    to: '/outsourced-returns',
     lineCode: 'L3',
+    label: '託外物料回廠',
+    shortLabel: '物料回廠',
+    subtitle: '登錄託外已完工物料與容器數量，依空檔即時安排回廠派車',
+    icon: PackageCheck,
+    badgeBg: 'bg-rose-600 text-white dark:bg-rose-500 dark:text-white',
+    activeRing:
+      'bg-rose-50/90 text-rose-900 ring-1 ring-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200 dark:ring-rose-400/35',
+    barColor: 'bg-rose-500',
+  },
+  {
+    to: '/dispatches',
+    lineCode: 'L4',
     label: '派車單管理',
     shortLabel: '管理',
     subtitle: '全域派車紀錄查詢、日期區間篩選與抵達時間校時',
@@ -87,7 +100,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/vehicles',
-    lineCode: 'L4',
+    lineCode: 'L5',
     label: '車輛資料',
     shortLabel: '車輛',
     subtitle: '車隊編組檔案、加油紀錄、保養報價與 Excel 匯出',
@@ -99,7 +112,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/statistics',
-    lineCode: 'L5',
+    lineCode: 'L6',
     label: '統計作業',
     shortLabel: '統計',
     subtitle: '油料能耗、維保項目與沿線站點廠商多維度營運分析',
@@ -111,7 +124,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/drivers',
-    lineCode: 'L6',
+    lineCode: 'L7',
     label: '司機人事',
     shortLabel: '司機',
     subtitle: '部門司機員編制、職務代理人與執照健康管理',
@@ -123,7 +136,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/vendors',
-    lineCode: 'L7',
+    lineCode: 'L8',
     label: '廠商管理',
     shortLabel: '廠商',
     subtitle: '沿線站點配合廠商窗口、統編與配送座標建檔',
@@ -141,7 +154,21 @@ export function AppShell({ children }: { children: ReactNode }) {
   const connectionStatus = useFleetStore((s) => s.connectionStatus);
   const vehicles = useFleetStore((s) => s.vehicles);
   const dispatches = useFleetStore((s) => s.dispatches);
+  const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
   const location = useLocation();
+
+  const pendingOutsourcedCount = useMemo(
+    () =>
+      outsourcedReturns.filter(
+        (r) =>
+          !(
+            r.status === 'dispatched' &&
+            r.dispatchId &&
+            dispatches.some((d) => d.id === r.dispatchId)
+          )
+      ).length,
+    [outsourcedReturns, dispatches]
+  );
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -238,10 +265,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         }`}
       >
         {/* Top MRT Multi-Line Accent Strip */}
-        <div className="grid h-1 w-full grid-cols-7 shrink-0" aria-hidden="true">
+        <div className="grid h-1 w-full grid-cols-8 shrink-0" aria-hidden="true">
           <div className="bg-cyan-500" />
           <div className="bg-amber-500" />
           <div className="bg-blue-600" />
+          <div className="bg-rose-500" />
           <div className="bg-violet-600" />
           <div className="bg-sky-500" />
           <div className="bg-emerald-500" />
@@ -298,7 +326,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               CONTROL LINES
             </span>
             <span className="font-mono-num text-[10px] font-semibold text-cyan-700 dark:text-cyan-400/80">
-              8 MODULES
+              {NAV_ITEMS.length} MODULES
             </span>
           </div>
         )}
@@ -344,6 +372,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                     {!collapsed && (
                       <>
                         <span className="flex-1 truncate">{item.label}</span>
+                        {item.to === '/outsourced-returns' &&
+                          pendingOutsourcedCount > 0 && (
+                            <span className="font-mono-num rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
+                              {pendingOutsourcedCount}
+                            </span>
+                          )}
                         <Icon
                           className={`h-4 w-4 shrink-0 transition ${
                             isActive

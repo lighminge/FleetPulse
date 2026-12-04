@@ -5,6 +5,7 @@ import { AppShell } from './components/layout/AppShell';
 import { HomePage } from './pages/HomePage';
 import { DailyDispatchPage } from './pages/DailyDispatchPage';
 import { DispatchSchedulePage } from './pages/DispatchSchedulePage';
+import { OutsourcedReturnsPage } from './pages/OutsourcedReturnsPage';
 import { DispatchManagementPage } from './pages/DispatchManagementPage';
 import { VehiclesPage } from './pages/VehiclesPage';
 import { StatisticsPage } from './pages/StatisticsPage';
@@ -34,6 +35,10 @@ export default function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/daily" element={<DailyDispatchPage />} />
           <Route path="/dispatch" element={<DispatchSchedulePage />} />
+          <Route
+            path="/outsourced-returns"
+            element={<OutsourcedReturnsPage />}
+          />
           <Route path="/dispatches" element={<DispatchManagementPage />} />
           <Route path="/vehicles" element={<VehiclesPage />} />
           <Route path="/statistics" element={<StatisticsPage />} />

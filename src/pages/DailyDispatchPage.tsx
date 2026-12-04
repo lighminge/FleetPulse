@@ -705,6 +705,11 @@ export function DailyDispatchPage() {
                             />
                             {ven?.name || '未知'}
                           </span>
+                          {d.materialSummary && (
+                            <span className="mt-1 inline-flex items-center rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-300 print:border-black print:bg-transparent print:text-black">
+                              託外回廠：{d.materialSummary}
+                            </span>
+                          )}
                           <span className="hidden text-xs font-medium print:mt-0.5 print:block">
                             發車時間：{departedDisplay || '________'}
                           </span>

@@ -17,6 +17,7 @@ import type {
   DriverLeave,
   FuelLog,
   MaintenanceLog,
+  OutsourcedReturn,
   Vehicle,
   Vendor,
 } from '../types/fleet';
@@ -95,6 +96,7 @@ interface CachedPayload {
   drivers?: Driver[];
   vendors?: Vendor[];
   dispatches?: Dispatch[];
+  outsourcedReturns?: OutsourcedReturn[];
 }
 
 function loadLocalCache(): CachedPayload {
@@ -114,7 +116,12 @@ function saveLocalCache(payload: CachedPayload): void {
   }
 }
 
-type CollectionKey = 'vehicles' | 'drivers' | 'vendors' | 'dispatches';
+type CollectionKey =
+  | 'vehicles'
+  | 'drivers'
+  | 'vendors'
+  | 'dispatches'
+  | 'outsourcedReturns';
 
 interface FleetState {
   user: User | null;
@@ -123,6 +130,7 @@ interface FleetState {
   drivers: Driver[];
   vendors: Vendor[];
   dispatches: Dispatch[];
+  outsourcedReturns: OutsourcedReturn[];
   initialized: boolean;
 
   initSync: () => void;
@@ -140,6 +148,8 @@ interface FleetState {
   deleteVendor: (id: string) => Promise<void>;
   saveDispatch: (dispatch: Dispatch) => Promise<void>;
   deleteDispatch: (id: string) => Promise<void>;
+  saveOutsourcedReturn: (item: OutsourcedReturn) => Promise<void>;
+  deleteOutsourcedReturn: (id: string) => Promise<void>;
   saveFuelLog: (vehicleId: string, log: FuelLog, isNew: boolean) => Promise<void>;
   deleteFuelLog: (vehicleId: string, logId: string) => Promise<void>;
   saveMaintenanceLog: (
@@ -156,8 +166,14 @@ let syncStarted = false;
 
 export const useFleetStore = create<FleetState>((set, get) => {
   const persistCache = () => {
-    const { vehicles, drivers, vendors, dispatches } = get();
-    saveLocalCache({ vehicles, drivers, vendors, dispatches });
+    const { vehicles, drivers, vendors, dispatches, outsourcedReturns } = get();
+    saveLocalCache({
+      vehicles,
+      drivers,
+      vendors,
+      dispatches,
+      outsourcedReturns,
+    });
   };
 
   const handleFirebaseError = (error: unknown, actionName: string) => {
@@ -259,6 +275,22 @@ export const useFleetStore = create<FleetState>((set, get) => {
     setupSync<Driver>('drivers', INITIAL_DRIVERS);
     setupSync<Vendor>('vendors', INITIAL_VENDORS);
     setupSync<Dispatch>('dispatches', null);
+
+    // 託外物料回廠：優先同步雲端集合；若遠端 Firestore 規則尚未開放此集合，則靜默改用本機持久化且不影響主系統連線狀態
+    const unsubOutsourced = onSnapshot(
+      collection(db, 'outsourcedReturns'),
+      (snap) => {
+        const data = snap.docs.map(
+          (d) => ({ id: d.id, ...d.data() }) as OutsourcedReturn
+        );
+        set({ outsourcedReturns: data });
+        persistCache();
+      },
+      (err) => {
+        console.warn('outsourcedReturns 雲端監聽改用本機備援:', err);
+      }
+    );
+    unsubscribers.push(unsubOutsourced);
   };
 
   return {
@@ -268,6 +300,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
     drivers: cached.drivers || [],
     vendors: cached.vendors || [],
     dispatches: cached.dispatches || [],
+    outsourcedReturns: cached.outsourcedReturns || [],
     initialized: false,
 
     initSync: () => {
@@ -357,6 +390,58 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
     deleteDispatch: async (id) => {
       await removeFromCollection('dispatches', id);
+
+      // 若該派車單關聯了「託外物料回廠」紀錄，自動將其恢復為待派車以便重新安排空檔
+      const linkedReturns = get().outsourcedReturns.filter(
+        (r) => r.dispatchId === id
+      );
+      for (const ret of linkedReturns) {
+        await get().saveOutsourcedReturn({
+          id: ret.id,
+          vendorId: ret.vendorId,
+          materialName: ret.materialName,
+          containerType: ret.containerType,
+          containerQty: ret.containerQty,
+          notes: ret.notes || '',
+          createdAt: ret.createdAt,
+          status: 'pending',
+        });
+      }
+    },
+
+    saveOutsourcedReturn: async (item) => {
+      set((state) => {
+        const idx = state.outsourcedReturns.findIndex((x) => x.id === item.id);
+        const nextList =
+          idx >= 0
+            ? state.outsourcedReturns.map((x, i) => (i === idx ? item : x))
+            : [item, ...state.outsourcedReturns];
+        return { outsourcedReturns: nextList };
+      });
+      persistCache();
+
+      if (get().connectionStatus === 'offline') return;
+
+      try {
+        await setDoc(doc(db, 'outsourcedReturns', item.id), item);
+      } catch (e) {
+        console.warn('outsourcedReturns 雲端寫入改存本機:', e);
+      }
+    },
+
+    deleteOutsourcedReturn: async (id) => {
+      set((state) => ({
+        outsourcedReturns: state.outsourcedReturns.filter((x) => x.id !== id),
+      }));
+      persistCache();
+
+      if (get().connectionStatus === 'offline') return;
+
+      try {
+        await deleteDoc(doc(db, 'outsourcedReturns', id));
+      } catch (e) {
+        console.warn('outsourcedReturns 雲端刪除僅套用本機:', e);
+      }
     },
 
     saveFuelLog: async (vehicleId, log, isNew) => {
