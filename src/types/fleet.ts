@@ -92,7 +92,13 @@ export interface Vendor {
   fax: string;
   phone1: string;
   phone2: string;
+  postalCode?: string;
+  city?: string;
+  district?: string;
   address1: string;
+  postalCode2?: string;
+  city2?: string;
+  district2?: string;
   address2: string;
   notes: string;
 }

@@ -29,6 +29,7 @@ import {
   resolveDispatchAccent,
   shiftDateString,
 } from '../lib/dateUtils';
+import { getVendorRegionLabel } from '../lib/taiwanPostal';
 import type { Dispatch } from '../types/fleet';
 
 type ChartScope = 'week' | 'month';
@@ -286,6 +287,7 @@ export function HomePage() {
         : 0;
 
     return {
+      dispatches: dayDispatches,
       lanes: Array.from(lanesMap.values()),
       totalTrips: dayDispatches.length,
       totalHours,
@@ -707,10 +709,10 @@ export function HomePage() {
                         </div>
                       </div>
 
-                      {/* Right Schematic Rail Bar（預留上方空間給浮貼印章，不遮蓋派車資料且不互相重疊） */}
-                      <div className="relative h-15 flex-1">
+                      {/* Right Schematic Rail Bar（預留上方空間給浮貼印章，並採兩行呈現廠商地區、司機與時段） */}
+                      <div className="relative h-[72px] flex-1">
                         <div
-                          className="absolute inset-x-0 top-[66%] h-0.5 -translate-y-1/2 bg-slate-700/80"
+                          className="absolute inset-x-0 top-[64%] h-0.5 -translate-y-1/2 bg-slate-700/80"
                           aria-hidden="true"
                         />
 
@@ -757,9 +759,11 @@ export function HomePage() {
                           const drv =
                             drivers.find((x) => x.id === d.driverId)?.name ||
                             '未知司機';
-                          const ven =
-                            vendors.find((x) => x.id === d.vendorId)?.name ||
-                            '未知廠商';
+                          const venObj = vendors.find(
+                            (x) => x.id === d.vendorId
+                          );
+                          const venName = venObj?.name || '未知廠商';
+                          const regionLabel = getVendorRegionLabel(venObj);
                           const status = getDispatchLiveStatus(
                             d.date,
                             d.startTime,
@@ -809,13 +813,16 @@ export function HomePage() {
                           )}&highlight=${encodeURIComponent(d.id)}`;
                           const anchorRight = leftPct + widthPct > 84;
                           const spreadStamps = widthPct >= 20;
-                          const blockLabelText = `${ven} (${drv}) · ${d.startTime}-${d.endTime}`;
+                          const line1Text = `${venName}${
+                            regionLabel ? `(${regionLabel})` : ''
+                          }-${drv}`;
+                          const line2Text = `${d.startTime} - ${d.endTime}`;
 
                           return (
                             <Link
                               key={d.id}
                               to={targetUrl}
-                              title={`${d.startTime}-${d.endTime}｜${drv}｜${ven}｜${statusLabel}（點擊定位至單日派車單）`}
+                              title={`${line2Text}｜${line1Text}｜${statusLabel}（點擊定位至單日派車單）`}
                               style={{
                                 left: `${leftPct}%`,
                                 width: `${Math.min(100 - leftPct, widthPct)}%`,
@@ -863,15 +870,22 @@ export function HomePage() {
                                 </div>
                               )}
 
-                              {/* 派車方塊主體（完整呈現廠商、司機與時段，溢位時滑鼠移入自動跑馬燈捲動） */}
+                              {/* 派車方塊主體（第1行：廠商名稱(縣市/鄉鎮市區)-司機名稱；第2行：派車排程起迄時間；溢位時滑鼠移入自動跑馬燈捲動） */}
                               <div
-                                className={`flex h-full w-full items-center gap-1.5 overflow-hidden rounded-lg border px-2 text-xs font-bold transition group-hover:scale-[1.01] group-hover:brightness-115 ${blockStyle}`}
+                                className={`flex h-full w-full items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 transition group-hover:scale-[1.01] group-hover:brightness-115 ${blockStyle}`}
                               >
                                 <span
                                   className={`h-2 w-2 shrink-0 rounded-full ${dotStyle}`}
                                   aria-hidden="true"
                                 />
-                                <MimicMarqueeLabel text={blockLabelText} />
+                                <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 leading-tight">
+                                  <div className="flex w-full min-w-0 items-center text-[11px] font-bold">
+                                    <MimicMarqueeLabel text={line1Text} />
+                                  </div>
+                                  <div className="font-mono-num flex w-full min-w-0 items-center text-[10px] font-medium opacity-90">
+                                    <MimicMarqueeLabel text={line2Text} />
+                                  </div>
+                                </div>
                               </div>
                             </Link>
                           );
@@ -1143,28 +1157,47 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* 3. 今日即時派車動態看板 (OCC Departure / Arrival Board) */}
+      {/* 3. 今日／選定日期即時派車動態看板 (OCC Departure / Arrival Board，自動與軌道模擬盤日期聯動) */}
       <section className="occ-panel overflow-hidden rounded-2xl">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
               <Clock className="h-4 w-4" aria-hidden="true" />
             </span>
             <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                今日車次動態看板
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {mimicData.isToday
+                    ? '今日車次動態看板'
+                    : `${mimicDate} 車次動態看板`}
+                </h2>
+                {!mimicData.isToday && (
+                  <span
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                      mimicData.isFuture
+                        ? 'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                        : 'border-slate-400/35 bg-slate-500/10 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {mimicData.isFuture ? '預排行程' : '歷史紀錄'}
+                  </span>
+                )}
+              </div>
               <p className="font-mono-num text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-                LIVE DISPATCH SCHEDULE · {todayStr}
+                {mimicData.isToday
+                  ? `LIVE DISPATCH SCHEDULE · ${mimicDate}`
+                  : mimicData.isFuture
+                    ? `PRE-PLAN SCHEDULE · ${mimicDate}`
+                    : `HISTORICAL SCHEDULE · ${mimicDate}`}
               </p>
             </div>
             <span className="font-mono-num ml-1 rounded-md border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-cyan-300">
-              共 {kpi.todayDispatches.length} 筆
+              共 {mimicData.dispatches.length} 筆
             </span>
           </div>
           <div className="flex items-center gap-2">
             <Link
-              to="/daily"
+              to={`/daily?date=${encodeURIComponent(mimicDate)}`}
               className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:border-cyan-500 hover:text-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-cyan-400 dark:hover:text-cyan-300"
             >
               執行回報 / 列印
@@ -1179,14 +1212,15 @@ export function HomePage() {
         </div>
 
         <div className="divide-y divide-slate-200/80 dark:divide-slate-800/90">
-          {kpi.todayDispatches.length === 0 ? (
+          {mimicData.dispatches.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <CalendarClock
                 className="h-10 w-10 text-slate-300 dark:text-slate-700"
                 aria-hidden="true"
               />
               <p className="mt-3 text-sm font-semibold text-slate-500 dark:text-slate-400">
-                今日（{todayStr}）尚無排定派車任務
+                {mimicData.isToday ? `今日（${mimicDate}）` : `${mimicDate} `}
+                尚無排定派車任務
               </p>
               <Link
                 to="/dispatch"
@@ -1196,10 +1230,11 @@ export function HomePage() {
               </Link>
             </div>
           ) : (
-            kpi.todayDispatches.map((d, idx) => {
+            mimicData.dispatches.map((d, idx) => {
               const drv = drivers.find((x) => x.id === d.driverId);
               const veh = vehicles.find((x) => x.id === d.vehicleId);
               const ven = vendors.find((x) => x.id === d.vendorId);
+              const regionLabel = getVendorRegionLabel(ven);
               const status = getDispatchLiveStatus(
                 d.date,
                 d.startTime,
@@ -1253,6 +1288,10 @@ export function HomePage() {
                             />
                             已抵達 {arrivedShort}
                           </span>
+                        ) : mimicData.isFuture && !d.departedAt ? (
+                          <span className="rounded-md border border-indigo-500/35 bg-indigo-500/10 px-2 py-0.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                            預排行程
+                          </span>
                         ) : (
                           <>
                             {status === 'active' && (
@@ -1294,7 +1333,14 @@ export function HomePage() {
                             className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400"
                             aria-hidden="true"
                           />
-                          {ven?.name || '未知廠商'}
+                          <span>
+                            {ven?.name || '未知廠商'}
+                            {regionLabel && (
+                              <span className="ml-1 text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                                ({regionLabel})
+                              </span>
+                            )}
+                          </span>
                         </span>
                       </div>
                     </div>
