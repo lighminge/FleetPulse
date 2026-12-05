@@ -17,7 +17,8 @@ import { formatClockString, getTodayString } from '../../lib/dateUtils';
 import { getVendorRegionLabel } from '../../lib/taiwanPostal';
 import {
   formatCargoSlashLine,
-  getDispatchCargoItems,
+  getDispatchSplitCargo,
+  getLinkedOutsourcedReturnIds,
   getOutsourcedReturnItems,
   summarizeCargoItems,
 } from '../../lib/cargoUtils';
@@ -196,18 +197,41 @@ function ReturnToFactoryDialogBody({
     for (const d of driverDispatches) {
       if (!idSet.has(d.id)) continue;
       const mats = linkedMaterialsByDispatchId.get(d.id) || [];
+      const seenRetIds = new Set<string>();
       for (const ret of mats) {
+        seenRetIds.add(ret.id);
         result.push({ dispatch: d, ret });
       }
-      if (d.outsourcedReturnId) {
+      for (const rid of getLinkedOutsourcedReturnIds(d)) {
+        if (seenRetIds.has(rid)) continue;
         const direct = outsourcedReturns.find(
-          (r) =>
-            r.id === d.outsourcedReturnId &&
-            r.status !== 'warehoused' &&
-            !mats.some((m) => m.id === r.id)
+          (r) => r.id === rid && r.status !== 'warehoused'
         );
         if (direct) {
+          seenRetIds.add(direct.id);
           result.push({ dispatch: d, ret: direct });
+        }
+      }
+      // 若派車單有直接登錄的順道回廠物料且尚未建立託外紀錄，也納入預覽（確認回廠時會自動建單）
+      if (seenRetIds.size === 0) {
+        const split = getDispatchSplitCargo(d);
+        if (split.returnItems.length > 0) {
+          const sum = summarizeCargoItems(split.returnItems);
+          const first = split.returnItems[0];
+          result.push({
+            dispatch: d,
+            ret: {
+              id: `OR-RT-${d.id}`,
+              vendorId: d.vendorId,
+              materialName: first.materialName,
+              containerType: first.containerType,
+              containerQty: sum.totalQty,
+              items: split.returnItems,
+              createdAt: d.date,
+              status: 'dispatched',
+              dispatchId: d.id,
+            },
+          });
         }
       }
     }
@@ -420,9 +444,7 @@ function ReturnToFactoryDialogBody({
                 const ven = vendors.find((x) => x.id === d.vendorId);
                 const region = getVendorRegionLabel(ven);
                 const linkedMats = linkedMaterialsByDispatchId.get(d.id) || [];
-                const dispatchCargo = getDispatchCargoItems(d);
-                const isReturnCargo =
-                  Boolean(d.outsourcedReturnId) || linkedMats.length > 0;
+                const splitCargo = getDispatchSplitCargo(d);
 
                 return (
                   <button
@@ -481,35 +503,34 @@ function ReturnToFactoryDialogBody({
                         )}
                       </div>
 
-                      {(linkedMats.length > 0 || dispatchCargo.length > 0) && (
+                      {(splitCargo.hasAny || linkedMats.length > 0) && (
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
-                          {linkedMats.length > 0 ? (
-                            linkedMats.map((m) => {
-                              const mItems = getOutsourcedReturnItems(m);
-                              const mText = formatCargoSlashLine(mItems);
-                              return (
-                                <span
-                                  key={m.id}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-pink-400/45 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:border-pink-500/40 dark:bg-pink-500/15 dark:text-pink-300"
-                                >
-                                  <Package className="h-3 w-3 shrink-0" />
-                                  [回廠] {mText}
-                                </span>
-                              );
-                            })
-                          ) : (
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
-                                isReturnCargo
-                                  ? 'border-pink-400/45 bg-pink-50 text-pink-700 dark:border-pink-500/40 dark:bg-pink-500/15 dark:text-pink-300'
-                                  : 'border-orange-400/45 bg-orange-50 text-orange-700 dark:border-orange-500/40 dark:bg-orange-500/15 dark:text-orange-300'
-                              }`}
-                            >
+                          {splitCargo.hasOutbound && (
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-orange-400/45 bg-orange-50 px-2 py-0.5 text-[11px] font-bold text-orange-700 dark:border-orange-500/40 dark:bg-orange-500/15 dark:text-orange-300">
                               <Package className="h-3 w-3 shrink-0" />
-                              {isReturnCargo ? '[回廠]' : '[送出]'}{' '}
-                              {formatCargoSlashLine(dispatchCargo)}
+                              [送出] {splitCargo.outboundText}
                             </span>
                           )}
+                          {linkedMats.length > 0
+                            ? linkedMats.map((m) => {
+                                const mItems = getOutsourcedReturnItems(m);
+                                const mText = formatCargoSlashLine(mItems);
+                                return (
+                                  <span
+                                    key={m.id}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-pink-400/45 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:border-pink-500/40 dark:bg-pink-500/15 dark:text-pink-300"
+                                  >
+                                    <Package className="h-3 w-3 shrink-0" />
+                                    [回廠] {mText}
+                                  </span>
+                                );
+                              })
+                            : splitCargo.hasReturn && (
+                                <span className="inline-flex items-center gap-1 rounded-lg border border-pink-400/45 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:border-pink-500/40 dark:bg-pink-500/15 dark:text-pink-300">
+                                  <Package className="h-3 w-3 shrink-0" />
+                                  [回廠] {splitCargo.returnText}
+                                </span>
+                              )}
                         </div>
                       )}
                     </div>

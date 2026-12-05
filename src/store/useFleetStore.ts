@@ -10,6 +10,13 @@ import {
 } from 'firebase/firestore';
 import { toast } from 'sonner';
 import { auth, db, ensureAppCheck } from '../lib/firebase';
+import {
+  formatCargoSlashLine,
+  getDispatchSplitCargo,
+  getLinkedOutsourcedReturnIds,
+  getOutsourcedReturnItems,
+  summarizeCargoItems,
+} from '../lib/cargoUtils';
 import type {
   ConnectionStatus,
   Dispatch,
@@ -508,12 +515,17 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteDispatch: async (id) => {
+      const targetDispatch = get().dispatches.find((d) => d.id === id);
+      const linkedIds = targetDispatch
+        ? new Set(getLinkedOutsourcedReturnIds(targetDispatch))
+        : new Set<string>();
+
       await removeFromCollection('dispatches', id);
 
-      // 若該派車單關聯了「託外物料回廠」且尚未回廠入庫，自動恢復為待派車以便重新安排空檔
+      // 若該派車單關聯了「託外物料回廠」且尚未回廠入庫，自動恢復為待派車以便重新安排空檔（完整保留多筆 items）
       const linkedReturns = get().outsourcedReturns.filter(
         (r) =>
-          r.dispatchId === id &&
+          (r.dispatchId === id || linkedIds.has(r.id)) &&
           r.status !== 'returned' &&
           r.status !== 'warehoused'
       );
@@ -524,6 +536,9 @@ export const useFleetStore = create<FleetState>((set, get) => {
           materialName: ret.materialName,
           containerType: ret.containerType,
           containerQty: ret.containerQty,
+          ...(ret.items ? { items: ret.items } : {}),
+          ...(ret.materialId ? { materialId: ret.materialId } : {}),
+          ...(ret.unitType ? { unitType: ret.unitType } : {}),
           notes: ret.notes || '',
           createdAt: ret.createdAt,
           status: 'pending',
@@ -552,17 +567,81 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteOutsourcedReturn: async (id) => {
+      const targetRet = get().outsourcedReturns.find((x) => x.id === id);
+
       set((state) => ({
         outsourcedReturns: state.outsourcedReturns.filter((x) => x.id !== id),
       }));
       persistCache();
 
-      if (get().connectionStatus === 'offline') return;
+      if (get().connectionStatus !== 'offline') {
+        try {
+          await deleteDoc(doc(db, 'outsourcedReturns', id));
+        } catch (e) {
+          console.warn('outsourcedReturns 雲端刪除僅套用本機:', e);
+        }
+      }
 
-      try {
-        await deleteDoc(doc(db, 'outsourcedReturns', id));
-      } catch (e) {
-        console.warn('outsourcedReturns 雲端刪除僅套用本機:', e);
+      // 若該託外回廠紀錄曾併入某張未回廠派車單，同步更新該派車單的回程物料清單
+      if (targetRet?.dispatchId) {
+        const linkedDispatch = get().dispatches.find(
+          (d) => d.id === targetRet.dispatchId
+        );
+        if (linkedDispatch && !linkedDispatch.returnedToFactoryAt) {
+          const remainingIds = getLinkedOutsourcedReturnIds(
+            linkedDispatch
+          ).filter((rid) => rid !== id);
+          const remainingReturns = get().outsourcedReturns.filter(
+            (r) => r.dispatchId === linkedDispatch.id || remainingIds.includes(r.id)
+          );
+          const nextReturnItems = remainingReturns.flatMap((r) =>
+            getOutsourcedReturnItems(r)
+          );
+          const split = getDispatchSplitCargo(linkedDispatch);
+          const nextDispatch: Dispatch = {
+            id: linkedDispatch.id,
+            driverId: linkedDispatch.driverId,
+            vehicleId: linkedDispatch.vehicleId,
+            date: linkedDispatch.date,
+            startTime: linkedDispatch.startTime,
+            endTime: linkedDispatch.endTime,
+            hours: linkedDispatch.hours,
+            vendorId: linkedDispatch.vendorId,
+            color: linkedDispatch.color,
+            ...(linkedDispatch.departedAt
+              ? { departedAt: linkedDispatch.departedAt }
+              : {}),
+            ...(linkedDispatch.arrivedAt
+              ? { arrivedAt: linkedDispatch.arrivedAt }
+              : {}),
+            ...(split.outboundItems.length > 0
+              ? {
+                  cargoItems: split.outboundItems,
+                  materialSummary: formatCargoSlashLine(split.outboundItems),
+                  cargoMaterialName:
+                    split.outboundItems.length === 1
+                      ? split.outboundItems[0].materialName
+                      : `${split.outboundItems[0].materialName} 等 ${split.outboundItems.length} 項`,
+                  cargoContainerType: split.outboundItems[0].containerType,
+                  cargoContainerQty: summarizeCargoItems(split.outboundItems)
+                    .totalQty,
+                }
+              : {}),
+            ...(remainingIds.length > 0
+              ? {
+                  outsourcedReturnId: remainingIds[0],
+                  outsourcedReturnIds: remainingIds,
+                }
+              : {}),
+            ...(nextReturnItems.length > 0
+              ? {
+                  returnCargoItems: nextReturnItems,
+                  returnMaterialSummary: formatCargoSlashLine(nextReturnItems),
+                }
+              : {}),
+          };
+          await upsertToCollection('dispatches', nextDispatch);
+        }
       }
     },
 
@@ -579,21 +658,30 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
       const linkedReturnIds = new Set<string>();
       for (const d of targetDispatches) {
-        if (d.outsourcedReturnId) linkedReturnIds.add(d.outsourcedReturnId);
+        for (const rid of getLinkedOutsourcedReturnIds(d)) {
+          linkedReturnIds.add(rid);
+        }
       }
 
       let returnedMaterials = 0;
+      const matchedDispatchIdsWithReturnRecord = new Set<string>();
       const currentReturns = get().outsourcedReturns;
       for (const ret of currentReturns) {
         const isLinked =
           (ret.dispatchId && idSet.has(ret.dispatchId)) ||
           linkedReturnIds.has(ret.id);
         if (!isLinked) continue;
-        if (ret.status === 'warehoused') continue;
 
         const linkedDispatch = targetDispatches.find(
-          (d) => d.id === ret.dispatchId || d.outsourcedReturnId === ret.id
+          (d) =>
+            d.id === ret.dispatchId ||
+            getLinkedOutsourcedReturnIds(d).includes(ret.id)
         );
+        if (linkedDispatch) {
+          matchedDispatchIdsWithReturnRecord.add(linkedDispatch.id);
+        }
+
+        if (ret.status === 'warehoused') continue;
 
         const nextRet: OutsourcedReturn = {
           ...ret,
@@ -604,6 +692,53 @@ export const useFleetStore = create<FleetState>((set, get) => {
             : {}),
         };
         await get().saveOutsourcedReturn(nextRet);
+        returnedMaterials++;
+      }
+
+      // 防漏機制：若派車單有直接登錄的順道回廠物料，但尚未有對應託外回廠紀錄，自動建立一筆待倉管入庫
+      for (const d of targetDispatches) {
+        if (matchedDispatchIdsWithReturnRecord.has(d.id)) continue;
+        const split = getDispatchSplitCargo(d);
+        if (split.returnItems.length === 0) continue;
+
+        const summary = summarizeCargoItems(split.returnItems);
+        const first = split.returnItems[0];
+        const autoReturnId = `OR-RT-${d.id}`;
+        const autoRet: OutsourcedReturn = {
+          id: autoReturnId,
+          vendorId: d.vendorId,
+          materialName:
+            split.returnItems.length === 1
+              ? first.materialName
+              : `${first.materialName} 等 ${split.returnItems.length} 項`,
+          containerType: first.containerType,
+          containerQty: summary.totalQty,
+          items: split.returnItems,
+          ...(split.returnItems.length === 1 && first.materialId
+            ? { materialId: first.materialId }
+            : {}),
+          ...(split.returnItems.length === 1 && first.unitType
+            ? { unitType: first.unitType }
+            : {}),
+          notes: '由派車單順道回廠自動匯入',
+          createdAt: returnedAt,
+          status: 'returned',
+          dispatchId: d.id,
+          dispatchedDate: d.date,
+          dispatchedStartTime: d.startTime,
+          dispatchedEndTime: d.endTime,
+          dispatchedDriverId: d.driverId,
+          dispatchedVehicleId: d.vehicleId,
+          returnedAt,
+          returnedByDriverId: d.driverId,
+        };
+        await get().saveOutsourcedReturn(autoRet);
+        await upsertToCollection('dispatches', {
+          ...d,
+          returnedToFactoryAt: returnedAt,
+          outsourcedReturnId: autoReturnId,
+          outsourcedReturnIds: [autoReturnId],
+        });
         returnedMaterials++;
       }
 
@@ -640,6 +775,9 @@ export const useFleetStore = create<FleetState>((set, get) => {
         materialName: ret.materialName,
         containerType: ret.containerType,
         containerQty: ret.containerQty,
+        ...(ret.items ? { items: ret.items } : {}),
+        ...(ret.materialId ? { materialId: ret.materialId } : {}),
+        ...(ret.unitType ? { unitType: ret.unitType } : {}),
         notes: ret.notes || '',
         createdAt: ret.createdAt,
         status: 'returned',

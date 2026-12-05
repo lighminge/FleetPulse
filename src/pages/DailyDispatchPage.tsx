@@ -31,10 +31,7 @@ import {
   resolveDispatchAccent,
   shiftDateString,
 } from '../lib/dateUtils';
-import {
-  formatCargoSlashLine,
-  getDispatchCargoItems,
-} from '../lib/cargoUtils';
+import { getDispatchSplitCargo } from '../lib/cargoUtils';
 import type { Dispatch } from '../types/fleet';
 
 function formatEventTime(timestamp?: string, dispatchDate?: string): string {
@@ -729,27 +726,27 @@ export function DailyDispatchPage() {
                             {ven?.name || '未知'}
                           </span>
                           {(() => {
-                            const cargoList = getDispatchCargoItems(d);
-                            if (cargoList.length === 0) return null;
-                            const isReturn = Boolean(d.outsourcedReturnId);
-                            const cargoText = formatCargoSlashLine(cargoList);
+                            const split = getDispatchSplitCargo(d);
+                            if (!split.hasAny) return null;
                             return (
-                              <span
-                                className={`mt-1 inline-flex flex-wrap items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold print:border-black print:bg-transparent print:text-black ${
-                                  isReturn
-                                    ? 'border-pink-300 bg-pink-50 text-pink-700 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300'
-                                    : 'border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300'
-                                }`}
-                              >
-                                <span
-                                  className={`rounded px-1 py-0.25 text-[10px] font-black text-white print:border print:border-black print:bg-transparent print:text-black ${
-                                    isReturn ? 'bg-pink-600' : 'bg-orange-500'
-                                  }`}
-                                >
-                                  {isReturn ? '回廠' : '送出'}
-                                </span>
-                                <span>{cargoText}</span>
-                              </span>
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {split.hasOutbound && (
+                                  <span className="inline-flex flex-wrap items-center gap-1 rounded-md border border-orange-300 bg-orange-50 px-2 py-0.5 text-[11px] font-bold text-orange-700 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300 print:border-black print:bg-transparent print:text-black">
+                                    <span className="rounded bg-orange-500 px-1 py-0.25 text-[10px] font-black text-white print:border print:border-black print:bg-transparent print:text-black">
+                                      送出
+                                    </span>
+                                    <span>{split.outboundText}</span>
+                                  </span>
+                                )}
+                                {split.hasReturn && (
+                                  <span className="inline-flex flex-wrap items-center gap-1 rounded-md border border-pink-300 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300 print:border-black print:bg-transparent print:text-black">
+                                    <span className="rounded bg-pink-600 px-1 py-0.25 text-[10px] font-black text-white print:border print:border-black print:bg-transparent print:text-black">
+                                      回廠
+                                    </span>
+                                    <span>{split.returnText}</span>
+                                  </span>
+                                )}
+                              </div>
                             );
                           })()}
                           <span className="hidden text-xs font-medium print:mt-0.5 print:block">

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArchiveRestore,
+  ArrowLeftRight,
   ArrowRight,
   Building2,
   Calendar,
@@ -46,6 +47,8 @@ import { getVendorRegionLabel } from '../lib/taiwanPostal';
 import {
   createCargoItemId,
   formatCargoSlashLine,
+  getDispatchSplitCargo,
+  getLinkedOutsourcedReturnIds,
   getOutsourcedReturnItems,
   summarizeCargoItems,
 } from '../lib/cargoUtils';
@@ -241,12 +244,14 @@ export function OutsourcedReturnsPage() {
   const [warehouseTargetIds, setWarehouseTargetIds] = useState<string[]>([]);
   const [warehouseNote, setWarehouseNote] = useState('');
 
-  // 安排派車 Dialog 狀態
+  // 安排派車 Dialog 狀態（支援「建立新派車單」或「併入既有派車單順道載回」）
   const dispatchDialogRef = useRef<HTMLDialogElement>(null);
   const dispatchTitleId = useId();
   const [dispatchTarget, setDispatchTarget] = useState<OutsourcedReturn | null>(
     null
   );
+  const [planMode, setPlanMode] = useState<'new' | 'merge'>('new');
+  const [mergeDispatchId, setMergeDispatchId] = useState('');
   const [planDate, setPlanDate] = useState(() => getTodayString());
   const [planStartHour, setPlanStartHour] = useState('09');
   const [planEndHour, setPlanEndHour] = useState('11');
@@ -815,10 +820,48 @@ export function OutsourcedReturnsPage() {
     return dispatches.find((d) => d.id === dispatchTarget.dispatchId);
   }, [dispatchTarget, dispatches]);
 
+  // 同廠商、尚未回廠之既有派車單（可供「併入既有派車單順道載回」選取）
+  const mergeableVendorDispatches = useMemo(() => {
+    if (!dispatchTarget) return [] as Dispatch[];
+    return dispatches
+      .filter(
+        (d) =>
+          d.vendorId === dispatchTarget.vendorId &&
+          !d.returnedToFactoryAt
+      )
+      .sort((a, b) => {
+        const dCmp = (b.date || '').localeCompare(a.date || '');
+        if (dCmp !== 0) return dCmp;
+        return (a.startTime || '').localeCompare(b.startTime || '');
+      });
+  }, [dispatches, dispatchTarget]);
+
   const openDispatchPlanner = (item: OutsourcedReturn) => {
     const linked = item.dispatchId
       ? dispatches.find((d) => d.id === item.dispatchId)
       : undefined;
+
+    const candidateMerges = dispatches
+      .filter(
+        (d) => d.vendorId === item.vendorId && !d.returnedToFactoryAt
+      )
+      .sort((a, b) => {
+        const dCmp = (b.date || '').localeCompare(a.date || '');
+        if (dCmp !== 0) return dCmp;
+        return (a.startTime || '').localeCompare(b.startTime || '');
+      });
+
+    const linkedHasOutbound = linked
+      ? getDispatchSplitCargo(linked).hasOutbound
+      : false;
+    const defaultMergeMode =
+      linkedHasOutbound || (!linked && candidateMerges.length > 0);
+    setPlanMode(defaultMergeMode ? 'merge' : 'new');
+    setMergeDispatchId(
+      linked && !linked.returnedToFactoryAt
+        ? linked.id
+        : candidateMerges[0]?.id || ''
+    );
 
     const initialDate = linked?.date || getTodayString();
     const initialStart = linked?.startTime
@@ -908,6 +951,115 @@ export function OutsourcedReturnsPage() {
     e.preventDefault();
     if (!dispatchTarget) return;
 
+    const returnItems = getOutsourcedReturnItems(dispatchTarget);
+    const returnSummary = summarizeCargoItems(returnItems);
+    const materialSummary = formatCargoSlashLine(returnItems);
+    const vendorName =
+      vendors.find((v) => v.id === dispatchTarget.vendorId)?.name || '廠商';
+
+    // 模式 A：併入同廠商既有的未回廠派車單（順道載回，保留原本去程送出物料）
+    if (planMode === 'merge') {
+      const targetDispatch = mergeableVendorDispatches.find(
+        (d) => d.id === mergeDispatchId
+      );
+      if (!targetDispatch) {
+        setPlanError('請選擇要併入順道載回的既有派車單，或切換至「建立新派車單」。');
+        return;
+      }
+
+      const prevLinkedIds = getLinkedOutsourcedReturnIds(targetDispatch);
+      const nextLinkedIds = Array.from(
+        new Set([...prevLinkedIds, dispatchTarget.id])
+      );
+
+      // 彙整該派車單已綁定的所有託外回廠單（含本次併入）
+      const otherLinkedReturns = outsourcedReturns.filter(
+        (r) =>
+          r.id !== dispatchTarget.id &&
+          (r.dispatchId === targetDispatch.id || nextLinkedIds.includes(r.id))
+      );
+      const mergedReturnItems = [
+        ...otherLinkedReturns.flatMap((r) => getOutsourcedReturnItems(r)),
+        ...returnItems,
+      ];
+
+      const existingSplit = getDispatchSplitCargo(targetDispatch);
+      const outboundSummary = summarizeCargoItems(existingSplit.outboundItems);
+      const firstOutbound = existingSplit.outboundItems[0];
+
+      const mergedDispatchPayload: Dispatch = {
+        id: targetDispatch.id,
+        driverId: targetDispatch.driverId,
+        vehicleId: targetDispatch.vehicleId,
+        vendorId: targetDispatch.vendorId,
+        date: targetDispatch.date,
+        startTime: targetDispatch.startTime,
+        endTime: targetDispatch.endTime,
+        hours: targetDispatch.hours,
+        color: targetDispatch.color,
+        ...(targetDispatch.departedAt
+          ? { departedAt: targetDispatch.departedAt }
+          : {}),
+        ...(targetDispatch.arrivedAt
+          ? { arrivedAt: targetDispatch.arrivedAt }
+          : {}),
+        ...(existingSplit.outboundItems.length > 0 && firstOutbound
+          ? {
+              cargoItems: existingSplit.outboundItems,
+              ...(existingSplit.outboundItems.length === 1 &&
+              firstOutbound.materialId
+                ? { cargoMaterialId: firstOutbound.materialId }
+                : {}),
+              cargoMaterialName:
+                existingSplit.outboundItems.length === 1
+                  ? firstOutbound.materialName
+                  : `${firstOutbound.materialName} 等 ${existingSplit.outboundItems.length} 項`,
+              cargoContainerType: firstOutbound.containerType,
+              cargoContainerQty: outboundSummary.totalQty,
+              materialSummary: formatCargoSlashLine(existingSplit.outboundItems),
+            }
+          : {}),
+        outsourcedReturnId: nextLinkedIds[0],
+        outsourcedReturnIds: nextLinkedIds,
+        returnCargoItems: mergedReturnItems,
+        returnMaterialSummary: formatCargoSlashLine(mergedReturnItems),
+      };
+
+      const updatedReturn: OutsourcedReturn = {
+        id: dispatchTarget.id,
+        vendorId: dispatchTarget.vendorId,
+        materialName: dispatchTarget.materialName,
+        containerType: dispatchTarget.containerType,
+        containerQty: returnSummary.totalQty,
+        items: returnItems,
+        ...(dispatchTarget.materialId
+          ? { materialId: dispatchTarget.materialId }
+          : {}),
+        ...(dispatchTarget.unitType
+          ? { unitType: dispatchTarget.unitType }
+          : {}),
+        notes: dispatchTarget.notes || '',
+        createdAt: dispatchTarget.createdAt,
+        status: 'dispatched',
+        dispatchId: targetDispatch.id,
+        dispatchedDate: targetDispatch.date,
+        dispatchedStartTime: targetDispatch.startTime,
+        dispatchedEndTime: targetDispatch.endTime,
+        dispatchedDriverId: targetDispatch.driverId,
+        dispatchedVehicleId: targetDispatch.vehicleId,
+      };
+
+      await saveDispatch(mergedDispatchPayload);
+      await saveOutsourcedReturn(updatedReturn);
+
+      toast.success(
+        `已將「${vendorName}（${dispatchTarget.materialName}）」併入 ${targetDispatch.date} ${targetDispatch.startTime}-${targetDispatch.endTime} 派車單順道回廠`
+      );
+      closeDispatchDialog();
+      return;
+    }
+
+    // 模式 B：建立新派車單（純回廠專車，或更新原純回廠派車單）
     if (!planDate) {
       setPlanError('請選擇派車日期');
       return;
@@ -951,7 +1103,12 @@ export function OutsourcedReturnsPage() {
       return;
     }
 
-    const ignoreDispatchId = existingLinkedDispatch?.id || null;
+    const reuseExistingPureReturn =
+      existingLinkedDispatch &&
+      !getDispatchSplitCargo(existingLinkedDispatch).hasOutbound;
+    const ignoreDispatchId = reuseExistingPureReturn
+      ? existingLinkedDispatch.id
+      : null;
 
     const driverConflict = hasDriverDispatchConflict(
       dispatches,
@@ -989,10 +1146,9 @@ export function OutsourcedReturnsPage() {
       return;
     }
 
-    const dispatchId = existingLinkedDispatch?.id || String(Date.now());
-    const returnItems = getOutsourcedReturnItems(dispatchTarget);
-    const returnSummary = summarizeCargoItems(returnItems);
-    const materialSummary = formatCargoSlashLine(returnItems);
+    const dispatchId = reuseExistingPureReturn
+      ? existingLinkedDispatch.id
+      : String(Date.now());
 
     const dispatchPayload: Dispatch = {
       id: dispatchId,
@@ -1003,29 +1159,23 @@ export function OutsourcedReturnsPage() {
       startTime: planStartTime,
       endTime: planEndTime,
       hours: String(planHours),
-      color: existingLinkedDispatch?.color || EVENT_COLORS[0],
+      color: reuseExistingPureReturn
+        ? existingLinkedDispatch.color
+        : EVENT_COLORS[0],
       outsourcedReturnId: dispatchTarget.id,
-      cargoItems: returnItems,
+      outsourcedReturnIds: [dispatchTarget.id],
+      returnCargoItems: returnItems,
+      returnMaterialSummary: materialSummary,
       materialSummary,
-      ...(returnItems[0]
-        ? {
-            cargoMaterialName:
-              returnItems.length === 1
-                ? returnItems[0].materialName
-                : `${returnItems[0].materialName} 等 ${returnItems.length} 項`,
-            cargoContainerType: returnItems[0].containerType,
-            cargoContainerQty: returnSummary.totalQty,
-          }
-        : {}),
     };
 
-    if (existingLinkedDispatch?.departedAt) {
+    if (reuseExistingPureReturn && existingLinkedDispatch.departedAt) {
       dispatchPayload.departedAt = existingLinkedDispatch.departedAt;
     }
-    if (existingLinkedDispatch?.arrivedAt) {
+    if (reuseExistingPureReturn && existingLinkedDispatch.arrivedAt) {
       dispatchPayload.arrivedAt = existingLinkedDispatch.arrivedAt;
     }
-    if (existingLinkedDispatch?.returnedToFactoryAt) {
+    if (reuseExistingPureReturn && existingLinkedDispatch.returnedToFactoryAt) {
       dispatchPayload.returnedToFactoryAt =
         existingLinkedDispatch.returnedToFactoryAt;
     }
@@ -1055,8 +1205,6 @@ export function OutsourcedReturnsPage() {
     await saveDispatch(dispatchPayload);
     await saveOutsourcedReturn(updatedReturn);
 
-    const vendorName =
-      vendors.find((v) => v.id === dispatchTarget.vendorId)?.name || '廠商';
     toast.success(
       `已為「${vendorName}（${dispatchTarget.materialName}）」產生 ${planDate} ${planStartTime}-${planEndTime} 派車單`
     );
@@ -2521,7 +2669,147 @@ export function OutsourcedReturnsPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {/* 排車方式切換：併入既有派車單（順道載回） / 建立新派車單 */}
+          <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-100/80 p-1.5 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950/70">
+            <button
+              type="button"
+              onClick={() => {
+                setPlanMode('merge');
+                setPlanError(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                planMode === 'merge'
+                  ? 'bg-gradient-to-r from-orange-500 to-pink-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white/80 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>併入既有派車單（順道載回）</span>
+              <span
+                className={`font-mono-num rounded px-1.5 py-px text-[10px] ${
+                  planMode === 'merge'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-pink-100 text-pink-800 dark:bg-pink-500/20 dark:text-pink-300'
+                }`}
+              >
+                {mergeableVendorDispatches.length} 筆
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPlanMode('new');
+                setPlanError(null);
+              }}
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                planMode === 'new'
+                  ? 'bg-pink-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white/80 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Truck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>建立新派車單（專車回廠）</span>
+            </button>
+          </div>
+
+          {planMode === 'merge' ? (
+            <div className="space-y-3">
+              <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                選擇要順道載回的既有派車單（同廠商・尚未回廠）：
+              </div>
+              {mergeableVendorDispatches.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-950/50 dark:text-slate-400">
+                  <p className="font-semibold">
+                    「{targetVendor?.name || '此廠商'}」目前沒有尚未回廠的既有派車單可供順道併車。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPlanMode('new')}
+                    className="mt-2.5 inline-flex items-center gap-1 rounded-lg bg-pink-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-pink-700 cursor-pointer"
+                  >
+                    <Truck className="h-3.5 w-3.5" />
+                    改為建立新派車單
+                  </button>
+                </div>
+              ) : (
+                <div className="max-h-72 space-y-2 overflow-y-auto pr-0.5 custom-scrollbar">
+                  {mergeableVendorDispatches.map((d) => {
+                    const selected = mergeDispatchId === d.id;
+                    const drvName =
+                      drivers.find((x) => x.id === d.driverId)?.name || '未知司機';
+                    const vehPlate =
+                      vehicles.find((x) => x.id === d.vehicleId)?.plate || '未知車輛';
+                    const split = getDispatchSplitCargo(d);
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          setMergeDispatchId(d.id);
+                          setPlanError(null);
+                        }}
+                        className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition cursor-pointer ${
+                          selected
+                            ? 'border-pink-500 bg-pink-50/80 ring-2 ring-pink-500/25 dark:border-pink-400 dark:bg-pink-950/35'
+                            : 'border-slate-200 bg-white hover:border-pink-300 dark:border-slate-800 dark:bg-slate-950/60'
+                        }`}
+                      >
+                        <span className="mt-0.5 shrink-0 text-pink-600 dark:text-pink-400">
+                          {selected ? (
+                            <CheckSquare className="h-5 w-5" />
+                          ) : (
+                            <Square className="h-5 w-5 text-slate-400" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 text-xs font-bold text-cyan-300">
+                              {d.date} {d.startTime}-{d.endTime}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-800 dark:text-slate-100">
+                              <Users className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                              {drvName}
+                            </span>
+                            <span className="occ-plate-tag inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-300">
+                              <Car className="h-3 w-3 text-sky-500" />
+                              {vehPlate}
+                            </span>
+                          </div>
+                          {split.hasOutbound && (
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              <span className="shrink-0 rounded bg-orange-500 px-1.5 py-px text-[10px] font-extrabold text-white">
+                                去程送出
+                              </span>
+                              <span className="truncate font-semibold text-orange-800 dark:text-orange-300">
+                                {split.outboundText}
+                              </span>
+                            </div>
+                          )}
+                          {split.hasReturn && (
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              <span className="shrink-0 rounded bg-pink-600 px-1.5 py-px text-[10px] font-extrabold text-white">
+                                已有回廠
+                              </span>
+                              <span className="truncate font-semibold text-pink-800 dark:text-pink-300">
+                                {split.returnText}
+                              </span>
+                            </div>
+                          )}
+                          {!split.hasAny && (
+                            <div className="text-[11px] text-slate-400">
+                              尚無登錄物料（併入後將標記為順道回廠）
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label
                 htmlFor="plan-date"
@@ -2743,6 +3031,8 @@ export function OutsourcedReturnsPage() {
               </div>
             )}
           </div>
+            </>
+          )}
 
           <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
             <button
@@ -2754,10 +3044,15 @@ export function OutsourcedReturnsPage() {
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-pink-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-pink-700 cursor-pointer"
+              disabled={planMode === 'merge' && !mergeDispatchId}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-pink-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-pink-700 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              {existingLinkedDispatch ? '更新派車單' : '確認產生派車單'}
+              {planMode === 'merge'
+                ? '確認併入派車單（順道載回）'
+                : existingLinkedDispatch
+                  ? '更新派車單'
+                  : '確認產生派車單'}
             </button>
           </div>
         </form>

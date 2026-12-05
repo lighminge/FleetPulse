@@ -34,10 +34,7 @@ import {
   shiftDateString,
 } from '../lib/dateUtils';
 import { getVendorRegionLabel } from '../lib/taiwanPostal';
-import {
-  formatCargoSlashLine,
-  getDispatchCargoItems,
-} from '../lib/cargoUtils';
+import { getDispatchSplitCargo } from '../lib/cargoUtils';
 import {
   isVehicleDispatchable,
   isVehicleInMaintenance,
@@ -675,12 +672,12 @@ export function HomePage() {
                 <span className="rounded bg-orange-400 px-1 py-px text-[9px] leading-none font-extrabold text-slate-950">
                   送出
                 </span>
-                <span className="text-orange-200">送出物料</span>
+                <span className="text-orange-200">送出</span>
                 <span className="text-slate-600">/</span>
                 <span className="rounded bg-pink-500 px-1 py-px text-[9px] leading-none font-extrabold text-white">
                   回廠
                 </span>
-                <span className="text-pink-200">託外回廠</span>
+                <span className="text-pink-200">回廠（雙載同列雙色）</span>
               </span>
               <span className="font-mono-num hidden rounded border border-blue-400/70 bg-blue-950/90 px-1.5 py-0.5 font-bold text-blue-200 sm:inline-block">
                 浮貼印章：發 HH:MM
@@ -772,7 +769,7 @@ export function HomePage() {
                 <div className="relative space-y-3">
                   {mimicData.lanes.map((lane, laneIdx) => {
                     const laneHasCargo = lane.trips.some(
-                      (t) => getDispatchCargoItems(t).length > 0
+                      (t) => getDispatchSplitCargo(t).hasAny
                     );
                     return (
                     <div
@@ -916,21 +913,27 @@ export function HomePage() {
                             regionLabel ? `(${regionLabel})` : ''
                           }-${drv}`;
                           const line2Text = `${d.startTime} - ${d.endTime}`;
-                          const cargoItems = getDispatchCargoItems(d);
-                          const isReturnCargo = Boolean(d.outsourcedReturnId);
-                          const cargoDirLabel = isReturnCargo ? '回廠' : '送出';
-                          const cargoLineText =
-                            cargoItems.length > 0
-                              ? formatCargoSlashLine(cargoItems)
-                              : '';
+                          const splitCargo = getDispatchSplitCargo(d);
+                          const cargoTooltipParts: string[] = [];
+                          if (splitCargo.hasOutbound) {
+                            cargoTooltipParts.push(
+                              `[送出] ${splitCargo.outboundText}`
+                            );
+                          }
+                          if (splitCargo.hasReturn) {
+                            cargoTooltipParts.push(
+                              `[回廠] ${splitCargo.returnText}`
+                            );
+                          }
+                          const cargoMeasureKey = `${splitCargo.mode}:${splitCargo.outboundText}|${splitCargo.returnText}`;
 
                           return (
                             <Link
                               key={d.id}
                               to={targetUrl}
                               title={`${line2Text}｜${line1Text}${
-                                cargoLineText
-                                  ? `｜[${cargoDirLabel}] ${cargoLineText}`
+                                cargoTooltipParts.length > 0
+                                  ? `｜${cargoTooltipParts.join(' ＋ ')}`
                                   : ''
                               }｜${statusLabel}（點擊定位至單日派車單）`}
                               style={{
@@ -1000,10 +1003,10 @@ export function HomePage() {
                                 </div>
                               )}
 
-                              {/* 派車方塊主體（第1行：廠商名稱[白](縣市/鄉鎮市區)[天藍]-司機名稱[琥珀金]；第2行：派車排程起迄時間[翠綠]；第3行：全寬物料明細；左下角顯示「送出／回廠」標記；溢位時滑鼠移入無限循環跑馬燈） */}
+                              {/* 派車方塊主體（第1行：廠商名稱[白](縣市/鄉鎮市區)[天藍]-司機名稱[琥珀金]；第2行：派車排程起迄時間[翠綠]；第3行：全寬物料明細［雙載時同列雙色］；左下角顯示「送出／回廠」雙色標記；溢位時滑鼠移入無限循環跑馬燈） */}
                               <div
                                 className={`relative flex h-full w-full flex-col justify-center overflow-hidden rounded-lg border px-2 transition group-hover:scale-[1.01] group-hover:brightness-115 ${
-                                  cargoLineText ? 'pt-1 pb-4.5' : 'py-1'
+                                  splitCargo.hasAny ? 'pt-1 pb-4.5' : 'py-1'
                                 } ${blockStyle}`}
                               >
                                 <div className="flex min-w-0 flex-col justify-center gap-0.5 leading-tight">
@@ -1034,36 +1037,57 @@ export function HomePage() {
                                       </span>
                                     </MimicMarqueeLabel>
                                   </div>
-                                  {cargoLineText && (
+                                  {splitCargo.hasAny && (
                                     <div className="flex w-full min-w-0 items-center text-[10px]">
                                       <MimicMarqueeLabel
-                                        measureKey={`${cargoDirLabel}:${cargoLineText}`}
+                                        measureKey={cargoMeasureKey}
                                       >
-                                        <span
-                                          className={`font-semibold ${
-                                            isReturnCargo
-                                              ? 'text-pink-200'
-                                              : 'text-orange-200'
-                                          }`}
-                                        >
-                                          {cargoLineText}
-                                        </span>
+                                        {splitCargo.mode === 'both' ? (
+                                          <>
+                                            <span className="font-extrabold text-orange-300">
+                                              送:
+                                            </span>
+                                            <span className="font-semibold text-orange-200">
+                                              {splitCargo.outboundText}
+                                            </span>
+                                            <span className="mx-1 text-slate-400">
+                                              ｜
+                                            </span>
+                                            <span className="font-extrabold text-pink-300">
+                                              回:
+                                            </span>
+                                            <span className="font-semibold text-pink-200">
+                                              {splitCargo.returnText}
+                                            </span>
+                                          </>
+                                        ) : splitCargo.hasReturn ? (
+                                          <span className="font-semibold text-pink-200">
+                                            {splitCargo.returnText}
+                                          </span>
+                                        ) : (
+                                          <span className="font-semibold text-orange-200">
+                                            {splitCargo.outboundText}
+                                          </span>
+                                        )}
                                       </MimicMarqueeLabel>
                                     </div>
                                   )}
                                 </div>
 
-                                {/* 區塊內左下角：「送出」與「回廠」標記，讓第3行物料名稱享有完整寬度 */}
-                                {cargoLineText && (
-                                  <span
-                                    className={`pointer-events-none absolute bottom-0.5 left-1.5 inline-flex items-center rounded px-1.5 py-px text-[9px] leading-tight font-extrabold shadow-xs ${
-                                      isReturnCargo
-                                        ? 'bg-pink-500 text-white'
-                                        : 'bg-orange-400 text-slate-950'
-                                    }`}
-                                  >
-                                    {cargoDirLabel}
-                                  </span>
+                                {/* 區塊內左下角：「送出」與「回廠」單／雙色徽章，讓第3行物料名稱享有完整寬度 */}
+                                {splitCargo.hasAny && (
+                                  <div className="pointer-events-none absolute bottom-0.5 left-1.5 flex items-center gap-1">
+                                    {splitCargo.hasOutbound && (
+                                      <span className="inline-flex items-center rounded bg-orange-400 px-1.5 py-px text-[9px] leading-tight font-extrabold text-slate-950 shadow-xs">
+                                        送出
+                                      </span>
+                                    )}
+                                    {splitCargo.hasReturn && (
+                                      <span className="inline-flex items-center rounded bg-pink-500 px-1.5 py-px text-[9px] leading-tight font-extrabold text-white shadow-xs">
+                                        回廠
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </Link>
@@ -1340,28 +1364,27 @@ export function HomePage() {
                           </span>
                         </span>
                         {(() => {
-                          const items = getDispatchCargoItems(d);
-                          if (items.length === 0) return null;
-                          const isRet = Boolean(d.outsourcedReturnId);
+                          const split = getDispatchSplitCargo(d);
+                          if (!split.hasAny) return null;
                           return (
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold ${
-                                isRet
-                                  ? 'border-pink-500/35 bg-pink-500/10 text-pink-700 dark:text-pink-300'
-                                  : 'border-orange-500/35 bg-orange-500/10 text-orange-800 dark:text-orange-300'
-                              }`}
-                            >
-                              <span
-                                className={`rounded px-1 py-px text-[9px] leading-none font-extrabold ${
-                                  isRet
-                                    ? 'bg-pink-600 text-white'
-                                    : 'bg-orange-500 text-white'
-                                }`}
-                              >
-                                {isRet ? '回廠' : '送出'}
-                              </span>
-                              <span>{formatCargoSlashLine(items)}</span>
-                            </span>
+                            <>
+                              {split.hasOutbound && (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-orange-500/35 bg-orange-500/10 px-2 py-0.5 text-[11px] font-bold text-orange-800 dark:text-orange-300">
+                                  <span className="rounded bg-orange-500 px-1 py-px text-[9px] leading-none font-extrabold text-white">
+                                    送出
+                                  </span>
+                                  <span>{split.outboundText}</span>
+                                </span>
+                              )}
+                              {split.hasReturn && (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-pink-500/35 bg-pink-500/10 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:text-pink-300">
+                                  <span className="rounded bg-pink-600 px-1 py-px text-[9px] leading-none font-extrabold text-white">
+                                    回廠
+                                  </span>
+                                  <span>{split.returnText}</span>
+                                </span>
+                              )}
+                            </>
                           );
                         })()}
                       </div>

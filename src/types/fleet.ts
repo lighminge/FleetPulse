@@ -199,13 +199,19 @@ export interface Dispatch {
   /** 司機點選「回到廠區」完成此趟派車單的時間 */
   returnedToFactoryAt?: string;
   outsourcedReturnId?: string;
+  /** 關聯的「託外物料回廠」單號清單（支援一車併入多張待回廠單） */
+  outsourcedReturnIds?: string[];
   materialSummary?: string;
   cargoMaterialId?: string;
   cargoMaterialName?: string;
   cargoContainerType?: MaterialContainerType;
   cargoContainerQty?: number;
-  /** 多筆裝載／回廠物料明細清單 */
+  /** 去程送出物料明細清單（相容舊純回廠單） */
   cargoItems?: CargoItem[];
+  /** 回程順道回廠（或純回廠）物料明細清單 */
+  returnCargoItems?: CargoItem[];
+  /** 回程順道回廠物料摘要（物料名稱/容器/數量） */
+  returnMaterialSummary?: string;
 }
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline';

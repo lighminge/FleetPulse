@@ -2,8 +2,10 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   CalendarClock,
   CheckCircle2,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -14,6 +16,7 @@ import {
   Plus,
   Search,
   ShieldAlert,
+  Square,
   Trash2,
   UserX,
   X,
@@ -24,6 +27,7 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import {
   calculateDispatchHours,
   EVENT_COLORS,
+  formatClockString,
   getNextHourString,
   getTodayString,
   hasDispatchConflict,
@@ -43,7 +47,9 @@ import {
 import {
   createCargoItemId,
   formatCargoSlashLine,
-  getDispatchCargoItems,
+  getDispatchSplitCargo,
+  getLinkedOutsourcedReturnIds,
+  getOutsourcedReturnItems,
   summarizeCargoItems,
 } from '../lib/cargoUtils';
 import type {
@@ -54,7 +60,12 @@ import type {
   Material,
   MaterialContainerType,
   MaterialUnitType,
+  OutsourcedReturn,
 } from '../types/fleet';
+
+function getCurrentClockStamp(): string {
+  return formatClockString(new Date());
+}
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 const CONTAINER_OPTIONS: MaterialContainerType[] = [
@@ -91,8 +102,11 @@ export function DispatchSchedulePage() {
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
   const materials = useFleetStore((s) => s.materials);
+  const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
   const deleteDispatch = useFleetStore((s) => s.deleteDispatch);
+  const saveOutsourcedReturn = useFleetStore((s) => s.saveOutsourcedReturn);
+  const deleteOutsourcedReturn = useFleetStore((s) => s.deleteOutsourcedReturn);
 
   const modalRef = useRef<HTMLDialogElement>(null);
   const modalTitleId = useId();
@@ -115,7 +129,12 @@ export function DispatchSchedulePage() {
   const [startHour, setStartHour] = useState('09');
   const [endHour, setEndHour] = useState('10');
 
-  // 裝載物料多筆清單與目前選取草稿（連動「物料管理」）
+  // 裝載物料方向頁籤：去程「送出物料」與回程「順道回廠物料」
+  const [cargoDirectionTab, setCargoDirectionTab] = useState<
+    'outbound' | 'return'
+  >('outbound');
+
+  // 去程：送出物料多筆清單與目前選取草稿（連動「物料管理」）
   const [cargoItems, setCargoItems] = useState<CargoItem[]>([]);
   const [cargoKeyword, setCargoKeyword] = useState('');
   const [cargoMaterialId, setCargoMaterialId] = useState('');
@@ -125,9 +144,60 @@ export function DispatchSchedulePage() {
     useState<MaterialContainerType>('塑膠箱');
   const [cargoContainerQty, setCargoContainerQty] = useState('1');
 
+  // 回程：順道回廠物料（勾選既有待回廠單 + 現場補登多筆回廠物料）
+  const [selectedPendingReturnIds, setSelectedPendingReturnIds] = useState<
+    string[]
+  >([]);
+  const [returnCargoItems, setReturnCargoItems] = useState<CargoItem[]>([]);
+  const [returnKeyword, setReturnKeyword] = useState('');
+  const [returnMaterialId, setReturnMaterialId] = useState('');
+  const [returnMaterialName, setReturnMaterialName] = useState('');
+  const [returnUnitType, setReturnUnitType] = useState<MaterialUnitType | ''>(
+    ''
+  );
+  const [returnContainerType, setReturnContainerType] =
+    useState<MaterialContainerType>('鐵桶');
+  const [returnContainerQty, setReturnContainerQty] = useState('1');
+
   const cargoSummary = useMemo(
     () => summarizeCargoItems(cargoItems),
     [cargoItems]
+  );
+
+  // 目的地廠商可順道載回的既有「託外物料回廠」待派車單（含目前已綁定於本派車單之紀錄）
+  const vendorAvailableReturns = useMemo(() => {
+    if (!vendorId) return [] as OutsourcedReturn[];
+    const autoId = editingId ? `OR-RT-${editingId}` : '';
+    return outsourcedReturns.filter((r) => {
+      if (r.vendorId !== vendorId) return false;
+      if (autoId && r.id === autoId) return false;
+      if (r.status === 'pending') return true;
+      if (
+        editingId &&
+        (r.dispatchId === editingId ||
+          selectedPendingReturnIds.includes(r.id))
+      ) {
+        return true;
+      }
+      return false;
+    });
+  }, [outsourcedReturns, vendorId, editingId, selectedPendingReturnIds]);
+
+  const checkedPendingReturnItems = useMemo(() => {
+    const idSet = new Set(selectedPendingReturnIds);
+    return vendorAvailableReturns
+      .filter((r) => idSet.has(r.id))
+      .flatMap((r) => getOutsourcedReturnItems(r));
+  }, [vendorAvailableReturns, selectedPendingReturnIds]);
+
+  const combinedReturnItems = useMemo(
+    () => [...checkedPendingReturnItems, ...returnCargoItems],
+    [checkedPendingReturnItems, returnCargoItems]
+  );
+
+  const combinedReturnSummary = useMemo(
+    () => summarizeCargoItems(combinedReturnItems),
+    [combinedReturnItems]
   );
 
   const matchedMaterials = useMemo(() => {
@@ -147,6 +217,24 @@ export function DispatchSchedulePage() {
         .includes(q)
     );
   }, [materials, cargoKeyword]);
+
+  const matchedReturnMaterials = useMemo(() => {
+    const q = returnKeyword.trim().toLowerCase();
+    if (!q) return materials;
+    return materials.filter((m) =>
+      [
+        m.code || '',
+        m.name,
+        m.spec || '',
+        m.defaultContainerType,
+        m.unitType,
+        m.notes || '',
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [materials, returnKeyword]);
 
   const [searchParams] = useSearchParams();
   const [currentMonth, setCurrentMonth] = useState(() => {
@@ -335,6 +423,7 @@ export function DispatchSchedulePage() {
     setVendorId(vendors[0]?.id || '');
     setStartHour('09');
     setEndHour('10');
+    setCargoDirectionTab('outbound');
     setCargoItems([]);
     setCargoKeyword('');
     setCargoMaterialId('');
@@ -342,6 +431,14 @@ export function DispatchSchedulePage() {
     setCargoUnitType('');
     setCargoContainerType('塑膠箱');
     setCargoContainerQty('1');
+    setSelectedPendingReturnIds([]);
+    setReturnCargoItems([]);
+    setReturnKeyword('');
+    setReturnMaterialId('');
+    setReturnMaterialName('');
+    setReturnUnitType('');
+    setReturnContainerType('鐵桶');
+    setReturnContainerQty('1');
     setModalOpen(true);
   };
 
@@ -354,13 +451,43 @@ export function DispatchSchedulePage() {
     setStartHour((d.startTime || '09:00').split(':')[0]);
     setEndHour((d.endTime || '10:00').split(':')[0]);
     setVendorId(d.vendorId);
-    setCargoItems(getDispatchCargoItems(d));
+
+    const split = getDispatchSplitCargo(d);
+    setCargoItems(split.outboundItems);
     setCargoKeyword('');
     setCargoMaterialId('');
     setCargoMaterialName('');
     setCargoUnitType('');
     setCargoContainerType('塑膠箱');
     setCargoContainerQty('1');
+
+    const autoId = `OR-RT-${d.id}`;
+    const linkedIds = new Set(getLinkedOutsourcedReturnIds(d));
+    const linkedRecords = outsourcedReturns.filter(
+      (r) => r.dispatchId === d.id || linkedIds.has(r.id)
+    );
+    const manualRecord = linkedRecords.find((r) => r.id === autoId);
+    const externalRecordIds = linkedRecords
+      .filter((r) => r.id !== autoId)
+      .map((r) => r.id);
+
+    setSelectedPendingReturnIds(externalRecordIds);
+    if (manualRecord) {
+      setReturnCargoItems(getOutsourcedReturnItems(manualRecord));
+    } else if (externalRecordIds.length === 0 && split.returnItems.length > 0) {
+      setReturnCargoItems(split.returnItems);
+    } else {
+      setReturnCargoItems([]);
+    }
+    setReturnKeyword('');
+    setReturnMaterialId('');
+    setReturnMaterialName('');
+    setReturnUnitType('');
+    setReturnContainerType('鐵桶');
+    setReturnContainerQty('1');
+    setCargoDirectionTab(
+      !split.hasOutbound && split.hasReturn ? 'return' : 'outbound'
+    );
     setModalOpen(true);
   };
 
@@ -454,6 +581,107 @@ export function DispatchSchedulePage() {
     setCargoItems((prev) => prev.filter((it) => it.id !== id));
   };
 
+  // --- 回程順道回廠物料操作（同樣受已回廠鎖定保護） ---
+  const handleTogglePendingReturnId = (retId: string) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-edit', editingDispatch);
+      return;
+    }
+    setSelectedPendingReturnIds((prev) =>
+      prev.includes(retId) ? prev.filter((x) => x !== retId) : [...prev, retId]
+    );
+  };
+
+  const handleClearReturnMaterial = () => {
+    setReturnMaterialId('');
+    setReturnMaterialName('');
+    setReturnUnitType('');
+  };
+
+  const handleSelectReturnMaterial = (mat: Material) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-add', editingDispatch);
+      return;
+    }
+    const isAlreadyPicked =
+      returnMaterialId === mat.id ||
+      (!returnMaterialId && returnMaterialName === mat.name);
+    if (isAlreadyPicked) {
+      handleClearReturnMaterial();
+      return;
+    }
+    setReturnMaterialId(mat.id);
+    setReturnMaterialName(mat.name);
+    setReturnUnitType(mat.unitType);
+    setReturnContainerType(mat.defaultContainerType);
+  };
+
+  const handleAddReturnCargoItem = () => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-add', editingDispatch);
+      return;
+    }
+    const trimmedName = returnMaterialName.trim();
+    if (!trimmedName) {
+      toast.error('請先於上方查詢並點選順道回廠的物料');
+      return;
+    }
+    const parsedQty = Math.floor(Number(returnContainerQty));
+    if (!Number.isFinite(parsedQty) || parsedQty < 1) {
+      toast.error('容器數量需為大於等於 1 的整數');
+      return;
+    }
+
+    const newItem: CargoItem = {
+      id: createCargoItemId('ret-cargo'),
+      ...(returnMaterialId ? { materialId: returnMaterialId } : {}),
+      materialName: trimmedName,
+      containerType: returnContainerType,
+      containerQty: parsedQty,
+      ...(returnUnitType ? { unitType: returnUnitType } : {}),
+    };
+
+    setReturnCargoItems((prev) => [...prev, newItem]);
+    setReturnMaterialId('');
+    setReturnMaterialName('');
+    setReturnUnitType('');
+    setReturnContainerQty('1');
+  };
+
+  const handleUpdateReturnCargoItemQty = (id: string, nextVal: string) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-edit', editingDispatch);
+      return;
+    }
+    const parsed = Math.max(1, Math.floor(Number(nextVal) || 1));
+    setReturnCargoItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, containerQty: parsed } : it))
+    );
+  };
+
+  const handleUpdateReturnCargoItemContainer = (
+    id: string,
+    nextType: MaterialContainerType
+  ) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-edit', editingDispatch);
+      return;
+    }
+    setReturnCargoItems((prev) =>
+      prev.map((it) =>
+        it.id === id ? { ...it, containerType: nextType } : it
+      )
+    );
+  };
+
+  const handleRemoveReturnCargoItem = (id: string) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-delete', editingDispatch);
+      return;
+    }
+    setReturnCargoItems((prev) => prev.filter((it) => it.id !== id));
+  };
+
   const liveConflict = useMemo(() => {
     if (!modalOpen || !date || !vehicleId) return false;
     return hasDispatchConflict(dispatches, {
@@ -541,11 +769,19 @@ export function DispatchSchedulePage() {
     const isNew = !editingId;
     const existing = dispatches.find((d) => d.id === editingId);
     const isLockedReturned = Boolean(existing?.returnedToFactoryAt);
+    const dispatchId = isNew ? Date.now().toString() : editingId;
+    const startTimeStr = `${startHour}:00`;
+    const endTimeStr = `${endHour}:00`;
 
-    // 若派車單已回廠，強制完整保留既有物料內容，禁止任何異動
-    const finalCargoItems: CargoItem[] = isLockedReturned
-      ? getDispatchCargoItems(existing!)
+    // 若派車單已回廠，強制完整保留既有送出與回廠物料內容，禁止任何異動
+    const existingSplit = existing ? getDispatchSplitCargo(existing) : null;
+    const finalOutboundItems: CargoItem[] = isLockedReturned
+      ? existingSplit?.outboundItems || []
       : [...cargoItems];
+
+    const finalManualReturnItems: CargoItem[] = isLockedReturned
+      ? []
+      : [...returnCargoItems];
 
     if (!isLockedReturned) {
       const trimmedDraftName = cargoMaterialName.trim();
@@ -554,7 +790,7 @@ export function DispatchSchedulePage() {
           1,
           Math.floor(Number(cargoContainerQty) || 1)
         );
-        finalCargoItems.push({
+        finalOutboundItems.push({
           id: createCargoItemId('cargo-draft'),
           ...(cargoMaterialId ? { materialId: cargoMaterialId } : {}),
           materialName: trimmedDraftName,
@@ -563,18 +799,60 @@ export function DispatchSchedulePage() {
           ...(cargoUnitType ? { unitType: cargoUnitType } : {}),
         });
       }
+
+      const trimmedReturnDraft = returnMaterialName.trim();
+      if (trimmedReturnDraft) {
+        const parsedReturnDraftQty = Math.max(
+          1,
+          Math.floor(Number(returnContainerQty) || 1)
+        );
+        finalManualReturnItems.push({
+          id: createCargoItemId('ret-draft'),
+          ...(returnMaterialId ? { materialId: returnMaterialId } : {}),
+          materialName: trimmedReturnDraft,
+          containerType: returnContainerType,
+          containerQty: parsedReturnDraftQty,
+          ...(returnUnitType ? { unitType: returnUnitType } : {}),
+        });
+      }
     }
 
-    const finalSummary = summarizeCargoItems(finalCargoItems);
-    const firstCargo = finalCargoItems[0];
+    const autoReturnId = `OR-RT-${dispatchId}`;
+    const validCheckedExternalReturns = isLockedReturned
+      ? []
+      : vendorAvailableReturns.filter((r) =>
+          selectedPendingReturnIds.includes(r.id)
+        );
+    const validCheckedExternalIds = validCheckedExternalReturns.map((r) => r.id);
+
+    const allLinkedReturnIds: string[] = isLockedReturned
+      ? existing
+        ? getLinkedOutsourcedReturnIds(existing)
+        : []
+      : [
+          ...validCheckedExternalIds,
+          ...(finalManualReturnItems.length > 0 ? [autoReturnId] : []),
+        ];
+
+    const finalReturnItems: CargoItem[] = isLockedReturned
+      ? existingSplit?.returnItems || []
+      : [
+          ...validCheckedExternalReturns.flatMap((r) =>
+            getOutsourcedReturnItems(r)
+          ),
+          ...finalManualReturnItems,
+        ];
+
+    const outboundSummary = summarizeCargoItems(finalOutboundItems);
+    const firstOutbound = finalOutboundItems[0];
 
     const payload: Dispatch = {
-      id: isNew ? Date.now().toString() : editingId,
+      id: dispatchId,
       driverId,
       vehicleId,
       date,
-      startTime: `${startHour}:00`,
-      endTime: `${endHour}:00`,
+      startTime: startTimeStr,
+      endTime: endTimeStr,
       hours: durationHours.toFixed(1),
       vendorId,
       color: isNew
@@ -585,22 +863,31 @@ export function DispatchSchedulePage() {
       ...(existing?.returnedToFactoryAt
         ? { returnedToFactoryAt: existing.returnedToFactoryAt }
         : {}),
-      ...(existing?.outsourcedReturnId
-        ? { outsourcedReturnId: existing.outsourcedReturnId }
-        : {}),
-      ...(finalCargoItems.length > 0 && firstCargo
+      ...(allLinkedReturnIds.length > 0
         ? {
-            cargoItems: finalCargoItems,
-            ...(finalCargoItems.length === 1 && firstCargo.materialId
-              ? { cargoMaterialId: firstCargo.materialId }
+            outsourcedReturnId: allLinkedReturnIds[0],
+            outsourcedReturnIds: allLinkedReturnIds,
+          }
+        : {}),
+      ...(finalOutboundItems.length > 0 && firstOutbound
+        ? {
+            cargoItems: finalOutboundItems,
+            ...(finalOutboundItems.length === 1 && firstOutbound.materialId
+              ? { cargoMaterialId: firstOutbound.materialId }
               : {}),
             cargoMaterialName:
-              finalCargoItems.length === 1
-                ? firstCargo.materialName
-                : `${firstCargo.materialName} 等 ${finalCargoItems.length} 項`,
-            cargoContainerType: firstCargo.containerType,
-            cargoContainerQty: finalSummary.totalQty,
-            materialSummary: formatCargoSlashLine(finalCargoItems),
+              finalOutboundItems.length === 1
+                ? firstOutbound.materialName
+                : `${firstOutbound.materialName} 等 ${finalOutboundItems.length} 項`,
+            cargoContainerType: firstOutbound.containerType,
+            cargoContainerQty: outboundSummary.totalQty,
+            materialSummary: formatCargoSlashLine(finalOutboundItems),
+          }
+        : {}),
+      ...(finalReturnItems.length > 0
+        ? {
+            returnCargoItems: finalReturnItems,
+            returnMaterialSummary: formatCargoSlashLine(finalReturnItems),
           }
         : {}),
     };
@@ -608,7 +895,106 @@ export function DispatchSchedulePage() {
     // 先關閉彈窗再寫入 store，避免樂觀更新在彈窗尚未關閉前觸發自身假衝突警告
     closeModal();
     await saveDispatch(payload);
-    toast.success(isNew ? '已送出排程' : '已儲存修改');
+
+    // 雙向同步「託外物料回廠」倉管追蹤單（僅於尚未回廠結案時調整綁定）
+    if (!isLockedReturned) {
+      const prevExternalLinked = outsourcedReturns.filter(
+        (r) =>
+          r.id !== autoReturnId &&
+          r.dispatchId === dispatchId &&
+          r.status !== 'returned' &&
+          r.status !== 'warehoused'
+      );
+
+      // 1. 取消勾選的託外回廠單，自動恢復為待派車
+      for (const prevRet of prevExternalLinked) {
+        if (!validCheckedExternalIds.includes(prevRet.id)) {
+          await saveOutsourcedReturn({
+            id: prevRet.id,
+            vendorId: prevRet.vendorId,
+            materialName: prevRet.materialName,
+            containerType: prevRet.containerType,
+            containerQty: prevRet.containerQty,
+            ...(prevRet.items ? { items: prevRet.items } : {}),
+            ...(prevRet.materialId ? { materialId: prevRet.materialId } : {}),
+            ...(prevRet.unitType ? { unitType: prevRet.unitType } : {}),
+            notes: prevRet.notes || '',
+            createdAt: prevRet.createdAt,
+            status: 'pending',
+          });
+        }
+      }
+
+      // 2. 勾選併入的託外回廠單，更新為已派車並同步車次資訊
+      for (const ret of validCheckedExternalReturns) {
+        if (ret.status === 'returned' || ret.status === 'warehoused') continue;
+        await saveOutsourcedReturn({
+          ...ret,
+          status: 'dispatched',
+          dispatchId,
+          dispatchedDate: date,
+          dispatchedStartTime: startTimeStr,
+          dispatchedEndTime: endTimeStr,
+          dispatchedDriverId: driverId,
+          dispatchedVehicleId: vehicleId,
+        });
+      }
+
+      // 3. 在派車排程現場補登的順道回廠物料：自動建立／更新追蹤單，讓司機回廠後直接交倉管入庫
+      const existingAutoRet = outsourcedReturns.find(
+        (r) => r.id === autoReturnId
+      );
+      if (finalManualReturnItems.length > 0) {
+        const manualSummary = summarizeCargoItems(finalManualReturnItems);
+        const firstManual = finalManualReturnItems[0];
+        await saveOutsourcedReturn({
+          id: autoReturnId,
+          vendorId,
+          materialName:
+            finalManualReturnItems.length === 1
+              ? firstManual.materialName
+              : `${firstManual.materialName} 等 ${finalManualReturnItems.length} 項`,
+          containerType: firstManual.containerType,
+          containerQty: manualSummary.totalQty,
+          items: finalManualReturnItems,
+          ...(finalManualReturnItems.length === 1 && firstManual.materialId
+            ? { materialId: firstManual.materialId }
+            : {}),
+          ...(finalManualReturnItems.length === 1 && firstManual.unitType
+            ? { unitType: firstManual.unitType }
+            : {}),
+          notes: existingAutoRet?.notes || '派車排程順道回廠',
+          createdAt: existingAutoRet?.createdAt || getCurrentClockStamp(),
+          status:
+            existingAutoRet?.status === 'returned' ||
+            existingAutoRet?.status === 'warehoused'
+              ? existingAutoRet.status
+              : 'dispatched',
+          dispatchId,
+          dispatchedDate: date,
+          dispatchedStartTime: startTimeStr,
+          dispatchedEndTime: endTimeStr,
+          dispatchedDriverId: driverId,
+          dispatchedVehicleId: vehicleId,
+        });
+      } else if (
+        existingAutoRet &&
+        existingAutoRet.status !== 'returned' &&
+        existingAutoRet.status !== 'warehoused'
+      ) {
+        await deleteOutsourcedReturn(autoReturnId);
+      }
+    }
+
+    toast.success(
+      finalOutboundItems.length > 0 && finalReturnItems.length > 0
+        ? isNew
+          ? '已送出排程（去程送出＋回程順道回廠已同步倉管追蹤）'
+          : '已儲存修改（去程送出＋順道回廠同步完成）'
+        : isNew
+          ? '已送出排程'
+          : '已儲存修改'
+    );
   };
 
   const handleConfirmDelete = async () => {
@@ -958,9 +1344,7 @@ export function DispatchSchedulePage() {
                           '未知';
                         const isEditingThis = modalOpen && editingId === d.id;
                         const accent = resolveDispatchAccent(d.color);
-                        const cardCargoItems = getDispatchCargoItems(d);
-                        const cardCargoText = formatCargoSlashLine(cardCargoItems);
-                        const isReturnTrip = Boolean(d.outsourcedReturnId);
+                        const cardSplit = getDispatchSplitCargo(d);
 
                         return (
                           <div
@@ -1001,28 +1385,29 @@ export function DispatchSchedulePage() {
                             <div className="truncate text-[10px] opacity-80 leading-tight">
                               {ven}
                             </div>
-                            {cardCargoText && (
+                            {cardSplit.hasOutbound && (
                               <div
-                                title={`${isReturnTrip ? '[回廠]' : '[送出]'} ${cardCargoText}`}
+                                title={`[送出] ${cardSplit.outboundText}`}
                                 className="mt-0.5 flex items-center gap-1 truncate rounded bg-black/25 px-1 py-0.5 text-[9px] font-semibold leading-tight"
                               >
-                                <span
-                                  className={`shrink-0 rounded px-1 py-[0.5px] text-[8px] font-black text-white ${
-                                    isReturnTrip
-                                      ? 'bg-pink-600'
-                                      : 'bg-orange-500'
-                                  }`}
-                                >
-                                  {isReturnTrip ? '回廠' : '送出'}
+                                <span className="shrink-0 rounded bg-orange-500 px-1 py-[0.5px] text-[8px] font-black text-white">
+                                  送出
                                 </span>
-                                <span
-                                  className={`truncate ${
-                                    isReturnTrip
-                                      ? 'text-pink-200'
-                                      : 'text-orange-200'
-                                  }`}
-                                >
-                                  {cardCargoText}
+                                <span className="truncate text-orange-200">
+                                  {cardSplit.outboundText}
+                                </span>
+                              </div>
+                            )}
+                            {cardSplit.hasReturn && (
+                              <div
+                                title={`[回廠] ${cardSplit.returnText}`}
+                                className="mt-0.5 flex items-center gap-1 truncate rounded bg-black/25 px-1 py-0.5 text-[9px] font-semibold leading-tight"
+                              >
+                                <span className="shrink-0 rounded bg-pink-600 px-1 py-[0.5px] text-[8px] font-black text-white">
+                                  回廠
+                                </span>
+                                <span className="truncate text-pink-200">
+                                  {cardSplit.returnText}
                                 </span>
                               </div>
                             )}
@@ -1376,26 +1761,25 @@ export function DispatchSchedulePage() {
               </select>
             </div>
 
-            {/* 6. 裝載物料內容選取（可輸入多筆清單並自動統計數量，已回廠時鎖定不可新增／修改／刪除） */}
+            {/* 6. 雙向裝載物料內容（去程送出物料 + 回程順道回廠物料；已回廠時鎖定不可異動） */}
             <div
               className={`space-y-3 rounded-2xl border p-3.5 sm:col-span-2 ${
                 isEditingReturned
                   ? 'border-amber-400/80 bg-amber-50/45 dark:border-amber-500/45 dark:bg-amber-950/20'
-                  : 'border-lime-300/70 bg-lime-50/40 dark:border-lime-500/30 dark:bg-lime-950/15'
+                  : cargoDirectionTab === 'return'
+                    ? 'border-pink-300/80 bg-pink-50/40 dark:border-pink-500/35 dark:bg-pink-950/15'
+                    : 'border-orange-300/75 bg-orange-50/35 dark:border-orange-500/30 dark:bg-orange-950/15'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="disp-cargo-search"
-                  className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200"
-                >
+                <span className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
                   {isEditingReturned ? (
                     <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
                   ) : (
-                    <Package className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400" />
+                    <ArrowLeftRight className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                   )}
-                  6. 裝載物料內容（可輸入多筆，連動「物料管理」）
-                </label>
+                  6. 裝載物料內容（支援去程送出＋順道回廠）
+                </span>
                 {isEditingReturned ? (
                   <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-300">
                     <Lock className="h-3 w-3" aria-hidden="true" />
@@ -1405,11 +1789,59 @@ export function DispatchSchedulePage() {
                   <Link
                     to="/materials"
                     onClick={closeModal}
-                    className="text-[11px] font-bold text-lime-700 hover:underline dark:text-lime-400"
+                    className="text-[11px] font-bold text-indigo-700 hover:underline dark:text-indigo-400"
                   >
                     管理物料主檔 →
                   </Link>
                 )}
+              </div>
+
+              {/* 雙向頁籤切換：去程送出物料 / 回程順道回廠物料 */}
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-white/80 p-1 dark:border-slate-800 dark:bg-slate-950/70">
+                <button
+                  type="button"
+                  onClick={() => setCargoDirectionTab('outbound')}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    cargoDirectionTab === 'outbound'
+                      ? 'bg-orange-500 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-orange-50 dark:text-slate-300 dark:hover:bg-orange-950/40'
+                  }`}
+                >
+                  <span>去程・送出物料</span>
+                  <span
+                    className={`font-mono-num rounded-md px-1.5 py-px text-[10px] ${
+                      cargoDirectionTab === 'outbound'
+                        ? 'bg-white/25 text-white'
+                        : 'bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-300'
+                    }`}
+                  >
+                    {cargoSummary.itemCount} 項
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCargoDirectionTab('return')}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    cargoDirectionTab === 'return'
+                      ? 'bg-pink-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-pink-50 dark:text-slate-300 dark:hover:bg-pink-950/40'
+                  }`}
+                >
+                  <span>回程・順道回廠</span>
+                  <span
+                    className={`font-mono-num rounded-md px-1.5 py-px text-[10px] ${
+                      cargoDirectionTab === 'return'
+                        ? 'bg-white/25 text-white'
+                        : 'bg-pink-100 text-pink-800 dark:bg-pink-500/20 dark:text-pink-300'
+                    }`}
+                  >
+                    {combinedReturnSummary.itemCount} 項
+                    {vendorAvailableReturns.length > 0 &&
+                    selectedPendingReturnIds.length === 0
+                      ? ` · ${vendorAvailableReturns.length} 待載`
+                      : ''}
+                  </span>
+                </button>
               </div>
 
               {isEditingReturned && editingDispatch?.returnedToFactoryAt && (
@@ -1420,232 +1852,138 @@ export function DispatchSchedulePage() {
                     <strong className="font-mono-num">
                       {editingDispatch.returnedToFactoryAt}
                     </strong>{' '}
-                    完成回到廠區，裝載物料內容與整筆派車單已鎖定，不可新增、修改或刪除。
+                    完成回到廠區，送出與順道回廠物料皆已鎖定，不可新增、修改或刪除。
                   </span>
                 </div>
               )}
 
-              <div className="relative">
-                <Search
-                  className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-                  aria-hidden="true"
-                />
-                <input
-                  id="disp-cargo-search"
-                  type="text"
-                  readOnly={isEditingReturned}
-                  value={cargoKeyword}
-                  onClick={() => {
-                    if (isEditingReturned) {
-                      openReturnedGuardAlert('cargo-add', editingDispatch);
-                    }
-                  }}
-                  onChange={(e) => {
-                    if (isEditingReturned) {
-                      openReturnedGuardAlert('cargo-add', editingDispatch);
-                      return;
-                    }
-                    setCargoKeyword(e.target.value);
-                  }}
-                  placeholder={
-                    isEditingReturned
-                      ? '已回廠鎖定，無法再新增裝載物料'
-                      : '輸入關鍵字查詢裝載物料名稱、料號或規格...'
-                  }
-                  className={`w-full rounded-xl border py-2 pr-8 pl-9 text-xs outline-none ${
-                    isEditingReturned
-                      ? 'cursor-not-allowed border-slate-300 bg-slate-100/80 text-slate-500 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400'
-                      : 'border-slate-300 bg-white text-slate-900 focus:border-lime-500 focus:ring-2 focus:ring-lime-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white'
-                  }`}
-                />
-                {cargoKeyword && (
-                  <button
-                    type="button"
-                    onClick={() => setCargoKeyword('')}
-                    aria-label="清除裝載物料查詢關鍵字"
-                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {materials.length === 0 ? (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  「物料管理」尚無品項，可先至左側「物料管理」建立物料資料。
-                </p>
-              ) : matchedMaterials.length === 0 ? (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  找不到符合「{cargoKeyword}」的物料。
-                </p>
-              ) : (
-                <div className="grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 custom-scrollbar">
-                  {matchedMaterials.map((mat) => {
-                    const isPicked =
-                      cargoMaterialId === mat.id ||
-                      (!cargoMaterialId && cargoMaterialName === mat.name);
-                    return (
-                      <button
-                        key={mat.id}
-                        type="button"
-                        onClick={() => handleSelectCargoMaterial(mat)}
-                        className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
-                          isPicked
-                            ? 'border-lime-500 bg-lime-100/80 ring-2 ring-lime-500/25 dark:border-lime-400 dark:bg-lime-950/55'
-                            : 'border-slate-200 bg-white hover:border-lime-400 dark:border-slate-800 dark:bg-slate-900'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate font-bold text-slate-900 dark:text-white">
-                            {mat.name}
-                          </div>
-                          <div className="font-mono-num text-[10px] text-slate-500 dark:text-slate-400">
-                            {mat.defaultContainerType} ·{' '}
-                            {mat.unitType === 'KG' ? '重量(KG)' : '個數(PCS)'}
-                          </div>
-                        </div>
-                        {isPicked && (
-                          <CheckCircle2 className="h-4 w-4 shrink-0 text-lime-600 dark:text-lime-400" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* 待加入的物料設定條 */}
-              {cargoMaterialName && (
-                <div className="space-y-2.5 rounded-xl border border-lime-400/70 bg-white/95 p-3 shadow-2xs dark:border-lime-500/40 dark:bg-slate-900/95">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-lime-900 dark:text-lime-200">
-                      <CheckCircle2 className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400" />
-                      準備加入：{cargoMaterialName}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleClearCargoMaterial}
-                      className="inline-flex items-center gap-0.5 rounded-lg border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                      取消選取
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:items-end">
-                    <div>
-                      <label
-                        htmlFor="disp-cargo-container"
-                        className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
-                      >
-                        物料容器
-                      </label>
-                      <select
-                        id="disp-cargo-container"
-                        value={cargoContainerType}
-                        onChange={(e) =>
-                          setCargoContainerType(
-                            e.target.value as MaterialContainerType
-                          )
+              {cargoDirectionTab === 'outbound' ? (
+                <>
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="disp-cargo-search"
+                      type="text"
+                      readOnly={isEditingReturned}
+                      value={cargoKeyword}
+                      onClick={() => {
+                        if (isEditingReturned) {
+                          openReturnedGuardAlert('cargo-add', editingDispatch);
                         }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      }}
+                      onChange={(e) => {
+                        if (isEditingReturned) {
+                          openReturnedGuardAlert('cargo-add', editingDispatch);
+                          return;
+                        }
+                        setCargoKeyword(e.target.value);
+                      }}
+                      placeholder={
+                        isEditingReturned
+                          ? '已回廠鎖定，無法再新增送出物料'
+                          : '輸入關鍵字查詢去程送出物料名稱、料號或規格...'
+                      }
+                      className={`w-full rounded-xl border py-2 pr-8 pl-9 text-xs outline-none ${
+                        isEditingReturned
+                          ? 'cursor-not-allowed border-slate-300 bg-slate-100/80 text-slate-500 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400'
+                          : 'border-slate-300 bg-white text-slate-900 focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white'
+                      }`}
+                    />
+                    {cargoKeyword && (
+                      <button
+                        type="button"
+                        onClick={() => setCargoKeyword('')}
+                        aria-label="清除送出物料查詢關鍵字"
+                        className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                       >
-                        {CONTAINER_OPTIONS.map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="disp-cargo-qty"
-                        className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
-                      >
-                        物料數量
-                      </label>
-                      <input
-                        id="disp-cargo-qty"
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={cargoContainerQty}
-                        onChange={(e) => setCargoContainerQty(e.target.value)}
-                        className="font-mono-num w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleAddCargoItem}
-                      className="inline-flex items-center justify-center gap-1 rounded-lg bg-lime-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-lime-700 cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      加入裝載清單
-                    </button>
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
-                </div>
-              )}
 
-              {/* 已加入裝載物料清單 + 統計數量 */}
-              <div className="space-y-2 rounded-xl border border-slate-200/90 bg-white/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    已裝載物料清單
-                  </span>
-                  <span className="font-mono-num rounded-md bg-lime-100 px-2 py-0.5 text-[11px] font-bold text-lime-800 dark:bg-lime-500/20 dark:text-lime-300">
-                    共 {cargoSummary.itemCount} 項 · 總數量 {cargoSummary.totalQty}
-                  </span>
-                </div>
+                  {materials.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      「物料管理」尚無品項，可先至左側「物料管理」建立物料資料。
+                    </p>
+                  ) : matchedMaterials.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      找不到符合「{cargoKeyword}」的物料。
+                    </p>
+                  ) : (
+                    <div className="grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 custom-scrollbar">
+                      {matchedMaterials.map((mat) => {
+                        const isPicked =
+                          cargoMaterialId === mat.id ||
+                          (!cargoMaterialId && cargoMaterialName === mat.name);
+                        return (
+                          <button
+                            key={mat.id}
+                            type="button"
+                            onClick={() => handleSelectCargoMaterial(mat)}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
+                              isPicked
+                                ? 'border-orange-500 bg-orange-100/80 ring-2 ring-orange-500/25 dark:border-orange-400 dark:bg-orange-950/55'
+                                : 'border-slate-200 bg-white hover:border-orange-400 dark:border-slate-800 dark:bg-slate-900'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-bold text-slate-900 dark:text-white">
+                                {mat.name}
+                              </div>
+                              <div className="font-mono-num text-[10px] text-slate-500 dark:text-slate-400">
+                                {mat.defaultContainerType} ·{' '}
+                                {mat.unitType === 'KG'
+                                  ? '重量(KG)'
+                                  : '個數(PCS)'}
+                              </div>
+                            </div>
+                            {isPicked && (
+                              <CheckCircle2 className="h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
 
-                {cargoItems.length === 0 ? (
-                  <p className="py-2 text-center text-[11px] text-slate-400 dark:text-slate-500">
-                    尚未加入裝載物料；點選上方物料卡片後按「加入裝載清單」可新增多筆
-                  </p>
-                ) : (
-                  <>
-                    <div className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
-                      {cargoItems.map((it, idx) => (
-                        <div
-                          key={it.id}
-                          className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900/90"
+                  {/* 待加入的送出物料設定條 */}
+                  {cargoMaterialName && (
+                    <div className="space-y-2.5 rounded-xl border border-orange-400/70 bg-white/95 p-3 shadow-2xs dark:border-orange-500/40 dark:bg-slate-900/95">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-900 dark:text-orange-200">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400" />
+                          準備加入送出：{cargoMaterialName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleClearCargoMaterial}
+                          className="inline-flex items-center gap-0.5 rounded-lg border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
                         >
-                          <span className="font-mono-num inline-flex h-5 w-6 shrink-0 items-center justify-center rounded bg-slate-200/80 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                            {String(idx + 1).padStart(2, '0')}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate font-bold text-slate-900 dark:text-white">
-                            {it.materialName}
-                          </span>
+                          <X className="h-3 w-3" />
+                          取消選取
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:items-end">
+                        <div>
+                          <label
+                            htmlFor="disp-cargo-container"
+                            className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                          >
+                            物料容器
+                          </label>
                           <select
-                            aria-label={`${it.materialName} 物料容器`}
-                            value={it.containerType}
-                            onMouseDown={(e) => {
-                              if (isEditingReturned) {
-                                e.preventDefault();
-                                openReturnedGuardAlert(
-                                  'cargo-edit',
-                                  editingDispatch
-                                );
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (isEditingReturned) {
-                                e.preventDefault();
-                                openReturnedGuardAlert(
-                                  'cargo-edit',
-                                  editingDispatch
-                                );
-                              }
-                            }}
+                            id="disp-cargo-container"
+                            value={cargoContainerType}
                             onChange={(e) =>
-                              handleUpdateCargoItemContainer(
-                                it.id,
+                              setCargoContainerType(
                                 e.target.value as MaterialContainerType
                               )
                             }
-                            className={`rounded-md border px-2 py-1 text-[11px] font-bold outline-none ${
-                              isEditingReturned
-                                ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
-                                : 'border-slate-300 bg-white text-slate-800 focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
-                            }`}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                           >
                             {CONTAINER_OPTIONS.map((opt) => (
                               <option key={opt} value={opt}>
@@ -1653,77 +1991,567 @@ export function DispatchSchedulePage() {
                               </option>
                             ))}
                           </select>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="disp-cargo-qty"
+                            className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                          >
+                            物料數量
+                          </label>
                           <input
+                            id="disp-cargo-qty"
                             type="number"
-                            aria-label={`${it.materialName} 數量`}
                             min={1}
                             step={1}
-                            readOnly={isEditingReturned}
-                            value={it.containerQty}
-                            onClick={() => {
-                              if (isEditingReturned) {
-                                openReturnedGuardAlert(
-                                  'cargo-edit',
-                                  editingDispatch
-                                );
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (isEditingReturned) {
-                                e.preventDefault();
-                                openReturnedGuardAlert(
-                                  'cargo-edit',
-                                  editingDispatch
-                                );
-                              }
-                            }}
+                            value={cargoContainerQty}
                             onChange={(e) =>
-                              handleUpdateCargoItemQty(it.id, e.target.value)
+                              setCargoContainerQty(e.target.value)
                             }
-                            className={`font-mono-num w-16 rounded-md border px-2 py-1 text-center text-[11px] font-bold outline-none ${
-                              isEditingReturned
-                                ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
-                                : 'border-slate-300 bg-white text-slate-900 focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white'
-                            }`}
+                            className="font-mono-num w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                           />
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveCargoItem(it.id)}
-                            aria-label={`移除 ${it.materialName}`}
-                            className={`rounded-md p-1 transition cursor-pointer ${
-                              isEditingReturned
-                                ? 'text-slate-400 hover:bg-amber-100 hover:text-amber-700 dark:hover:bg-amber-500/20'
-                                : 'text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-500/20'
-                            }`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
                         </div>
-                      ))}
+                        <button
+                          type="button"
+                          onClick={handleAddCargoItem}
+                          className="inline-flex items-center justify-center gap-1 rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-orange-600 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          加入送出清單
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 已加入去程送出物料清單 + 統計數量 */}
+                  <div className="space-y-2 rounded-xl border border-slate-200/90 bg-white/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        去程送出物料清單
+                      </span>
+                      <span className="font-mono-num rounded-md bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-800 dark:bg-orange-500/20 dark:text-orange-300">
+                        共 {cargoSummary.itemCount} 項 · 總數量{' '}
+                        {cargoSummary.totalQty}
+                      </span>
                     </div>
 
-                    {/* 所有物料統計數量明細列 */}
-                    <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2 text-[11px] dark:border-slate-800">
-                      <span className="font-bold text-slate-600 dark:text-slate-300">
-                        物料統計：
+                    {cargoItems.length === 0 ? (
+                      <p className="py-2 text-center text-[11px] text-slate-400 dark:text-slate-500">
+                        尚未加入送出物料；點選上方物料卡片後按「加入送出清單」可新增多筆
+                      </p>
+                    ) : (
+                      <>
+                        <div className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
+                          {cargoItems.map((it, idx) => (
+                            <div
+                              key={it.id}
+                              className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900/90"
+                            >
+                              <span className="font-mono-num inline-flex h-5 w-6 shrink-0 items-center justify-center rounded bg-orange-100 text-[10px] font-bold text-orange-800 dark:bg-orange-500/20 dark:text-orange-300">
+                                {String(idx + 1).padStart(2, '0')}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate font-bold text-slate-900 dark:text-white">
+                                {it.materialName}
+                              </span>
+                              <select
+                                aria-label={`${it.materialName} 物料容器`}
+                                value={it.containerType}
+                                onMouseDown={(e) => {
+                                  if (isEditingReturned) {
+                                    e.preventDefault();
+                                    openReturnedGuardAlert(
+                                      'cargo-edit',
+                                      editingDispatch
+                                    );
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (isEditingReturned) {
+                                    e.preventDefault();
+                                    openReturnedGuardAlert(
+                                      'cargo-edit',
+                                      editingDispatch
+                                    );
+                                  }
+                                }}
+                                onChange={(e) =>
+                                  handleUpdateCargoItemContainer(
+                                    it.id,
+                                    e.target.value as MaterialContainerType
+                                  )
+                                }
+                                className={`rounded-md border px-2 py-1 text-[11px] font-bold outline-none ${
+                                  isEditingReturned
+                                    ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                                    : 'border-slate-300 bg-white text-slate-800 focus:border-orange-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
+                                }`}
+                              >
+                                {CONTAINER_OPTIONS.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="number"
+                                aria-label={`${it.materialName} 數量`}
+                                min={1}
+                                step={1}
+                                readOnly={isEditingReturned}
+                                value={it.containerQty}
+                                onClick={() => {
+                                  if (isEditingReturned) {
+                                    openReturnedGuardAlert(
+                                      'cargo-edit',
+                                      editingDispatch
+                                    );
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (isEditingReturned) {
+                                    e.preventDefault();
+                                    openReturnedGuardAlert(
+                                      'cargo-edit',
+                                      editingDispatch
+                                    );
+                                  }
+                                }}
+                                onChange={(e) =>
+                                  handleUpdateCargoItemQty(
+                                    it.id,
+                                    e.target.value
+                                  )
+                                }
+                                className={`font-mono-num w-16 rounded-md border px-2 py-1 text-center text-[11px] font-bold outline-none ${
+                                  isEditingReturned
+                                    ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                                    : 'border-slate-300 bg-white text-slate-900 focus:border-orange-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white'
+                                }`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveCargoItem(it.id)}
+                                aria-label={`移除 ${it.materialName}`}
+                                className={`rounded-md p-1 transition cursor-pointer ${
+                                  isEditingReturned
+                                    ? 'text-slate-400 hover:bg-amber-100 hover:text-amber-700 dark:hover:bg-amber-500/20'
+                                    : 'text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-500/20'
+                                }`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2 text-[11px] dark:border-slate-800">
+                          <span className="font-bold text-slate-600 dark:text-slate-300">
+                            送出統計：
+                          </span>
+                          <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-amber-300 dark:bg-slate-800">
+                            總數量 {cargoSummary.totalQty}
+                          </span>
+                          {CONTAINER_OPTIONS.filter(
+                            (opt) => cargoSummary.byContainer[opt] > 0
+                          ).map((opt) => (
+                            <span
+                              key={opt}
+                              className="font-mono-num rounded-md border border-orange-400/50 bg-orange-50 px-2 py-0.5 font-bold text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
+                            >
+                              {opt} × {cargoSummary.byContainer[opt]}
+                            </span>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </>
+              ) : (
+                /* 回程：順道回廠物料（勾選既有待回廠託外單 + 現場補登多筆回廠物料） */
+                <div className="space-y-3">
+                  {/* A. 該廠商待回廠託外物料清單（一鍵勾選併車順道載回） */}
+                  <div className="space-y-2 rounded-xl border border-pink-300/70 bg-white/90 p-3 dark:border-pink-500/35 dark:bg-slate-950/70">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-pink-800 dark:text-pink-300">
+                        <Package className="h-3.5 w-3.5" aria-hidden="true" />
+                        該廠商既有「待回廠託外單」（勾選即順道併車載回）
                       </span>
-                      <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-amber-300 dark:bg-slate-800">
-                        總數量 {cargoSummary.totalQty}
+                      <span className="font-mono-num text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        已選 {selectedPendingReturnIds.filter((id) =>
+                          vendorAvailableReturns.some((r) => r.id === id)
+                        ).length}{' '}
+                        / {vendorAvailableReturns.length} 單
                       </span>
-                      {CONTAINER_OPTIONS.filter(
-                        (opt) => cargoSummary.byContainer[opt] > 0
-                      ).map((opt) => (
-                        <span
-                          key={opt}
-                          className="font-mono-num rounded-md border border-lime-400/50 bg-lime-50 px-2 py-0.5 font-bold text-lime-800 dark:border-lime-500/35 dark:bg-lime-500/15 dark:text-lime-300"
-                        >
-                          {opt} × {cargoSummary.byContainer[opt]}
-                        </span>
-                      ))}
                     </div>
-                  </>
-                )}
-              </div>
+
+                    {vendorAvailableReturns.length === 0 ? (
+                      <p className="py-1 text-[11px] text-slate-400 dark:text-slate-500">
+                        此目的地廠商目前在「託外物料回廠」無待派車紀錄，可直接於下方補登順道回廠物料。
+                      </p>
+                    ) : (
+                      <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
+                        {vendorAvailableReturns.map((ret) => {
+                          const checked = selectedPendingReturnIds.includes(
+                            ret.id
+                          );
+                          const items = getOutsourcedReturnItems(ret);
+                          const sum = summarizeCargoItems(items);
+                          return (
+                            <button
+                              key={ret.id}
+                              type="button"
+                              onClick={() =>
+                                handleTogglePendingReturnId(ret.id)
+                              }
+                              className={`flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
+                                checked
+                                  ? 'border-pink-500 bg-pink-50/90 ring-1 ring-pink-500/30 dark:border-pink-400 dark:bg-pink-950/45'
+                                  : 'border-slate-200 bg-slate-50/70 hover:border-pink-300 dark:border-slate-800 dark:bg-slate-900'
+                              }`}
+                            >
+                              <span className="mt-0.5 shrink-0 text-pink-600 dark:text-pink-400">
+                                {checked ? (
+                                  <CheckSquare className="h-4 w-4" />
+                                ) : (
+                                  <Square className="h-4 w-4 text-slate-400" />
+                                )}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center justify-between gap-1">
+                                  <span className="truncate font-bold text-slate-900 dark:text-white">
+                                    {formatCargoSlashLine(items)}
+                                  </span>
+                                  <span className="font-mono-num shrink-0 rounded bg-pink-100 px-1.5 py-px text-[10px] font-bold text-pink-800 dark:bg-pink-500/20 dark:text-pink-300">
+                                    共 {sum.totalQty}
+                                  </span>
+                                </div>
+                                <div className="font-mono-num mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                                  登錄：{ret.createdAt}
+                                  {ret.notes ? ` · ${ret.notes}` : ''}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* B. 現場補登多筆順道回廠物料（儲存後自動同步至「託外物料回廠 → 倉管入庫」） */}
+                  <div className="space-y-2.5">
+                    <div className="relative">
+                      <Search
+                        className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="disp-return-cargo-search"
+                        type="text"
+                        readOnly={isEditingReturned}
+                        value={returnKeyword}
+                        onClick={() => {
+                          if (isEditingReturned) {
+                            openReturnedGuardAlert(
+                              'cargo-add',
+                              editingDispatch
+                            );
+                          }
+                        }}
+                        onChange={(e) => {
+                          if (isEditingReturned) {
+                            openReturnedGuardAlert(
+                              'cargo-add',
+                              editingDispatch
+                            );
+                            return;
+                          }
+                          setReturnKeyword(e.target.value);
+                        }}
+                        placeholder={
+                          isEditingReturned
+                            ? '已回廠鎖定，無法再新增順道回廠物料'
+                            : '或輸入關鍵字查詢補登「順道回廠物料」（自動連動倉管入庫）...'
+                        }
+                        className={`w-full rounded-xl border py-2 pr-8 pl-9 text-xs outline-none ${
+                          isEditingReturned
+                            ? 'cursor-not-allowed border-slate-300 bg-slate-100/80 text-slate-500 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400'
+                            : 'border-slate-300 bg-white text-slate-900 focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white'
+                        }`}
+                      />
+                      {returnKeyword && (
+                        <button
+                          type="button"
+                          onClick={() => setReturnKeyword('')}
+                          aria-label="清除順道回廠物料查詢關鍵字"
+                          className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {matchedReturnMaterials.length > 0 && (
+                      <div className="grid max-h-32 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 custom-scrollbar">
+                        {matchedReturnMaterials.map((mat) => {
+                          const isPicked =
+                            returnMaterialId === mat.id ||
+                            (!returnMaterialId &&
+                              returnMaterialName === mat.name);
+                          return (
+                            <button
+                              key={mat.id}
+                              type="button"
+                              onClick={() => handleSelectReturnMaterial(mat)}
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
+                                isPicked
+                                  ? 'border-pink-500 bg-pink-100/80 ring-2 ring-pink-500/25 dark:border-pink-400 dark:bg-pink-950/55'
+                                  : 'border-slate-200 bg-white hover:border-pink-400 dark:border-slate-800 dark:bg-slate-900'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate font-bold text-slate-900 dark:text-white">
+                                  {mat.name}
+                                </div>
+                                <div className="font-mono-num text-[10px] text-slate-500 dark:text-slate-400">
+                                  {mat.defaultContainerType} ·{' '}
+                                  {mat.unitType === 'KG'
+                                    ? '重量(KG)'
+                                    : '個數(PCS)'}
+                                </div>
+                              </div>
+                              {isPicked && (
+                                <CheckCircle2 className="h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {returnMaterialName && (
+                      <div className="space-y-2.5 rounded-xl border border-pink-400/70 bg-white/95 p-3 shadow-2xs dark:border-pink-500/40 dark:bg-slate-900/95">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-pink-900 dark:text-pink-200">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
+                            準備加入順道回廠：{returnMaterialName}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleClearReturnMaterial}
+                            className="inline-flex items-center gap-0.5 rounded-lg border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                            取消選取
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:items-end">
+                          <div>
+                            <label
+                              htmlFor="disp-return-container"
+                              className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                            >
+                              物料容器
+                            </label>
+                            <select
+                              id="disp-return-container"
+                              value={returnContainerType}
+                              onChange={(e) =>
+                                setReturnContainerType(
+                                  e.target.value as MaterialContainerType
+                                )
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                            >
+                              {CONTAINER_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label
+                              htmlFor="disp-return-qty"
+                              className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                            >
+                              物料數量
+                            </label>
+                            <input
+                              id="disp-return-qty"
+                              type="number"
+                              min={1}
+                              step={1}
+                              value={returnContainerQty}
+                              onChange={(e) =>
+                                setReturnContainerQty(e.target.value)
+                              }
+                              className="font-mono-num w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleAddReturnCargoItem}
+                            className="inline-flex items-center justify-center gap-1 rounded-lg bg-pink-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-pink-700 cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                            加入回廠清單
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 順道回廠補登明細 + 整體回廠統計 */}
+                    <div className="space-y-2 rounded-xl border border-slate-200/90 bg-white/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          本車順道回廠物料清單
+                        </span>
+                        <span className="font-mono-num rounded-md bg-pink-100 px-2 py-0.5 text-[11px] font-bold text-pink-800 dark:bg-pink-500/20 dark:text-pink-300">
+                          合計 {combinedReturnSummary.itemCount} 項 · 總數量{' '}
+                          {combinedReturnSummary.totalQty}
+                        </span>
+                      </div>
+
+                      {returnCargoItems.length === 0 &&
+                      checkedPendingReturnItems.length === 0 ? (
+                        <p className="py-1.5 text-center text-[11px] text-slate-400 dark:text-slate-500">
+                          尚未設定順道回廠物料；可勾選上方待回廠單，或由物料主檔補登
+                        </p>
+                      ) : (
+                        <>
+                          {returnCargoItems.length > 0 && (
+                            <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
+                              {returnCargoItems.map((it, idx) => (
+                                <div
+                                  key={it.id}
+                                  className="flex flex-wrap items-center gap-2 rounded-lg border border-pink-200/80 bg-pink-50/50 px-2.5 py-1.5 text-xs dark:border-pink-500/30 dark:bg-pink-950/25"
+                                >
+                                  <span className="font-mono-num inline-flex h-5 w-6 shrink-0 items-center justify-center rounded bg-pink-100 text-[10px] font-bold text-pink-800 dark:bg-pink-500/20 dark:text-pink-300">
+                                    {String(idx + 1).padStart(2, '0')}
+                                  </span>
+                                  <span className="min-w-0 flex-1 truncate font-bold text-slate-900 dark:text-white">
+                                    {it.materialName}
+                                  </span>
+                                  <select
+                                    aria-label={`${it.materialName} 回廠物料容器`}
+                                    value={it.containerType}
+                                    onMouseDown={(e) => {
+                                      if (isEditingReturned) {
+                                        e.preventDefault();
+                                        openReturnedGuardAlert(
+                                          'cargo-edit',
+                                          editingDispatch
+                                        );
+                                      }
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (isEditingReturned) {
+                                        e.preventDefault();
+                                        openReturnedGuardAlert(
+                                          'cargo-edit',
+                                          editingDispatch
+                                        );
+                                      }
+                                    }}
+                                    onChange={(e) =>
+                                      handleUpdateReturnCargoItemContainer(
+                                        it.id,
+                                        e.target.value as MaterialContainerType
+                                      )
+                                    }
+                                    className={`rounded-md border px-2 py-1 text-[11px] font-bold outline-none ${
+                                      isEditingReturned
+                                        ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                                        : 'border-slate-300 bg-white text-slate-800 focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
+                                    }`}
+                                  >
+                                    {CONTAINER_OPTIONS.map((opt) => (
+                                      <option key={opt} value={opt}>
+                                        {opt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <input
+                                    type="number"
+                                    aria-label={`${it.materialName} 回廠數量`}
+                                    min={1}
+                                    step={1}
+                                    readOnly={isEditingReturned}
+                                    value={it.containerQty}
+                                    onClick={() => {
+                                      if (isEditingReturned) {
+                                        openReturnedGuardAlert(
+                                          'cargo-edit',
+                                          editingDispatch
+                                        );
+                                      }
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (isEditingReturned) {
+                                        e.preventDefault();
+                                        openReturnedGuardAlert(
+                                          'cargo-edit',
+                                          editingDispatch
+                                        );
+                                      }
+                                    }}
+                                    onChange={(e) =>
+                                      handleUpdateReturnCargoItemQty(
+                                        it.id,
+                                        e.target.value
+                                      )
+                                    }
+                                    className={`font-mono-num w-16 rounded-md border px-2 py-1 text-center text-[11px] font-bold outline-none ${
+                                      isEditingReturned
+                                        ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                                        : 'border-slate-300 bg-white text-slate-900 focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white'
+                                    }`}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemoveReturnCargoItem(it.id)
+                                    }
+                                    aria-label={`移除回廠 ${it.materialName}`}
+                                    className={`rounded-md p-1 transition cursor-pointer ${
+                                      isEditingReturned
+                                        ? 'text-slate-400 hover:bg-amber-100 hover:text-amber-700 dark:hover:bg-amber-500/20'
+                                        : 'text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-500/20'
+                                    }`}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2 text-[11px] dark:border-slate-800">
+                            <span className="font-bold text-slate-600 dark:text-slate-300">
+                              回廠總統計：
+                            </span>
+                            <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-pink-300 dark:bg-slate-800">
+                              總數量 {combinedReturnSummary.totalQty}
+                            </span>
+                            {CONTAINER_OPTIONS.filter(
+                              (opt) =>
+                                combinedReturnSummary.byContainer[opt] > 0
+                            ).map((opt) => (
+                              <span
+                                key={opt}
+                                className="font-mono-num rounded-md border border-pink-400/50 bg-pink-50 px-2 py-0.5 font-bold text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
+                              >
+                                {opt} × {combinedReturnSummary.byContainer[opt]}
+                              </span>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* 編輯模式允許調整派車日期 */}

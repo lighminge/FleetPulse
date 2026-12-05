@@ -34,6 +34,7 @@ import {
   HOUR_OPTIONS,
 } from '../lib/dateUtils';
 import { getWeekdayInfoFromDateStr } from '../lib/lunar';
+import { getDispatchSplitCargo } from '../lib/cargoUtils';
 import { isVehicleInMaintenance } from '../lib/vehicleUtils';
 import type { Dispatch } from '../types/fleet';
 
@@ -1052,9 +1053,43 @@ export function DispatchManagementPage() {
                       <td
                         data-label="目的地（廠商）"
                         title={ven?.name || '未知廠商'}
-                        className="max-w-[160px] truncate px-2.5 py-2.5 font-medium text-slate-800 dark:text-slate-200"
+                        className="max-w-[180px] px-2.5 py-2.5 font-medium text-slate-800 dark:text-slate-200"
                       >
-                        {ven?.name || '未知廠商'}
+                        <div className="truncate">{ven?.name || '未知廠商'}</div>
+                        {(() => {
+                          const split = getDispatchSplitCargo(d);
+                          if (!split.hasAny) return null;
+                          return (
+                            <div className="mt-0.5 space-y-0.5 text-[10px] leading-tight">
+                              {split.hasOutbound && (
+                                <div
+                                  title={`送出：${split.outboundText}`}
+                                  className="flex items-center gap-1 truncate"
+                                >
+                                  <span className="shrink-0 rounded bg-orange-500 px-1 py-px text-[9px] font-bold text-white">
+                                    送出
+                                  </span>
+                                  <span className="truncate text-orange-700 dark:text-orange-300">
+                                    {split.outboundText}
+                                  </span>
+                                </div>
+                              )}
+                              {split.hasReturn && (
+                                <div
+                                  title={`回廠：${split.returnText}`}
+                                  className="flex items-center gap-1 truncate"
+                                >
+                                  <span className="shrink-0 rounded bg-pink-600 px-1 py-px text-[9px] font-bold text-white">
+                                    回廠
+                                  </span>
+                                  <span className="truncate text-pink-700 dark:text-pink-300">
+                                    {split.returnText}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td

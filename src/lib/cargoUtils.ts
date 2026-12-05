@@ -58,6 +58,20 @@ function parseSingleSummarySegment(
   };
 }
 
+/** 取得派車單關聯的所有「託外物料回廠」單號（去重，向下相容單筆 outsourcedReturnId） */
+export function getLinkedOutsourcedReturnIds(d: Dispatch): string[] {
+  const ids = new Set<string>();
+  if (Array.isArray(d.outsourcedReturnIds)) {
+    for (const id of d.outsourcedReturnIds) {
+      if (id) ids.add(id);
+    }
+  }
+  if (d.outsourcedReturnId) {
+    ids.add(d.outsourcedReturnId);
+  }
+  return Array.from(ids);
+}
+
 /** 取得派車單中的所有裝載／回廠物料清單（完整向下相容舊資料） */
 export function getDispatchCargoItems(d: Dispatch): CargoItem[] {
   if (Array.isArray(d.cargoItems) && d.cargoItems.length > 0) {
@@ -81,6 +95,83 @@ export function getDispatchCargoItems(d: Dispatch): CargoItem[] {
       .filter((x): x is CargoItem => x !== null);
   }
   return [];
+}
+
+export interface SplitDispatchCargo {
+  outboundItems: CargoItem[];
+  returnItems: CargoItem[];
+  hasOutbound: boolean;
+  hasReturn: boolean;
+  hasAny: boolean;
+  outboundText: string;
+  returnText: string;
+  mode: 'none' | 'outbound' | 'return' | 'both';
+}
+
+/**
+ * 拆分派車單的「去程送出物料」與「回程順道回廠物料」
+ * 完整相容舊版單向派車單與新版去回雙載派車單
+ */
+export function getDispatchSplitCargo(d: Dispatch): SplitDispatchCargo {
+  const hasExplicitReturnField =
+    Array.isArray(d.returnCargoItems) || Boolean(d.returnMaterialSummary);
+
+  let outboundItems: CargoItem[] = [];
+  let returnItems: CargoItem[] = [];
+
+  if (hasExplicitReturnField) {
+    // 新版結構：cargoItems 為去程送出，returnCargoItems 為回程回廠
+    if (Array.isArray(d.cargoItems) && d.cargoItems.length > 0) {
+      outboundItems = d.cargoItems;
+    } else if (
+      d.cargoMaterialName &&
+      !d.outsourcedReturnId &&
+      (!d.outsourcedReturnIds || d.outsourcedReturnIds.length === 0)
+    ) {
+      outboundItems = getDispatchCargoItems(d);
+    }
+
+    if (Array.isArray(d.returnCargoItems) && d.returnCargoItems.length > 0) {
+      returnItems = d.returnCargoItems;
+    } else if (d.returnMaterialSummary) {
+      returnItems = d.returnMaterialSummary
+        .split('、')
+        .map((seg, idx) => parseSingleSummarySegment(seg, idx))
+        .filter((x): x is CargoItem => x !== null);
+    }
+  } else {
+    // 舊版相容：有 outsourcedReturnId 者視為純回廠，其餘視為純送出
+    const legacyItems = getDispatchCargoItems(d);
+    if (d.outsourcedReturnId || (d.outsourcedReturnIds && d.outsourcedReturnIds.length > 0)) {
+      returnItems = legacyItems;
+    } else {
+      outboundItems = legacyItems;
+    }
+  }
+
+  const hasOutbound = outboundItems.length > 0;
+  const hasReturn = returnItems.length > 0;
+  const outboundText = hasOutbound ? formatCargoSlashLine(outboundItems) : '';
+  const returnText = hasReturn ? formatCargoSlashLine(returnItems) : '';
+  const mode: SplitDispatchCargo['mode'] =
+    hasOutbound && hasReturn
+      ? 'both'
+      : hasOutbound
+        ? 'outbound'
+        : hasReturn
+          ? 'return'
+          : 'none';
+
+  return {
+    outboundItems,
+    returnItems,
+    hasOutbound,
+    hasReturn,
+    hasAny: hasOutbound || hasReturn,
+    outboundText,
+    returnText,
+    mode,
+  };
 }
 
 /** 取得託外回廠紀錄中的所有物料清單（完整向下相容舊單筆資料） */
