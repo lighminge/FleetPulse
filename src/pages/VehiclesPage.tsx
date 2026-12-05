@@ -38,6 +38,7 @@ import {
 } from '../components/vehicles/VehicleLogCharts';
 import { getCurrentMonthString } from '../lib/dateUtils';
 import { exportVehicleLogsExcel } from '../lib/excel';
+import { isVehicleInMaintenance } from '../lib/vehicleUtils';
 import type {
   FuelLog,
   MaintenanceItem,
@@ -48,7 +49,7 @@ import type {
 } from '../types/fleet';
 
 type VehicleTab = 'reg' | 'fuel' | 'main';
-type StatusFilter = 'all' | 'active' | 'scrapped';
+type StatusFilter = 'all' | 'active' | 'maintenance' | 'scrapped';
 type LogViewMode = 'table' | 'chart';
 
 const EMPTY_VEHICLE: Omit<Vehicle, 'id' | 'fuelLogs' | 'maintenanceLogs'> = {
@@ -123,7 +124,7 @@ export function VehiclesPage() {
   const [mainDate, setMainDate] = useState('');
   const [mainPurpose, setMainPurpose] = useState('');
   const [mainGarage, setMainGarage] = useState('');
-  const [mainChangedParts, setMainChangedParts] = useState('否');
+  const [mainStayInGarage, setMainStayInGarage] = useState(false);
   const [mainMileage, setMainMileage] = useState('');
   const [mainSuggestion, setMainSuggestion] = useState('');
   const [mainItems, setMainItems] = useState<MaintenanceItem[]>([]);
@@ -161,8 +162,11 @@ export function VehiclesPage() {
   const filteredVehicles = useMemo(() => {
     const q = searchKeyword.trim().toLowerCase();
     return vehicles.filter((v) => {
-      if (statusFilter === 'active' && v.isScrapped === '是') return false;
-      if (statusFilter === 'scrapped' && v.isScrapped !== '是') return false;
+      const inMain = isVehicleInMaintenance(v);
+      const isScrapped = v.isScrapped === '是';
+      if (statusFilter === 'active' && (isScrapped || inMain)) return false;
+      if (statusFilter === 'maintenance' && !inMain) return false;
+      if (statusFilter === 'scrapped' && !isScrapped) return false;
       if (!q) return true;
       return (
         (v.plate || '').toLowerCase().includes(q) ||
@@ -218,7 +222,7 @@ export function VehiclesPage() {
     setMainDate('');
     setMainPurpose('');
     setMainGarage('');
-    setMainChangedParts('否');
+    setMainStayInGarage(false);
     setMainMileage(String(v.totalMileage ?? ''));
     setMainSuggestion('');
     setMainItems([]);
@@ -290,6 +294,7 @@ export function VehiclesPage() {
       isScrapped: regForm.isScrapped,
       scrapDate: regForm.scrapDate,
       notes: regForm.notes,
+      inMaintenance: existing?.inMaintenance ?? false,
       fuelLogs: existing?.fuelLogs || [],
       maintenanceLogs: existing?.maintenanceLogs || [],
     };
@@ -457,7 +462,6 @@ export function VehiclesPage() {
         ...prev,
         { name: preset.label, price: Number(preset.defaultPrice) || 0 },
       ]);
-      setMainChangedParts('是');
       toast.success(`已匯入更換明細「${preset.label}」`);
     }
   };
@@ -482,7 +486,7 @@ export function VehiclesPage() {
     setMainDate('');
     setMainPurpose('');
     setMainGarage('');
-    setMainChangedParts('否');
+    setMainStayInGarage(false);
     setMainSuggestion('');
     setMainMileage(String(selectedVehicle?.totalMileage ?? ''));
     setMainItems([]);
@@ -524,7 +528,7 @@ export function VehiclesPage() {
     setMainDate(log.date);
     setMainPurpose(log.purpose);
     setMainGarage(log.garage || '');
-    setMainChangedParts(log.changedParts || '否');
+    setMainStayInGarage(Boolean(log.stayInGarage));
     setMainMileage(String(log.preMileage ?? ''));
     setMainSuggestion(log.suggestion || '');
     setMainItems(Array.isArray(log.items) ? [...log.items] : []);
@@ -567,7 +571,8 @@ export function VehiclesPage() {
         date: mainDate,
         purpose: mainPurpose.trim(),
         garage: mainGarage,
-        changedParts: mainChangedParts,
+        stayInGarage: mainStayInGarage,
+        changedParts: validItems.length > 0 ? '是' : '否',
         items: validItems,
         totalCost,
         preMileage: mainMileage,
@@ -576,7 +581,13 @@ export function VehiclesPage() {
       isNew
     );
 
-    toast.success(isNew ? '保養單紀錄已新增' : '保養單修改成功');
+    toast.success(
+      mainStayInGarage
+        ? `${isNew ? '保養單已新增' : '保養單已修改'}，車輛狀態已變更為「維修中」（暫停派車）`
+        : isNew
+          ? '保養單紀錄已新增'
+          : '保養單修改成功'
+    );
     resetMainForm();
   };
 
@@ -631,11 +642,12 @@ export function VehiclesPage() {
               </span>
             </div>
 
-            <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950">
+            <div className="flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950">
               {(
                 [
                   { id: 'all', label: '全部' },
                   { id: 'active', label: '服役中' },
+                  { id: 'maintenance', label: '維修中' },
                   { id: 'scrapped', label: '已報廢' },
                 ] as const
               ).map((item) => (
@@ -698,6 +710,7 @@ export function VehiclesPage() {
           >
             {filteredVehicles.map((v) => {
               const isScrapped = v.isScrapped === '是';
+              const inMaintenance = isVehicleInMaintenance(v);
               const fuelCount = (v.fuelLogs || []).length;
               const mainCount = (v.maintenanceLogs || []).length;
               const TypeIcon = v.type === '貨車' ? Truck : Car;
@@ -708,12 +721,18 @@ export function VehiclesPage() {
                   className={`occ-panel relative flex flex-col justify-between overflow-hidden rounded-2xl p-5 transition hover:shadow-lg ${
                     isScrapped
                       ? 'opacity-80'
-                      : 'hover:border-sky-400/80 dark:hover:border-sky-400/60'
+                      : inMaintenance
+                        ? 'border-amber-400/80 dark:border-amber-500/60'
+                        : 'hover:border-sky-400/80 dark:hover:border-sky-400/60'
                   }`}
                 >
                   <div
                     className={`absolute inset-x-0 top-0 h-1 ${
-                      isScrapped ? 'bg-rose-500' : 'bg-sky-500'
+                      isScrapped
+                        ? 'bg-rose-500'
+                        : inMaintenance
+                          ? 'bg-amber-500'
+                          : 'bg-sky-500'
                     }`}
                     aria-hidden="true"
                   />
@@ -725,7 +744,9 @@ export function VehiclesPage() {
                           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
                             isScrapped
                               ? 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
-                              : 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400'
+                              : inMaintenance
+                                ? 'bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400'
+                                : 'bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400'
                           }`}
                         >
                           <TypeIcon className="h-5 w-5" aria-hidden="true" />
@@ -743,13 +764,22 @@ export function VehiclesPage() {
 
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                             isScrapped
                               ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
-                              : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                              : inMaintenance
+                                ? 'border border-amber-400/70 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300'
+                                : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
                           }`}
                         >
-                          {isScrapped ? '已報廢' : '服役中'}
+                          {inMaintenance && (
+                            <span className="occ-beacon h-1.5 w-1.5 rounded-full bg-amber-500" />
+                          )}
+                          {isScrapped
+                            ? '已報廢'
+                            : inMaintenance
+                              ? '維修中（禁止派車）'
+                              : '服役中'}
                         </span>
                         <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                           {v.type || '車輛'}
@@ -876,6 +906,12 @@ export function VehiclesPage() {
               <span className="rounded-md bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300">
                 {selectedVehicle?.fuelType || '柴油'}
               </span>
+              {selectedVehicle && isVehicleInMaintenance(selectedVehicle) && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/70 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
+                  <span className="occ-beacon h-1.5 w-1.5 rounded-full bg-amber-500" />
+                  維修中（留廠檢修・不可派車）
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -1755,17 +1791,29 @@ export function VehiclesPage() {
                   )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    是否更換零件
-                  </label>
-                  <select
-                    value={mainChangedParts}
-                    onChange={(e) => setMainChangedParts(e.target.value)}
-                    className={inputClass(false)}
+                  <span className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                    留廠檢修狀態
+                  </span>
+                  <label
+                    className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm font-bold transition ${
+                      mainStayInGarage
+                        ? 'border-amber-500 bg-amber-50 text-amber-900 ring-2 ring-amber-500/20 dark:border-amber-400 dark:bg-amber-950/45 dark:text-amber-200'
+                        : 'border-slate-300 bg-white text-slate-700 hover:border-amber-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200'
+                    }`}
                   >
-                    <option value="否">否</option>
-                    <option value="是">是</option>
-                  </select>
+                    <input
+                      type="checkbox"
+                      checked={mainStayInGarage}
+                      onChange={(e) => setMainStayInGarage(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 accent-amber-600 cursor-pointer"
+                    />
+                    <span>留廠檢修</span>
+                  </label>
+                  <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                    {mainStayInGarage
+                      ? '勾選後車輛將改為「維修中」並鎖定不可派車'
+                      : '完修出廠後取消勾選即可恢復正常派車'}
+                  </p>
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
@@ -2209,7 +2257,7 @@ export function VehiclesPage() {
                     <th className="px-3 py-3">日期</th>
                     <th className="px-3 py-3">目的</th>
                     <th className="px-3 py-3">車廠</th>
-                    <th className="px-3 py-3 text-center">換零件</th>
+                    <th className="px-3 py-3 text-center">留廠檢修</th>
                     <th className="px-3 py-3">內容明細</th>
                     <th className="px-3 py-3">總額</th>
                     <th className="px-3 py-3">里程</th>
@@ -2263,15 +2311,15 @@ export function VehiclesPage() {
                         >
                           {l.garage || '-'}
                         </td>
-                        <td data-label="換零件" className="px-3 py-3 text-center">
+                        <td data-label="留廠檢修" className="px-3 py-3 text-center">
                           <span
-                            className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
-                              l.changedParts === '是'
-                                ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold ${
+                              l.stayInGarage
+                                ? 'border border-amber-400/70 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300'
                                 : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
                             }`}
                           >
-                            {l.changedParts}
+                            {l.stayInGarage ? '維修中' : '否'}
                           </span>
                         </td>
                         <td

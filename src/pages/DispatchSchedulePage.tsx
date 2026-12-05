@@ -31,6 +31,10 @@ import {
   getWeekdayInfoFromDateStr,
   type TaiwanLunarInfo,
 } from '../lib/lunar';
+import {
+  isVehicleDispatchable,
+  isVehicleInMaintenance,
+} from '../lib/vehicleUtils';
 import type { Dispatch, Driver, DriverLeave } from '../types/fleet';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -174,7 +178,10 @@ export function DispatchSchedulePage() {
       (d) => getDriverLeavesOnDate(d, targetDateStr).length === 0
     );
     setDriverId(firstAvailableDriver?.id || '');
-    setVehicleId(vehicles[0]?.id || '');
+    const firstAvailableVehicle = vehicles.find((v) =>
+      isVehicleDispatchable(v)
+    );
+    setVehicleId(firstAvailableVehicle?.id || '');
     setVendorId(vendors[0]?.id || '');
     setStartHour('09');
     setEndHour('10');
@@ -246,6 +253,20 @@ export function DispatchSchedulePage() {
         `警告：司機「${selectedDriverLeaveEntry.driver.name}」於 ${date} 請假（${formatLeaveSummary(
           selectedDriverLeaveEntry.leaves
         )}），不可選取派車！請更換其他司機。`
+      );
+      return;
+    }
+
+    const selectedVeh = vehicles.find((v) => v.id === vehicleId);
+    if (selectedVeh && isVehicleInMaintenance(selectedVeh)) {
+      setModalError(
+        `警告：車輛「${selectedVeh.plate}」目前處於「維修中（留廠檢修）」狀態，不可派車！請更換其他車輛。`
+      );
+      return;
+    }
+    if (selectedVeh && selectedVeh.isScrapped === '是') {
+      setModalError(
+        `警告：車輛「${selectedVeh.plate}」已報廢，不可派車！請更換其他車輛。`
       );
       return;
     }
@@ -912,11 +933,26 @@ export function DispatchSchedulePage() {
                 }}
                 className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
-                {vehicles.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.plate} ({v.brand})
+                {!vehicleId && (
+                  <option value="" disabled>
+                    請選擇可用車輛
                   </option>
-                ))}
+                )}
+                {vehicles.map((v) => {
+                  const inMain = isVehicleInMaintenance(v);
+                  const isScrapped = v.isScrapped === '是';
+                  const disabled = inMain || isScrapped;
+                  return (
+                    <option key={v.id} value={v.id} disabled={disabled}>
+                      {v.plate} ({v.brand})
+                      {inMain
+                        ? '（維修中・留廠檢修 · 不可派車）'
+                        : isScrapped
+                          ? '（已報廢 · 不可派車）'
+                          : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 

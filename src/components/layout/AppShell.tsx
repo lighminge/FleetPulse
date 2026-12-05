@@ -23,6 +23,7 @@ import {
   getDispatchLiveStatus,
   getTodayString,
 } from '../../lib/dateUtils';
+import { isVehicleDispatchable } from '../../lib/vehicleUtils';
 import { ThemeToggle } from '../ui/ThemeToggle';
 
 interface NavItem {
@@ -55,19 +56,19 @@ const NAV_ITEMS: NavItem[] = [
     lineCode: 'L1',
     label: '單日派車單',
     shortLabel: '派車單',
-    subtitle: '當日車次執行追蹤、抵達回報、司機加油與 A4 列印',
+    subtitle: '當日車次執行追蹤、回到廠區回報、司機加油與 A4 列印',
     icon: Printer,
-    badgeBg: 'bg-amber-600 text-white dark:bg-amber-500 dark:text-slate-950',
+    badgeBg: 'bg-yellow-500 text-slate-950 dark:bg-yellow-400 dark:text-slate-950',
     activeRing:
-      'bg-amber-50/90 text-amber-900 ring-1 ring-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200 dark:ring-amber-400/35',
-    barColor: 'bg-amber-500',
+      'bg-yellow-50/95 text-yellow-950 ring-1 ring-yellow-500/40 dark:bg-yellow-500/15 dark:text-yellow-200 dark:ring-yellow-400/40',
+    barColor: 'bg-yellow-500',
   },
   {
     to: '/dispatch',
     lineCode: 'L2',
     label: '派車排程',
     shortLabel: '排程',
-    subtitle: '月曆閉塞區間排班、同車時段衝突即時偵測',
+    subtitle: '月曆閉塞區間排班、同車時段衝突與維修車輛鎖定偵測',
     icon: CalendarClock,
     badgeBg: 'bg-blue-600 text-white dark:bg-blue-500 dark:text-white',
     activeRing:
@@ -79,12 +80,12 @@ const NAV_ITEMS: NavItem[] = [
     lineCode: 'L3',
     label: '託外物料回廠',
     shortLabel: '物料回廠',
-    subtitle: '登錄託外已完工物料與容器數量，依空檔即時安排回廠派車',
+    subtitle: '託外完工登錄、空檔派車、司機回廠與倉管物料入庫管理',
     icon: PackageCheck,
-    badgeBg: 'bg-teal-600 text-white dark:bg-teal-500 dark:text-slate-950',
+    badgeBg: 'bg-pink-600 text-white dark:bg-pink-500 dark:text-white',
     activeRing:
-      'bg-teal-50/90 text-teal-900 ring-1 ring-teal-500/30 dark:bg-teal-500/15 dark:text-teal-200 dark:ring-teal-400/35',
-    barColor: 'bg-teal-500',
+      'bg-pink-50/90 text-pink-900 ring-1 ring-pink-500/30 dark:bg-pink-500/15 dark:text-pink-200 dark:ring-pink-400/35',
+    barColor: 'bg-pink-500',
   },
   {
     to: '/dispatches',
@@ -103,12 +104,12 @@ const NAV_ITEMS: NavItem[] = [
     lineCode: 'L5',
     label: '車輛資料',
     shortLabel: '車輛',
-    subtitle: '車隊編組檔案、加油紀錄、保養報價與 Excel 匯出',
+    subtitle: '車隊編組檔案、留廠維修管制、加油與保養紀錄管理',
     icon: Car,
-    badgeBg: 'bg-sky-600 text-white dark:bg-sky-500 dark:text-slate-950',
+    badgeBg: 'bg-amber-800 text-white dark:bg-amber-700 dark:text-white',
     activeRing:
-      'bg-sky-50/90 text-sky-900 ring-1 ring-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200 dark:ring-sky-400/35',
-    barColor: 'bg-sky-500',
+      'bg-amber-50/90 text-amber-950 ring-1 ring-amber-700/35 dark:bg-amber-700/20 dark:text-amber-200 dark:ring-amber-500/40',
+    barColor: 'bg-amber-700',
   },
   {
     to: '/statistics',
@@ -127,21 +128,21 @@ const NAV_ITEMS: NavItem[] = [
     lineCode: 'L7',
     label: '司機人事',
     shortLabel: '司機',
-    subtitle: '部門司機員編制、職務代理人與執照健康管理',
+    subtitle: '部門司機員編制、請假行事曆與執照健康管理',
     icon: Users,
-    badgeBg: 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white',
+    badgeBg: 'bg-slate-700 text-white dark:bg-slate-500 dark:text-white',
     activeRing:
-      'bg-indigo-50/90 text-indigo-900 ring-1 ring-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:ring-indigo-400/35',
-    barColor: 'bg-indigo-500',
+      'bg-slate-100 text-slate-900 ring-1 ring-slate-500/35 dark:bg-slate-700/40 dark:text-slate-100 dark:ring-slate-400/40',
+    barColor: 'bg-slate-600',
   },
   {
     to: '/vendors',
     lineCode: 'L8',
     label: '廠商管理',
     shortLabel: '廠商',
-    subtitle: '沿線站點配合廠商窗口、統編與配送座標建檔',
+    subtitle: '沿線站點配合廠商窗口、統編與郵遞區號地址建檔',
     icon: Building2,
-    badgeBg: 'bg-orange-600 text-white dark:bg-orange-500 dark:text-slate-950',
+    badgeBg: 'bg-orange-500 text-white dark:bg-orange-500 dark:text-slate-950',
     activeRing:
       'bg-orange-50/90 text-orange-900 ring-1 ring-orange-500/30 dark:bg-orange-500/15 dark:text-orange-200 dark:ring-orange-400/35',
     barColor: 'bg-orange-500',
@@ -157,16 +158,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
   const location = useLocation();
 
-  const pendingOutsourcedCount = useMemo(
+  const outsourcedAlertCount = useMemo(
     () =>
-      outsourcedReturns.filter(
-        (r) =>
-          !(
-            r.status === 'dispatched' &&
-            r.dispatchId &&
-            dispatches.some((d) => d.id === r.dispatchId)
-          )
-      ).length,
+      outsourcedReturns.filter((r) => {
+        if (r.status === 'warehoused') return false;
+        if (r.status === 'returned') return true;
+        return !(
+          r.status === 'dispatched' &&
+          r.dispatchId &&
+          dispatches.some((d) => d.id === r.dispatchId)
+        );
+      }).length,
     [outsourcedReturns, dispatches]
   );
 
@@ -203,7 +205,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         else if (st === 'upcoming') upcoming++;
       }
     }
-    const activeVehicles = vehicles.filter((v) => v.isScrapped !== '是').length;
+    const activeVehicles = vehicles.filter((v) =>
+      isVehicleDispatchable(v)
+    ).length;
     return {
       totalToday: todayTrips.length,
       active,
@@ -267,13 +271,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* Top MRT Multi-Line Accent Strip */}
         <div className="grid h-1 w-full grid-cols-9 shrink-0" aria-hidden="true">
           <div className="bg-cyan-500" />
-          <div className="bg-amber-500" />
+          <div className="bg-yellow-500" />
           <div className="bg-blue-600" />
-          <div className="bg-teal-500" />
+          <div className="bg-pink-600" />
           <div className="bg-violet-600" />
-          <div className="bg-sky-500" />
+          <div className="bg-amber-800" />
           <div className="bg-emerald-500" />
-          <div className="bg-indigo-500" />
+          <div className="bg-slate-600" />
           <div className="bg-orange-500" />
         </div>
 
@@ -374,9 +378,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                       <>
                         <span className="flex-1 truncate">{item.label}</span>
                         {item.to === '/outsourced-returns' &&
-                          pendingOutsourcedCount > 0 && (
-                            <span className="font-mono-num rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
-                              {pendingOutsourcedCount}
+                          outsourcedAlertCount > 0 && (
+                            <span
+                              title="待派車與待倉管入庫合計筆數"
+                              className="font-mono-num rounded-full bg-pink-600 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white"
+                            >
+                              {outsourcedAlertCount}
                             </span>
                           )}
                         <Icon

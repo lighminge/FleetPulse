@@ -167,6 +167,16 @@ interface FleetState {
   deleteDispatch: (id: string) => Promise<void>;
   saveOutsourcedReturn: (item: OutsourcedReturn) => Promise<void>;
   deleteOutsourcedReturn: (id: string) => Promise<void>;
+  completeReturnToFactory: (
+    dispatchIds: string[],
+    returnedAt: string
+  ) => Promise<{ completedDispatches: number; returnedMaterials: number }>;
+  markOutsourcedReturnWarehoused: (
+    ids: string[],
+    warehousedAt: string,
+    warehouseNote?: string
+  ) => Promise<void>;
+  revertOutsourcedReturnToReturned: (id: string) => Promise<void>;
   saveMaintenancePreset: (preset: MaintenancePreset) => Promise<void>;
   deleteMaintenancePreset: (id: string) => Promise<void>;
   saveFuelLog: (vehicleId: string, log: FuelLog, isNew: boolean) => Promise<void>;
@@ -440,9 +450,12 @@ export const useFleetStore = create<FleetState>((set, get) => {
     deleteDispatch: async (id) => {
       await removeFromCollection('dispatches', id);
 
-      // 若該派車單關聯了「託外物料回廠」紀錄，自動將其恢復為待派車以便重新安排空檔
+      // 若該派車單關聯了「託外物料回廠」且尚未回廠入庫，自動恢復為待派車以便重新安排空檔
       const linkedReturns = get().outsourcedReturns.filter(
-        (r) => r.dispatchId === id
+        (r) =>
+          r.dispatchId === id &&
+          r.status !== 'returned' &&
+          r.status !== 'warehoused'
       );
       for (const ret of linkedReturns) {
         await get().saveOutsourcedReturn({
@@ -491,6 +504,105 @@ export const useFleetStore = create<FleetState>((set, get) => {
       } catch (e) {
         console.warn('outsourcedReturns 雲端刪除僅套用本機:', e);
       }
+    },
+
+    completeReturnToFactory: async (dispatchIds, returnedAt) => {
+      const idSet = new Set(dispatchIds);
+      const targetDispatches = get().dispatches.filter((d) => idSet.has(d.id));
+
+      for (const d of targetDispatches) {
+        await upsertToCollection('dispatches', {
+          ...d,
+          returnedToFactoryAt: returnedAt,
+        });
+      }
+
+      const linkedReturnIds = new Set<string>();
+      for (const d of targetDispatches) {
+        if (d.outsourcedReturnId) linkedReturnIds.add(d.outsourcedReturnId);
+      }
+
+      let returnedMaterials = 0;
+      const currentReturns = get().outsourcedReturns;
+      for (const ret of currentReturns) {
+        const isLinked =
+          (ret.dispatchId && idSet.has(ret.dispatchId)) ||
+          linkedReturnIds.has(ret.id);
+        if (!isLinked) continue;
+        if (ret.status === 'warehoused') continue;
+
+        const linkedDispatch = targetDispatches.find(
+          (d) => d.id === ret.dispatchId || d.outsourcedReturnId === ret.id
+        );
+
+        const nextRet: OutsourcedReturn = {
+          ...ret,
+          status: 'returned',
+          returnedAt,
+          ...(linkedDispatch?.driverId
+            ? { returnedByDriverId: linkedDispatch.driverId }
+            : {}),
+        };
+        await get().saveOutsourcedReturn(nextRet);
+        returnedMaterials++;
+      }
+
+      return {
+        completedDispatches: targetDispatches.length,
+        returnedMaterials,
+      };
+    },
+
+    markOutsourcedReturnWarehoused: async (ids, warehousedAt, warehouseNote) => {
+      const idSet = new Set(ids);
+      const targets = get().outsourcedReturns.filter((r) => idSet.has(r.id));
+      for (const ret of targets) {
+        const nextRet: OutsourcedReturn = {
+          ...ret,
+          status: 'warehoused',
+          warehousedAt,
+          ...(warehouseNote?.trim()
+            ? { warehouseNote: warehouseNote.trim() }
+            : ret.warehouseNote
+              ? { warehouseNote: ret.warehouseNote }
+              : {}),
+        };
+        await get().saveOutsourcedReturn(nextRet);
+      }
+    },
+
+    revertOutsourcedReturnToReturned: async (id) => {
+      const ret = get().outsourcedReturns.find((r) => r.id === id);
+      if (!ret) return;
+      const rest: OutsourcedReturn = {
+        id: ret.id,
+        vendorId: ret.vendorId,
+        materialName: ret.materialName,
+        containerType: ret.containerType,
+        containerQty: ret.containerQty,
+        notes: ret.notes || '',
+        createdAt: ret.createdAt,
+        status: 'returned',
+        ...(ret.dispatchId ? { dispatchId: ret.dispatchId } : {}),
+        ...(ret.dispatchedDate ? { dispatchedDate: ret.dispatchedDate } : {}),
+        ...(ret.dispatchedStartTime
+          ? { dispatchedStartTime: ret.dispatchedStartTime }
+          : {}),
+        ...(ret.dispatchedEndTime
+          ? { dispatchedEndTime: ret.dispatchedEndTime }
+          : {}),
+        ...(ret.dispatchedDriverId
+          ? { dispatchedDriverId: ret.dispatchedDriverId }
+          : {}),
+        ...(ret.dispatchedVehicleId
+          ? { dispatchedVehicleId: ret.dispatchedVehicleId }
+          : {}),
+        ...(ret.returnedAt ? { returnedAt: ret.returnedAt } : {}),
+        ...(ret.returnedByDriverId
+          ? { returnedByDriverId: ret.returnedByDriverId }
+          : {}),
+      };
+      await get().saveOutsourcedReturn(rest);
     },
 
     saveMaintenancePreset: async (preset) => {
@@ -571,8 +683,13 @@ export const useFleetStore = create<FleetState>((set, get) => {
         ? [...existingLogs, log]
         : existingLogs.map((item) => (item.id === log.id ? log : item));
 
+      const nextInMaintenance = nextMainLogs.some((m) =>
+        Boolean(m.stayInGarage)
+      );
+
       await upsertToCollection('vehicles', {
         ...target,
+        inMaintenance: nextInMaintenance,
         maintenanceLogs: nextMainLogs,
       });
     },
@@ -581,11 +698,17 @@ export const useFleetStore = create<FleetState>((set, get) => {
       const target = get().vehicles.find((v) => v.id === vehicleId);
       if (!target) return;
 
+      const nextMainLogs = (target.maintenanceLogs || []).filter(
+        (l) => l.id !== logId
+      );
+      const nextInMaintenance = nextMainLogs.some((m) =>
+        Boolean(m.stayInGarage)
+      );
+
       await upsertToCollection('vehicles', {
         ...target,
-        maintenanceLogs: (target.maintenanceLogs || []).filter(
-          (l) => l.id !== logId
-        ),
+        inMaintenance: nextInMaintenance,
+        maintenanceLogs: nextMainLogs,
       });
     },
   };

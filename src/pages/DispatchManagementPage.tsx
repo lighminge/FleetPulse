@@ -33,6 +33,7 @@ import {
   HOUR_OPTIONS,
 } from '../lib/dateUtils';
 import { getWeekdayInfoFromDateStr } from '../lib/lunar';
+import { isVehicleInMaintenance } from '../lib/vehicleUtils';
 import type { Dispatch } from '../types/fleet';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 50, 100] as const;
@@ -442,6 +443,20 @@ export function DispatchManagementPage() {
     }
     if (!editDate || !editDriverId || !editVehicleId || !editVendorId) {
       setModalError('請完整填寫派車日期、司機、車輛與目的地廠商。');
+      return;
+    }
+
+    const selectedVeh = vehicles.find((v) => v.id === editVehicleId);
+    if (selectedVeh && isVehicleInMaintenance(selectedVeh)) {
+      setModalError(
+        `警告：車輛「${selectedVeh.plate}」目前為「維修中（留廠檢修）」狀態，不可派車！請更換其他車輛。`
+      );
+      return;
+    }
+    if (selectedVeh && selectedVeh.isScrapped === '是') {
+      setModalError(
+        `警告：車輛「${selectedVeh.plate}」已報廢，不可派車！請更換其他車輛。`
+      );
       return;
     }
 
@@ -1208,11 +1223,24 @@ export function DispatchManagementPage() {
                 }}
                 className={`font-mono-num ${inputClass}`}
               >
-                {vehicles.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.plate} ({v.brand})
-                  </option>
-                ))}
+                {vehicles.map((v) => {
+                  const inMain = isVehicleInMaintenance(v);
+                  const isScrapped = v.isScrapped === '是';
+                  return (
+                    <option
+                      key={v.id}
+                      value={v.id}
+                      disabled={inMain || isScrapped}
+                    >
+                      {v.plate} ({v.brand})
+                      {inMain
+                        ? '（維修中・留廠檢修 · 不可派車）'
+                        : isScrapped
+                          ? '（已報廢 · 不可派車）'
+                          : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 

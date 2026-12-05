@@ -218,13 +218,13 @@ export function MaintenanceLogsChart({ logs }: { logs: MaintenanceLog[] }) {
     const purposeMap = new Map<string, { name: string; cost: number; count: number }>();
 
     let totalCost = 0;
-    let changedPartsCount = 0;
+    let stayInGarageCount = 0;
 
     for (const l of logs) {
       const m = (l.date || '').slice(0, 7) || '未知月份';
       const cost = Number(l.totalCost) || 0;
       totalCost += cost;
-      if (l.changedParts === '是') changedPartsCount++;
+      if (l.stayInGarage) stayInGarageCount++;
 
       const curM = monthlyMap.get(m) ?? { month: m, cost: 0, count: 0 };
       curM.cost += cost;
@@ -268,7 +268,7 @@ export function MaintenanceLogsChart({ logs }: { logs: MaintenanceLog[] }) {
       maxCost,
       totalCost,
       avgCost: logs.length > 0 ? Math.round(totalCost / logs.length) : 0,
-      changedPartsCount,
+      stayInGarageCount,
       garageRanking,
       purposeRanking,
       count: logs.length,
@@ -314,10 +314,10 @@ export function MaintenanceLogsChart({ logs }: { logs: MaintenanceLog[] }) {
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
           <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            更換零件次數
+            留廠檢修次數
           </span>
-          <div className="font-mono-num mt-1 text-xl font-bold text-emerald-700 dark:text-emerald-400">
-            {summary.changedPartsCount}
+          <div className="font-mono-num mt-1 text-xl font-bold text-rose-600 dark:text-rose-400">
+            {summary.stayInGarageCount}
             <span className="ml-1 text-xs font-medium text-slate-400">
               / {summary.count} 次
             </span>

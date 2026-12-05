@@ -10,6 +10,7 @@ import {
   Crosshair,
   Edit3,
   Fuel,
+  Home,
   MapPin,
   MapPinCheck,
   Navigation,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
+import { ReturnToFactoryModal } from '../components/dispatch/ReturnToFactoryModal';
 import {
   calculateActualDuration,
   formatClockString,
@@ -55,6 +57,7 @@ export function DailyDispatchPage() {
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
 
   const [searchParams, setSearchParams] = useSearchParams();
+  const [returnFactoryOpen, setReturnFactoryOpen] = useState(false);
   const urlDate = searchParams.get('date');
   const highlightedId = searchParams.get('highlight') || '';
 
@@ -362,6 +365,14 @@ export function DailyDispatchPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => setReturnFactoryOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 transition hover:bg-emerald-700 active:scale-[0.99] cursor-pointer"
+          >
+            <Home className="h-4 w-4" aria-hidden="true" />
+            回到廠區
+          </button>
+          <button
+            type="button"
             onClick={() => openFuelModal()}
             className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-sm font-bold text-sky-700 shadow-xs transition hover:bg-sky-600 hover:text-white dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-600 dark:hover:text-white cursor-pointer"
           >
@@ -645,7 +656,15 @@ export function DailyDispatchPage() {
                           <span className="no-print font-mono-num inline-flex items-center gap-1 rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-bold text-cyan-800 dark:text-cyan-300">
                             已抵達 {arrivalDisplay}
                           </span>
-                        ) : (
+                        ) : null}
+                        {d.returnedToFactoryAt && (
+                          <span className="no-print font-mono-num inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                            <Home className="h-3 w-3" aria-hidden="true" />
+                            已回廠{' '}
+                            {formatEventTime(d.returnedToFactoryAt, d.date)}
+                          </span>
+                        )}
+                        {!d.arrivedAt && !d.returnedToFactoryAt && (
                           <>
                             {status === 'active' && (
                               <span className="no-print inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
@@ -951,6 +970,13 @@ export function DailyDispatchPage() {
           </div>
         </form>
       </dialog>
+
+      {/* 司機回到廠區回報視窗 */}
+      <ReturnToFactoryModal
+        open={returnFactoryOpen}
+        defaultDate={targetDate}
+        onClose={() => setReturnFactoryOpen(false)}
+      />
     </div>
   );
 }

@@ -58,7 +58,10 @@ export interface MaintenanceLog {
   date: string;
   purpose: string;
   garage: string;
-  changedParts: YesNo | string;
+  /** 舊版欄位保留向下相容 */
+  changedParts?: YesNo | string;
+  /** 留廠檢修（勾選後車輛狀態自動變更為「維修中」且禁止派車） */
+  stayInGarage?: boolean;
   items: MaintenanceItem[];
   totalCost: number;
   preMileage: number | string;
@@ -77,6 +80,8 @@ export interface Vehicle {
   totalMileage: number | string;
   isScrapped: YesNo | string;
   scrapDate: string;
+  /** 是否因留廠檢修處於維修中 */
+  inMaintenance?: boolean;
   notes: string;
   fuelLogs: FuelLog[];
   maintenanceLogs: MaintenanceLog[];
@@ -117,7 +122,11 @@ export interface Vendor {
 }
 
 export type MaterialContainerType = '鐵桶' | '塑膠箱' | '紙箱';
-export type OutsourcedReturnStatus = 'pending' | 'dispatched';
+export type OutsourcedReturnStatus =
+  | 'pending'
+  | 'dispatched'
+  | 'returned'
+  | 'warehoused';
 
 export interface OutsourcedReturn {
   id: string;
@@ -134,6 +143,12 @@ export interface OutsourcedReturn {
   dispatchedEndTime?: string;
   dispatchedDriverId?: string;
   dispatchedVehicleId?: string;
+  /** 司機點選「回到廠區」並完成對應派車單的回廠時間 */
+  returnedAt?: string;
+  returnedByDriverId?: string;
+  /** 倉管人員點選「物料入庫」的入庫時間與備註 */
+  warehousedAt?: string;
+  warehouseNote?: string;
 }
 
 export interface Dispatch {
@@ -148,6 +163,8 @@ export interface Dispatch {
   color: string;
   departedAt?: string;
   arrivedAt?: string;
+  /** 司機點選「回到廠區」完成此趟派車單的時間 */
+  returnedToFactoryAt?: string;
   outsourcedReturnId?: string;
   materialSummary?: string;
 }
