@@ -15,6 +15,12 @@ import { toast } from 'sonner';
 import { useFleetStore } from '../../store/useFleetStore';
 import { formatClockString, getTodayString } from '../../lib/dateUtils';
 import { getVendorRegionLabel } from '../../lib/taiwanPostal';
+import {
+  formatCargoSlashLine,
+  getDispatchCargoItems,
+  getOutsourcedReturnItems,
+  summarizeCargoItems,
+} from '../../lib/cargoUtils';
 import type { Dispatch, OutsourcedReturn } from '../../types/fleet';
 
 interface ReturnToFactoryModalProps {
@@ -414,6 +420,9 @@ function ReturnToFactoryDialogBody({
                 const ven = vendors.find((x) => x.id === d.vendorId);
                 const region = getVendorRegionLabel(ven);
                 const linkedMats = linkedMaterialsByDispatchId.get(d.id) || [];
+                const dispatchCargo = getDispatchCargoItems(d);
+                const isReturnCargo =
+                  Boolean(d.outsourcedReturnId) || linkedMats.length > 0;
 
                 return (
                   <button
@@ -472,23 +481,33 @@ function ReturnToFactoryDialogBody({
                         )}
                       </div>
 
-                      {(linkedMats.length > 0 || d.materialSummary) && (
+                      {(linkedMats.length > 0 || dispatchCargo.length > 0) && (
                         <div className="flex flex-wrap gap-1.5 pt-0.5">
                           {linkedMats.length > 0 ? (
-                            linkedMats.map((m) => (
-                              <span
-                                key={m.id}
-                                className="inline-flex items-center gap-1 rounded-lg border border-pink-400/45 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:border-pink-500/40 dark:bg-pink-500/15 dark:text-pink-300"
-                              >
-                                <Package className="h-3 w-3" />
-                                回廠物料：{m.materialName}（{m.containerType} ×{' '}
-                                {m.containerQty}）
-                              </span>
-                            ))
+                            linkedMats.map((m) => {
+                              const mItems = getOutsourcedReturnItems(m);
+                              const mText = formatCargoSlashLine(mItems);
+                              return (
+                                <span
+                                  key={m.id}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-pink-400/45 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:border-pink-500/40 dark:bg-pink-500/15 dark:text-pink-300"
+                                >
+                                  <Package className="h-3 w-3 shrink-0" />
+                                  [回廠] {mText}
+                                </span>
+                              );
+                            })
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-pink-400/45 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:border-pink-500/40 dark:bg-pink-500/15 dark:text-pink-300">
-                              <Package className="h-3 w-3" />
-                              回廠物料：{d.materialSummary}
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
+                                isReturnCargo
+                                  ? 'border-pink-400/45 bg-pink-50 text-pink-700 dark:border-pink-500/40 dark:bg-pink-500/15 dark:text-pink-300'
+                                  : 'border-orange-400/45 bg-orange-50 text-orange-700 dark:border-orange-500/40 dark:bg-orange-500/15 dark:text-orange-300'
+                              }`}
+                            >
+                              <Package className="h-3 w-3 shrink-0" />
+                              {isReturnCargo ? '[回廠]' : '[送出]'}{' '}
+                              {formatCargoSlashLine(dispatchCargo)}
                             </span>
                           )}
                         </div>
@@ -517,19 +536,21 @@ function ReturnToFactoryDialogBody({
               {previewReturnedMaterials.map(({ ret }) => {
                 const venName =
                   vendors.find((v) => v.id === ret.vendorId)?.name || '未知廠商';
+                const retItems = getOutsourcedReturnItems(ret);
+                const retSummary = summarizeCargoItems(retItems);
                 return (
                   <li
                     key={ret.id}
                     className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 px-2.5 py-1.5 dark:bg-slate-900/70"
                   >
                     <span>
-                      <strong>{ret.materialName}</strong>
+                      <strong>{formatCargoSlashLine(retItems)}</strong>
                       <span className="ml-1.5 text-slate-500 dark:text-slate-400">
                         （{venName}）
                       </span>
                     </span>
                     <span className="font-mono-num font-bold text-pink-700 dark:text-pink-300">
-                      {ret.containerType} × {ret.containerQty}
+                      共 {retSummary.itemCount} 項 · 總數量 {retSummary.totalQty}
                     </span>
                   </li>
                 );

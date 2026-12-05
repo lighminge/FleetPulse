@@ -41,10 +41,17 @@ import {
 } from '../lib/dateUtils';
 import { getVendorRegionLabel } from '../lib/taiwanPostal';
 import {
+  createCargoItemId,
+  formatCargoSlashLine,
+  getOutsourcedReturnItems,
+  summarizeCargoItems,
+} from '../lib/cargoUtils';
+import {
   isVehicleDispatchable,
   isVehicleInMaintenance,
 } from '../lib/vehicleUtils';
 import type {
+  CargoItem,
   Dispatch,
   Driver,
   DriverLeave,
@@ -157,6 +164,7 @@ export function OutsourcedReturnsPage() {
   const [entryModalOpen, setEntryModalOpen] = useState(false);
   const [editingReturnId, setEditingReturnId] = useState<string | null>(null);
   const [entryVendorId, setEntryVendorId] = useState('');
+  const [entryItems, setEntryItems] = useState<CargoItem[]>([]);
   const [materialSearchKeyword, setMaterialSearchKeyword] = useState('');
   const [entryMaterialId, setEntryMaterialId] = useState('');
   const [materialName, setMaterialName] = useState('');
@@ -165,6 +173,11 @@ export function OutsourcedReturnsPage() {
     useState<MaterialContainerType>('鐵桶');
   const [containerQty, setContainerQty] = useState('1');
   const [notes, setNotes] = useState('');
+
+  const entrySummary = useMemo(
+    () => summarizeCargoItems(entryItems),
+    [entryItems]
+  );
 
   // 關鍵字篩選「物料管理」裡的物料資料
   const matchedMaterials = useMemo(() => {
@@ -377,9 +390,12 @@ export function OutsourcedReturnsPage() {
       else if (effectiveStatus === 'dispatched') dispatchedCount++;
       else if (effectiveStatus === 'returned') {
         returnedCount++;
-        const qty = Math.max(0, Number(item.containerQty) || 0);
-        if (item.containerType in returnedContainers) {
-          returnedContainers[item.containerType] += qty;
+        const subItems = getOutsourcedReturnItems(item);
+        for (const sub of subItems) {
+          const qty = Math.max(0, Number(sub.containerQty) || 0);
+          if (sub.containerType in returnedContainers) {
+            returnedContainers[sub.containerType] += qty;
+          }
         }
       } else if (effectiveStatus === 'warehoused') {
         warehousedCount++;
@@ -413,12 +429,18 @@ export function OutsourcedReturnsPage() {
         if (!q) return true;
         const ven = vendors.find((v) => v.id === item.vendorId);
         const region = getVendorRegionLabel(ven);
+        const subItems = getOutsourcedReturnItems(item);
         const hay = [
           ven?.name || '',
           region,
           item.materialName,
           item.containerType,
           String(item.containerQty),
+          ...subItems.flatMap((s) => [
+            s.materialName,
+            s.containerType,
+            String(s.containerQty),
+          ]),
           item.notes || '',
           item.warehouseNote || '',
         ]
@@ -450,6 +472,7 @@ export function OutsourcedReturnsPage() {
   const openEntryModalForVendor = (vId: string) => {
     setEditingReturnId(null);
     setEntryVendorId(vId);
+    setEntryItems([]);
     setMaterialSearchKeyword('');
     setEntryMaterialId('');
     setMaterialName('');
@@ -463,12 +486,13 @@ export function OutsourcedReturnsPage() {
   const openEditEntryModal = (item: OutsourcedReturn) => {
     setEditingReturnId(item.id);
     setEntryVendorId(item.vendorId);
+    setEntryItems(getOutsourcedReturnItems(item));
     setMaterialSearchKeyword('');
-    setEntryMaterialId(item.materialId || '');
-    setMaterialName(item.materialName);
-    setEntryUnitType(item.unitType || '');
-    setContainerType(item.containerType);
-    setContainerQty(String(item.containerQty));
+    setEntryMaterialId('');
+    setMaterialName('');
+    setEntryUnitType('');
+    setContainerType('鐵桶');
+    setContainerQty('1');
     setNotes(item.notes || '');
     setEntryModalOpen(true);
   };
@@ -493,6 +517,56 @@ export function OutsourcedReturnsPage() {
     setContainerType(mat.defaultContainerType);
   };
 
+  const handleAddEntryItem = () => {
+    const trimmedName = materialName.trim();
+    if (!trimmedName) {
+      toast.error('請先於上方查詢並點選物料名稱');
+      return;
+    }
+    const parsedQty = Math.floor(Number(containerQty));
+    if (!Number.isFinite(parsedQty) || parsedQty < 1) {
+      toast.error('容器數量需為大於等於 1 的整數');
+      return;
+    }
+
+    const newItem: CargoItem = {
+      id: createCargoItemId('or-item'),
+      ...(entryMaterialId ? { materialId: entryMaterialId } : {}),
+      materialName: trimmedName,
+      containerType,
+      containerQty: parsedQty,
+      ...(entryUnitType ? { unitType: entryUnitType } : {}),
+    };
+
+    setEntryItems((prev) => [...prev, newItem]);
+    setEntryMaterialId('');
+    setMaterialName('');
+    setEntryUnitType('');
+    setContainerQty('1');
+  };
+
+  const handleUpdateEntryItemQty = (id: string, nextVal: string) => {
+    const parsed = Math.max(1, Math.floor(Number(nextVal) || 1));
+    setEntryItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, containerQty: parsed } : it))
+    );
+  };
+
+  const handleUpdateEntryItemContainer = (
+    id: string,
+    nextType: MaterialContainerType
+  ) => {
+    setEntryItems((prev) =>
+      prev.map((it) =>
+        it.id === id ? { ...it, containerType: nextType } : it
+      )
+    );
+  };
+
+  const handleRemoveEntryItem = (id: string) => {
+    setEntryItems((prev) => prev.filter((it) => it.id !== id));
+  };
+
   const closeEntryModal = () => {
     entryDialogRef.current?.close('');
     setEntryModalOpen(false);
@@ -504,16 +578,32 @@ export function OutsourcedReturnsPage() {
       toast.error('請先選擇廠商');
       return null;
     }
-    const trimmedName = materialName.trim();
-    if (!trimmedName) {
-      toast.error('請透過關鍵字查詢並點選物料名稱');
+
+    const finalItems: CargoItem[] = [...entryItems];
+    const trimmedDraftName = materialName.trim();
+    if (trimmedDraftName) {
+      const parsedDraftQty = Math.floor(Number(containerQty));
+      if (!Number.isFinite(parsedDraftQty) || parsedDraftQty < 1) {
+        toast.error('容器數量需為大於等於 1 的整數');
+        return null;
+      }
+      finalItems.push({
+        id: createCargoItemId('or-draft'),
+        ...(entryMaterialId ? { materialId: entryMaterialId } : {}),
+        materialName: trimmedDraftName,
+        containerType,
+        containerQty: parsedDraftQty,
+        ...(entryUnitType ? { unitType: entryUnitType } : {}),
+      });
+    }
+
+    if (finalItems.length === 0) {
+      toast.error('請先透過關鍵字查詢點選物料並加入回廠物料清單');
       return null;
     }
-    const parsedQty = Math.floor(Number(containerQty));
-    if (!Number.isFinite(parsedQty) || parsedQty < 1) {
-      toast.error('容器數量需為大於等於 1 的整數');
-      return null;
-    }
+
+    const summary = summarizeCargoItems(finalItems);
+    const firstItem = finalItems[0];
 
     const existing = editingReturnId
       ? outsourcedReturns.find((x) => x.id === editingReturnId)
@@ -522,14 +612,22 @@ export function OutsourcedReturnsPage() {
     const payload: OutsourcedReturn = {
       id: existing ? existing.id : `OR-${Date.now()}`,
       vendorId: entryVendorId,
-      materialName: trimmedName,
-      containerType,
-      containerQty: parsedQty,
+      materialName:
+        finalItems.length === 1
+          ? firstItem.materialName
+          : `${firstItem.materialName} 等 ${finalItems.length} 項`,
+      containerType: firstItem.containerType,
+      containerQty: summary.totalQty,
+      items: finalItems,
       notes: notes.trim(),
       createdAt: existing ? existing.createdAt : formatClockString(new Date()),
       status: existing?.status || 'pending',
-      ...(entryMaterialId ? { materialId: entryMaterialId } : {}),
-      ...(entryUnitType ? { unitType: entryUnitType } : {}),
+      ...(finalItems.length === 1 && firstItem.materialId
+        ? { materialId: firstItem.materialId }
+        : {}),
+      ...(finalItems.length === 1 && firstItem.unitType
+        ? { unitType: firstItem.unitType }
+        : {}),
     };
 
     if (existing?.dispatchId) {
@@ -783,7 +881,9 @@ export function OutsourcedReturnsPage() {
     }
 
     const dispatchId = existingLinkedDispatch?.id || String(Date.now());
-    const materialSummary = `${dispatchTarget.materialName}｜${dispatchTarget.containerType} × ${dispatchTarget.containerQty}`;
+    const returnItems = getOutsourcedReturnItems(dispatchTarget);
+    const returnSummary = summarizeCargoItems(returnItems);
+    const materialSummary = formatCargoSlashLine(returnItems);
 
     const dispatchPayload: Dispatch = {
       id: dispatchId,
@@ -796,7 +896,18 @@ export function OutsourcedReturnsPage() {
       hours: String(planHours),
       color: existingLinkedDispatch?.color || EVENT_COLORS[0],
       outsourcedReturnId: dispatchTarget.id,
+      cargoItems: returnItems,
       materialSummary,
+      ...(returnItems[0]
+        ? {
+            cargoMaterialName:
+              returnItems.length === 1
+                ? returnItems[0].materialName
+                : `${returnItems[0].materialName} 等 ${returnItems.length} 項`,
+            cargoContainerType: returnItems[0].containerType,
+            cargoContainerQty: returnSummary.totalQty,
+          }
+        : {}),
     };
 
     if (existingLinkedDispatch?.departedAt) {
@@ -815,7 +926,12 @@ export function OutsourcedReturnsPage() {
       vendorId: dispatchTarget.vendorId,
       materialName: dispatchTarget.materialName,
       containerType: dispatchTarget.containerType,
-      containerQty: dispatchTarget.containerQty,
+      containerQty: returnSummary.totalQty,
+      items: returnItems,
+      ...(dispatchTarget.materialId
+        ? { materialId: dispatchTarget.materialId }
+        : {}),
+      ...(dispatchTarget.unitType ? { unitType: dispatchTarget.unitType } : {}),
       notes: dispatchTarget.notes || '',
       createdAt: dispatchTarget.createdAt,
       status: 'dispatched',
@@ -1331,6 +1447,8 @@ export function OutsourcedReturnsPage() {
                 ? vehicles.find((v) => v.id === vehId)
                 : undefined;
               const isReturnedSelected = selectedWarehouseIds.includes(item.id);
+              const subItems = getOutsourcedReturnItems(item);
+              const subSummary = summarizeCargoItems(subItems);
 
               return (
                 <div
@@ -1406,24 +1524,61 @@ export function OutsourcedReturnsPage() {
                         </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2.5 text-sm">
-                        <span className="font-bold text-slate-800 dark:text-slate-100">
-                          {item.materialName}
-                        </span>
-                        <span
-                          className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-xs font-bold ${getContainerBadgeStyle(
-                            item.containerType
-                          )}`}
-                        >
-                          <Package className="h-3 w-3" aria-hidden="true" />
-                          {item.containerType} × {item.containerQty}
-                        </span>
-                        {item.notes && (
-                          <span className="text-xs text-slate-500 dark:text-slate-400">
-                            備註：{item.notes}
+                      {subItems.length <= 1 ? (
+                        <div className="flex flex-wrap items-center gap-2.5 text-sm">
+                          <span className="font-bold text-slate-800 dark:text-slate-100">
+                            {subItems[0]?.materialName || item.materialName}
                           </span>
-                        )}
-                      </div>
+                          <span
+                            className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-xs font-bold ${getContainerBadgeStyle(
+                              subItems[0]?.containerType || item.containerType
+                            )}`}
+                          >
+                            <Package className="h-3 w-3" aria-hidden="true" />
+                            {subItems[0]?.containerType || item.containerType} ×{' '}
+                            {subItems[0]?.containerQty || item.containerQty}
+                          </span>
+                          {item.notes && (
+                            <span className="text-xs text-slate-500 dark:text-slate-400">
+                              備註：{item.notes}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {subItems.map((sub, idx) => (
+                              <span
+                                key={sub.id}
+                                className={`font-mono-num inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs font-bold ${getContainerBadgeStyle(
+                                  sub.containerType
+                                )}`}
+                              >
+                                <span className="opacity-70">
+                                  {String(idx + 1).padStart(2, '0')}
+                                </span>
+                                <span className="font-sans">
+                                  {sub.materialName}
+                                </span>
+                                <span>
+                                  {sub.containerType} × {sub.containerQty}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-amber-300 dark:bg-slate-800">
+                              合計 {subSummary.itemCount} 項 · 總數量{' '}
+                              {subSummary.totalQty}
+                            </span>
+                            {item.notes && (
+                              <span className="text-slate-500 dark:text-slate-400">
+                                備註：{item.notes}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       {/* 派車 / 回廠 / 倉管入庫完整時間軸條 */}
                       {(linkedDispatch ||
@@ -1749,77 +1904,182 @@ export function OutsourcedReturnsPage() {
                 </div>
               )}
 
-              {/* 已選取物料確認條（附取消選取按鈕） */}
+              {/* 已選取物料設定條 + 加入回廠物料清單按鈕 */}
               {materialName ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lime-400/70 bg-lime-50/80 px-3 py-2 text-xs font-bold text-lime-900 dark:border-lime-500/40 dark:bg-lime-950/35 dark:text-lime-200">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-lime-600 dark:text-lime-400" />
-                    <span>已選取物料：{materialName}</span>
-                    {entryUnitType && (
-                      <span className="font-mono-num rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-slate-700 dark:bg-slate-900 dark:text-slate-200">
-                        {entryUnitType === 'KG' ? '重量(KG)' : '個數(PCS)'}
-                      </span>
-                    )}
-                    <span className="text-[11px] font-semibold text-lime-700 dark:text-lime-300">
-                      · 容器：{containerType}
-                    </span>
+                <div className="space-y-3 rounded-xl border border-lime-400/70 bg-lime-50/75 p-3 dark:border-lime-500/40 dark:bg-lime-950/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-lime-900 dark:text-lime-200">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-lime-600 dark:text-lime-400" />
+                      <span>準備加入：{materialName}</span>
+                      {entryUnitType && (
+                        <span className="font-mono-num rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                          {entryUnitType === 'KG' ? '重量(KG)' : '個數(PCS)'}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleClearSelectedMaterial}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-950/40 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                      取消選取
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleClearSelectedMaterial}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-950/40 cursor-pointer"
-                  >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                    取消選取
-                  </button>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:items-end">
+                    <div>
+                      <label
+                        htmlFor="modal-container-type"
+                        className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300"
+                      >
+                        物料容器 <span className="text-rose-500">*</span>
+                      </label>
+                      <select
+                        id="modal-container-type"
+                        value={containerType}
+                        onChange={(e) =>
+                          setContainerType(
+                            e.target.value as MaterialContainerType
+                          )
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 shadow-xs outline-none transition focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      >
+                        {CONTAINER_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="modal-container-qty"
+                        className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-300"
+                      >
+                        容器數量 <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        id="modal-container-qty"
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={containerQty}
+                        onChange={(e) => setContainerQty(e.target.value)}
+                        className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 shadow-xs outline-none transition focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleAddEntryItem}
+                      className="inline-flex items-center justify-center gap-1 rounded-xl bg-pink-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-pink-700 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      加入回廠物料清單
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                  請點選上方其中一項物料（再次點選已選卡片或按「取消選取」可取消），系統將自動帶入預設容器。
+                  請點選上方物料卡片（可重複挑選加入多筆，再次點選或按「取消選取」可取消），系統將自動帶入預設容器。
                 </p>
               )}
-            </div>
 
-            <div>
-              <label
-                htmlFor="modal-container-type"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                物料容器 <span className="text-rose-500">*</span>
-              </label>
-              <select
-                id="modal-container-type"
-                value={containerType}
-                onChange={(e) =>
-                  setContainerType(e.target.value as MaterialContainerType)
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 shadow-xs outline-none transition focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                {CONTAINER_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </div>
+              {/* 已加入的多筆回廠物料清單與統計數量 */}
+              <div className="space-y-2 rounded-xl border border-pink-200/90 bg-white p-3 dark:border-pink-500/30 dark:bg-slate-950/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    已登錄回廠物料清單
+                  </span>
+                  <span className="font-mono-num rounded-md bg-pink-100 px-2 py-0.5 text-[11px] font-bold text-pink-800 dark:bg-pink-500/20 dark:text-pink-300">
+                    共 {entrySummary.itemCount} 項 · 總數量 {entrySummary.totalQty}
+                  </span>
+                </div>
 
-            <div>
-              <label
-                htmlFor="modal-container-qty"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                容器數量 <span className="text-rose-500">*</span>
-              </label>
-              <input
-                id="modal-container-qty"
-                type="number"
-                min={1}
-                step={1}
-                required
-                value={containerQty}
-                onChange={(e) => setContainerQty(e.target.value)}
-                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 shadow-xs outline-none transition focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
+                {entryItems.length === 0 ? (
+                  <p className="py-2 text-center text-[11px] text-slate-400 dark:text-slate-500">
+                    尚未加入任何回廠物料；請於上方選取物料並點「加入回廠物料清單」
+                  </p>
+                ) : (
+                  <>
+                    <div className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
+                      {entryItems.map((it, idx) => (
+                        <div
+                          key={it.id}
+                          className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <span className="font-mono-num inline-flex h-5 w-6 shrink-0 items-center justify-center rounded bg-pink-100 text-[10px] font-bold text-pink-800 dark:bg-pink-500/20 dark:text-pink-300">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate font-bold text-slate-900 dark:text-white">
+                            {it.materialName}
+                          </span>
+                          <select
+                            aria-label={`${it.materialName} 物料容器`}
+                            value={it.containerType}
+                            onChange={(e) =>
+                              handleUpdateEntryItemContainer(
+                                it.id,
+                                e.target.value as MaterialContainerType
+                              )
+                            }
+                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                          >
+                            {CONTAINER_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            aria-label={`${it.materialName} 容器數量`}
+                            min={1}
+                            step={1}
+                            value={it.containerQty}
+                            onChange={(e) =>
+                              handleUpdateEntryItemQty(it.id, e.target.value)
+                            }
+                            className="font-mono-num w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-[11px] font-bold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveEntryItem(it.id)}
+                            aria-label={`移除 ${it.materialName}`}
+                            className="rounded-md p-1 text-rose-500 transition hover:bg-rose-100 dark:hover:bg-rose-500/20 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* 所有物料統計數量明細列 */}
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2 text-[11px] dark:border-slate-800">
+                      <span className="font-bold text-slate-600 dark:text-slate-300">
+                        物料統計：
+                      </span>
+                      <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-amber-300 dark:bg-slate-800">
+                        總數量 {entrySummary.totalQty}
+                      </span>
+                      {CONTAINER_OPTIONS.filter(
+                        (opt) => entrySummary.byContainer[opt] > 0
+                      ).map((opt) => (
+                        <span
+                          key={opt}
+                          className={`font-mono-num rounded-md border px-2 py-0.5 font-bold ${getContainerBadgeStyle(
+                            opt
+                          )}`}
+                        >
+                          {opt} × {entrySummary.byContainer[opt]}
+                        </span>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
 
             <div className="sm:col-span-2">
@@ -1905,36 +2165,48 @@ export function OutsourcedReturnsPage() {
           onSubmit={handleConfirmGenerateDispatch}
           className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 custom-scrollbar"
         >
-          {dispatchTarget && (
-            <div className="rounded-xl border border-pink-200/90 bg-pink-50/70 p-3.5 dark:border-pink-500/30 dark:bg-pink-950/30">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
-                  <Building2 className="h-4 w-4 text-orange-500" />
-                  <span>{targetVendor?.name || '未知廠商'}</span>
-                  {targetVendorRegion && (
-                    <span className="text-xs font-semibold text-sky-600 dark:text-sky-400">
-                      ({targetVendorRegion})
-                    </span>
-                  )}
-                </div>
-                <span
-                  className={`font-mono-num rounded-lg border px-2.5 py-0.5 text-xs font-bold ${getContainerBadgeStyle(
-                    dispatchTarget.containerType
-                  )}`}
-                >
-                  {dispatchTarget.containerType} × {dispatchTarget.containerQty}
-                </span>
-              </div>
-              <div className="mt-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                回廠物料：{dispatchTarget.materialName}
-                {dispatchTarget.notes && (
-                  <span className="ml-2 font-normal text-slate-500 dark:text-slate-400">
-                    （{dispatchTarget.notes}）
+          {dispatchTarget && (() => {
+            const targetItems = getOutsourcedReturnItems(dispatchTarget);
+            const targetSummary = summarizeCargoItems(targetItems);
+            return (
+              <div className="space-y-2 rounded-xl border border-pink-200/90 bg-pink-50/70 p-3.5 dark:border-pink-500/30 dark:bg-pink-950/30">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                    <Building2 className="h-4 w-4 text-orange-500" />
+                    <span>{targetVendor?.name || '未知廠商'}</span>
+                    {targetVendorRegion && (
+                      <span className="text-xs font-semibold text-sky-600 dark:text-sky-400">
+                        ({targetVendorRegion})
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-mono-num rounded-lg bg-slate-900 px-2.5 py-0.5 text-xs font-bold text-amber-300 dark:bg-slate-800">
+                    共 {targetSummary.itemCount} 項 · 總數量 {targetSummary.totalQty}
                   </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 text-xs">
+                  {targetItems.map((it) => (
+                    <span
+                      key={it.id}
+                      className={`font-mono-num inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-bold ${getContainerBadgeStyle(
+                        it.containerType
+                      )}`}
+                    >
+                      <span className="font-sans">{it.materialName}</span>
+                      <span>
+                        {it.containerType} × {it.containerQty}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+                {dispatchTarget.notes && (
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    備註：{dispatchTarget.notes}
+                  </div>
                 )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {planError && (
             <div
@@ -2233,26 +2505,35 @@ export function OutsourcedReturnsPage() {
               if (!ret) return null;
               const venName =
                 vendors.find((v) => v.id === ret.vendorId)?.name || '未知廠商';
+              const retItems = getOutsourcedReturnItems(ret);
+              const retSummary = summarizeCargoItems(retItems);
               return (
                 <div
                   key={id}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 dark:bg-slate-900"
+                  className="space-y-1 rounded-lg bg-white px-2.5 py-2 dark:bg-slate-900"
                 >
-                  <div className="min-w-0">
-                    <div className="truncate font-bold text-slate-900 dark:text-white">
-                      {ret.materialName}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-bold text-slate-900 dark:text-white">
+                        {venName}
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {venName}
-                    </div>
+                    <span className="font-mono-num shrink-0 rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-amber-300 dark:bg-slate-800">
+                      {retSummary.itemCount} 項 · 共 {retSummary.totalQty}
+                    </span>
                   </div>
-                  <span
-                    className={`font-mono-num shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-bold ${getContainerBadgeStyle(
-                      ret.containerType
-                    )}`}
-                  >
-                    {ret.containerType} × {ret.containerQty}
-                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {retItems.map((it) => (
+                      <span
+                        key={it.id}
+                        className={`font-mono-num rounded border px-1.5 py-0.5 text-[10px] font-bold ${getContainerBadgeStyle(
+                          it.containerType
+                        )}`}
+                      >
+                        {it.materialName}/{it.containerType}/{it.containerQty}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               );
             })}

@@ -129,6 +129,16 @@ export interface Vendor {
 
 export type MaterialContainerType = '鐵桶' | '塑膠箱' | '紙箱' | '折疊籠';
 export type MaterialUnitType = 'PCS' | 'KG';
+
+export interface CargoItem {
+  id: string;
+  materialId?: string;
+  materialName: string;
+  containerType: MaterialContainerType;
+  containerQty: number;
+  unitType?: MaterialUnitType;
+}
+
 export type OutsourcedReturnStatus =
   | 'pending'
   | 'dispatched'
@@ -155,6 +165,8 @@ export interface OutsourcedReturn {
   unitType?: MaterialUnitType;
   containerType: MaterialContainerType;
   containerQty: number;
+  /** 多筆託外回廠物料明細清單 */
+  items?: CargoItem[];
   notes?: string;
   createdAt: string;
   status: OutsourcedReturnStatus;
@@ -192,6 +204,8 @@ export interface Dispatch {
   cargoMaterialName?: string;
   cargoContainerType?: MaterialContainerType;
   cargoContainerQty?: number;
+  /** 多筆裝載／回廠物料明細清單 */
+  cargoItems?: CargoItem[];
 }
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline';

@@ -35,6 +35,10 @@ import {
 } from '../lib/dateUtils';
 import { getVendorRegionLabel } from '../lib/taiwanPostal';
 import {
+  formatCargoSlashLine,
+  getDispatchCargoItems,
+} from '../lib/cargoUtils';
+import {
   isVehicleDispatchable,
   isVehicleInMaintenance,
 } from '../lib/vehicleUtils';
@@ -654,6 +658,17 @@ export function HomePage() {
                 <span className="text-slate-600">·</span>
                 <span className="font-mono-num text-emerald-300">排程時間</span>
               </span>
+              <span className="inline-flex items-center gap-1 rounded border border-slate-700/90 bg-slate-950/85 px-2 py-0.5 font-semibold">
+                <span className="rounded bg-orange-400 px-1 py-px text-[9px] leading-none font-extrabold text-slate-950">
+                  送出
+                </span>
+                <span className="text-orange-200">送出物料</span>
+                <span className="text-slate-600">/</span>
+                <span className="rounded bg-pink-500 px-1 py-px text-[9px] leading-none font-extrabold text-white">
+                  回廠
+                </span>
+                <span className="text-pink-200">託外回廠</span>
+              </span>
               <span className="font-mono-num hidden rounded border border-blue-400/70 bg-blue-950/90 px-1.5 py-0.5 font-bold text-blue-200 sm:inline-block">
                 浮貼印章：發 HH:MM
               </span>
@@ -742,7 +757,11 @@ export function HomePage() {
 
                 {/* Vehicle Track Lanes */}
                 <div className="relative space-y-3">
-                  {mimicData.lanes.map((lane, laneIdx) => (
+                  {mimicData.lanes.map((lane, laneIdx) => {
+                    const laneHasCargo = lane.trips.some(
+                      (t) => getDispatchCargoItems(t).length > 0
+                    );
+                    return (
                     <div
                       key={lane.vehicleId}
                       className="flex items-center rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2.5"
@@ -764,8 +783,12 @@ export function HomePage() {
                         </div>
                       </div>
 
-                      {/* Right Schematic Rail Bar（預留上下空間給浮貼印章：上方發／抵印章、下方已完成印章） */}
-                      <div className="relative h-[88px] flex-1">
+                      {/* Right Schematic Rail Bar（預留上下空間給浮貼印章，含物料時自動增高以完整呈現三行） */}
+                      <div
+                        className={`relative flex-1 ${
+                          laneHasCargo ? 'h-[106px]' : 'h-[88px]'
+                        }`}
+                      >
                         <div
                           className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-slate-700/80"
                           aria-hidden="true"
@@ -880,12 +903,23 @@ export function HomePage() {
                             regionLabel ? `(${regionLabel})` : ''
                           }-${drv}`;
                           const line2Text = `${d.startTime} - ${d.endTime}`;
+                          const cargoItems = getDispatchCargoItems(d);
+                          const isReturnCargo = Boolean(d.outsourcedReturnId);
+                          const cargoDirLabel = isReturnCargo ? '回廠' : '送出';
+                          const cargoLineText =
+                            cargoItems.length > 0
+                              ? formatCargoSlashLine(cargoItems)
+                              : '';
 
                           return (
                             <Link
                               key={d.id}
                               to={targetUrl}
-                              title={`${line2Text}｜${line1Text}｜${statusLabel}（點擊定位至單日派車單）`}
+                              title={`${line2Text}｜${line1Text}${
+                                cargoLineText
+                                  ? `｜[${cargoDirLabel}] ${cargoLineText}`
+                                  : ''
+                              }｜${statusLabel}（點擊定位至單日派車單）`}
                               style={{
                                 left: `${leftPct}%`,
                                 width: `${Math.min(100 - leftPct, widthPct)}%`,
@@ -985,6 +1019,32 @@ export function HomePage() {
                                       </span>
                                     </MimicMarqueeLabel>
                                   </div>
+                                  {cargoLineText && (
+                                    <div className="flex w-full min-w-0 items-center gap-1 text-[10px]">
+                                      <span
+                                        className={`shrink-0 rounded px-1 py-px text-[9px] leading-none font-extrabold ${
+                                          isReturnCargo
+                                            ? 'bg-pink-500 text-white'
+                                            : 'bg-orange-400 text-slate-950'
+                                        }`}
+                                      >
+                                        {cargoDirLabel}
+                                      </span>
+                                      <MimicMarqueeLabel
+                                        measureKey={`${cargoDirLabel}:${cargoLineText}`}
+                                      >
+                                        <span
+                                          className={`font-semibold ${
+                                            isReturnCargo
+                                              ? 'text-pink-200'
+                                              : 'text-orange-200'
+                                          }`}
+                                        >
+                                          {cargoLineText}
+                                        </span>
+                                      </MimicMarqueeLabel>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             </Link>
@@ -992,7 +1052,8 @@ export function HomePage() {
                         })}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1259,12 +1320,31 @@ export function HomePage() {
                             )}
                           </span>
                         </span>
-                        {d.materialSummary && (
-                          <span className="inline-flex items-center rounded-md border border-pink-500/30 bg-pink-500/10 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:text-pink-300">
-                            {d.outsourcedReturnId ? '託外回廠：' : '裝載物料：'}
-                            {d.materialSummary}
-                          </span>
-                        )}
+                        {(() => {
+                          const items = getDispatchCargoItems(d);
+                          if (items.length === 0) return null;
+                          const isRet = Boolean(d.outsourcedReturnId);
+                          return (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                                isRet
+                                  ? 'border-pink-500/35 bg-pink-500/10 text-pink-700 dark:text-pink-300'
+                                  : 'border-orange-500/35 bg-orange-500/10 text-orange-800 dark:text-orange-300'
+                              }`}
+                            >
+                              <span
+                                className={`rounded px-1 py-px text-[9px] leading-none font-extrabold ${
+                                  isRet
+                                    ? 'bg-pink-600 text-white'
+                                    : 'bg-orange-500 text-white'
+                                }`}
+                              >
+                                {isRet ? '回廠' : '送出'}
+                              </span>
+                              <span>{formatCargoSlashLine(items)}</span>
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>

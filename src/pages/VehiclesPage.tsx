@@ -67,6 +67,7 @@ const EMPTY_VEHICLE: Omit<Vehicle, 'id' | 'fuelLogs' | 'maintenanceLogs'> = {
 };
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100];
+const REG_MAIN_PAGE_SIZE_OPTIONS = [5, 10, 15, 20, 25, 50];
 
 /** 依保養進廠日期與完修出廠日期計算留廠檢修總日數（當日完修計 1 天；若完修早於進廠回傳 -1） */
 function calculateGarageStayDays(
@@ -169,6 +170,10 @@ export function VehiclesPage() {
   const [mainPageSize, setMainPageSize] = useState(10);
   const [mainViewMode, setMainViewMode] = useState<LogViewMode>('table');
 
+  // 車籍資料「本車保養紀錄清單」專屬分頁狀態（5 的倍數）
+  const [regMainPage, setRegMainPage] = useState(1);
+  const [regMainPageSize, setRegMainPageSize] = useState(5);
+
   // 保養常用內容獨立管理視窗（null 表示關閉）
   const [presetModalCategory, setPresetModalCategory] =
     useState<MaintenancePresetCategory | null>(null);
@@ -261,6 +266,7 @@ export function VehiclesPage() {
     setMainExportEnd(defaultMonth);
     setMainPage(1);
     setMainViewMode('table');
+    setRegMainPage(1);
 
     topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -444,7 +450,7 @@ export function VehiclesPage() {
     safeMainPage * mainPageSize
   );
 
-  // 車籍資料「備註」區塊專用：依日期新到舊列出該車輛所有保養紀錄
+  // 車籍資料「備註」區塊專用：依日期新到舊列出該車輛所有保養紀錄（含 5 的倍數分頁）
   const vehicleMaintenanceHistory = useMemo(() => {
     const logs = [...(selectedVehicle?.maintenanceLogs || [])];
     logs.sort(
@@ -452,6 +458,16 @@ export function VehiclesPage() {
     );
     return logs;
   }, [selectedVehicle]);
+
+  const regMainTotalPages = Math.max(
+    1,
+    Math.ceil(vehicleMaintenanceHistory.length / regMainPageSize)
+  );
+  const safeRegMainPage = Math.min(Math.max(1, regMainPage), regMainTotalPages);
+  const pagedVehicleMaintenanceHistory = vehicleMaintenanceHistory.slice(
+    (safeRegMainPage - 1) * regMainPageSize,
+    safeRegMainPage * regMainPageSize
+  );
 
   // 依類別分開存取四組常用內容，互不影響
   const presetsByCategory = useMemo(() => {
@@ -1277,20 +1293,71 @@ export function VehiclesPage() {
                 />
               </div>
 
-              {/* 車輛保養紀錄清單（自動呈現於備註欄位內，點選即可跳轉至保養紀錄查看內容） */}
+              {/* 車輛保養紀錄清單（自動呈現於備註欄位內，含序號與 5 的倍數分頁，點選即可跳轉至保養紀錄查看內容） */}
               {!isCreating && vehicleMaintenanceHistory.length > 0 && (
                 <div className="rounded-xl border border-amber-200/90 bg-amber-50/50 p-3.5 dark:border-amber-500/30 dark:bg-amber-950/20">
-                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
                       <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>本車保養紀錄清單（點選跳轉查看詳細內容）</span>
+                      <span className="font-mono-num rounded-md border border-amber-300/80 bg-white px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:border-amber-500/35 dark:bg-slate-900 dark:text-amber-300">
+                        共 {vehicleMaintenanceHistory.length} 筆
+                      </span>
                     </div>
-                    <span className="font-mono-num rounded-md border border-amber-300/80 bg-white px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:border-amber-500/35 dark:bg-slate-900 dark:text-amber-300">
-                      共 {vehicleMaintenanceHistory.length} 筆
-                    </span>
+
+                    {/* 5 的倍數分頁控制列 */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <label className="flex items-center gap-1 text-slate-600 dark:text-slate-300">
+                        <span>每頁</span>
+                        <select
+                          aria-label="本車保養紀錄每頁筆數"
+                          value={regMainPageSize}
+                          onChange={(e) => {
+                            setRegMainPageSize(Number(e.target.value));
+                            setRegMainPage(1);
+                          }}
+                          className="font-mono-num rounded-lg border border-amber-300/80 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:border-amber-500 dark:border-amber-500/40 dark:bg-slate-900 dark:text-white cursor-pointer"
+                        >
+                          {REG_MAIN_PAGE_SIZE_OPTIONS.map((size) => (
+                            <option key={size} value={size}>
+                              {size} 筆
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={safeRegMainPage <= 1}
+                        onClick={() =>
+                          setRegMainPage((p) => Math.max(1, p - 1))
+                        }
+                        aria-label="本車保養紀錄上一頁"
+                        className="rounded-lg border border-amber-300/80 bg-white p-1 text-slate-600 hover:bg-amber-100 disabled:opacity-40 dark:border-amber-500/35 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                      <span className="font-mono-num min-w-[44px] text-center font-bold text-slate-700 dark:text-slate-200">
+                        {safeRegMainPage} / {regMainTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safeRegMainPage >= regMainTotalPages}
+                        onClick={() =>
+                          setRegMainPage((p) =>
+                            Math.min(regMainTotalPages, p + 1)
+                          )
+                        }
+                        aria-label="本車保養紀錄下一頁"
+                        className="rounded-lg border border-amber-300/80 bg-white p-1 text-slate-600 hover:bg-amber-100 disabled:opacity-40 dark:border-amber-500/35 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="max-h-64 space-y-2 overflow-y-auto pr-1 custom-scrollbar">
-                    {vehicleMaintenanceHistory.map((log) => {
+                  <div className="space-y-2">
+                    {pagedVehicleMaintenanceHistory.map((log, idx) => {
+                      const serialNo =
+                        (safeRegMainPage - 1) * regMainPageSize + idx + 1;
                       const itemNames = (log.items || [])
                         .map((it) => it.name)
                         .filter(Boolean);
@@ -1308,47 +1375,52 @@ export function VehiclesPage() {
                           onClick={() => handleJumpToMaintenanceLog(log)}
                           className="group flex w-full flex-col gap-1.5 rounded-xl border border-amber-200/80 bg-white px-3.5 py-2.5 text-left transition hover:border-amber-400 hover:bg-amber-50/70 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-900/90 dark:hover:border-amber-400/60 dark:hover:bg-amber-950/35 cursor-pointer"
                         >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-amber-300 dark:bg-slate-950 dark:ring-1 dark:ring-amber-500/35">
-                                {log.date}
-                              </span>
-                              <span className="text-xs font-bold text-slate-900 dark:text-white">
-                                {log.purpose}
-                              </span>
-                              {log.garage && (
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                  {log.garage}
+                          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                            <span className="font-mono-num mt-0.5 flex h-6 w-7 shrink-0 items-center justify-center rounded-md border border-amber-300/70 bg-amber-50 text-[11px] font-bold text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300">
+                              {String(serialNo).padStart(2, '0')}
+                            </span>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-amber-300 dark:bg-slate-950 dark:ring-1 dark:ring-amber-500/35">
+                                  {log.date}
                                 </span>
-                              )}
-                              {log.preMileage && (
-                                <span className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
-                                  {Number(log.preMileage).toLocaleString()} km
+                                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                  {log.purpose}
                                 </span>
-                              )}
-                              {log.stayInGarage ? (
-                                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
-                                  維修中（留廠）
-                                </span>
-                              ) : log.repairCompletedDate ? (
-                                <span className="font-mono-num rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                                  完修 {log.repairCompletedDate}（留廠{' '}
-                                  {log.garageStayDays ?? 1} 天）
-                                </span>
-                              ) : null}
-                            </div>
-                            {(itemsPreview || log.suggestion) && (
-                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                                {itemsPreview && (
-                                  <span>明細：{itemsPreview}</span>
-                                )}
-                                {log.suggestion && (
-                                  <span className="text-amber-700 dark:text-amber-400">
-                                    建議：{log.suggestion}
+                                {log.garage && (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                    {log.garage}
                                   </span>
                                 )}
+                                {log.preMileage && (
+                                  <span className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
+                                    {Number(log.preMileage).toLocaleString()} km
+                                  </span>
+                                )}
+                                {log.stayInGarage ? (
+                                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                    維修中（留廠）
+                                  </span>
+                                ) : log.repairCompletedDate ? (
+                                  <span className="font-mono-num rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                    完修 {log.repairCompletedDate}（留廠{' '}
+                                    {log.garageStayDays ?? 1} 天）
+                                  </span>
+                                ) : null}
                               </div>
-                            )}
+                              {(itemsPreview || log.suggestion) && (
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                  {itemsPreview && (
+                                    <span>明細：{itemsPreview}</span>
+                                  )}
+                                  {log.suggestion && (
+                                    <span className="text-amber-700 dark:text-amber-400">
+                                      建議：{log.suggestion}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           </div>
                           <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
                             <span className="font-mono-num text-xs font-bold text-amber-600 dark:text-amber-400">
