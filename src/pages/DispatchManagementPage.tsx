@@ -14,6 +14,7 @@ import {
   Home,
   MapPinCheck,
   Navigation,
+  Package,
   RotateCcw,
   Save,
   Timer,
@@ -23,6 +24,15 @@ import {
 import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { DualCargoEditor } from '../components/dispatch/DualCargoEditor';
+import {
+  buildSyncedDispatchCargo,
+  createEmptyDraft,
+  getAvailableVendorReturnsForDispatch,
+  initDualCargoEditorValue,
+  type DualCargoEditorValue,
+} from '../lib/dispatchCargoSync';
+import { getOutsourcedReturnItems } from '../lib/cargoUtils';
 import {
   calculateActualDuration,
   calculateDispatchHours,
@@ -145,8 +155,12 @@ export function DispatchManagementPage() {
   const drivers = useFleetStore((s) => s.drivers);
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
+  const materials = useFleetStore((s) => s.materials);
+  const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
   const deleteDispatch = useFleetStore((s) => s.deleteDispatch);
+  const saveOutsourcedReturn = useFleetStore((s) => s.saveOutsourcedReturn);
+  const deleteOutsourcedReturn = useFleetStore((s) => s.deleteOutsourcedReturn);
 
   const modalRef = useRef<HTMLDialogElement>(null);
   const modalTitleId = useId();
@@ -205,6 +219,37 @@ export function DispatchManagementPage() {
   const [returnFactoryParts, setReturnFactoryParts] = useState<ArrivalParts>(
     () => parseArrivalParts(initialEditDispatch?.returnedToFactoryAt)
   );
+  const [editModalTab, setEditModalTab] = useState<'basic' | 'time' | 'cargo'>(
+    'basic'
+  );
+  const [editCargoValue, setEditCargoValue] = useState<DualCargoEditorValue>(
+    () =>
+      initialEditDispatch
+        ? initDualCargoEditorValue(initialEditDispatch, outsourcedReturns)
+        : {
+            outboundItems: [],
+            selectedExternalReturnIds: [],
+            manualReturnItems: [],
+            draftOutbound: createEmptyDraft('塑膠箱'),
+            draftReturn: createEmptyDraft('鐵桶'),
+          }
+  );
+
+  const editCargoBadgeCounts = useMemo(() => {
+    const availableExt = getAvailableVendorReturnsForDispatch(
+      editVendorId,
+      editingDispatch?.id || null,
+      editCargoValue.selectedExternalReturnIds,
+      outsourcedReturns
+    );
+    const extItemsCount = availableExt
+      .filter((r) => editCargoValue.selectedExternalReturnIds.includes(r.id))
+      .reduce((acc, r) => acc + getOutsourcedReturnItems(r).length, 0);
+    return {
+      outbound: editCargoValue.outboundItems.length,
+      ret: extItemsCount + editCargoValue.manualReturnItems.length,
+    };
+  }, [editVendorId, editingDispatch, editCargoValue, outsourcedReturns]);
 
   // 刪除確認
   const [deleteTarget, setDeleteTarget] = useState<Dispatch | null>(null);
@@ -448,6 +493,8 @@ export function DispatchManagementPage() {
     setDepartureParts(parseArrivalParts(d.departedAt));
     setArrivalParts(parseArrivalParts(d.arrivedAt));
     setReturnFactoryParts(parseArrivalParts(d.returnedToFactoryAt));
+    setEditCargoValue(initDualCargoEditorValue(d, outsourcedReturns));
+    setEditModalTab('basic');
     setModalOpen(true);
   };
 
@@ -478,22 +525,26 @@ export function DispatchManagementPage() {
     setModalError(null);
 
     if (editDurationHours <= 0) {
+      setEditModalTab('basic');
       setModalError('結束時間有誤，請重新確認起訖時段。');
       return;
     }
     if (!editDate || !editDriverId || !editVehicleId || !editVendorId) {
+      setEditModalTab('basic');
       setModalError('請完整填寫派車日期、司機、車輛與目的地廠商。');
       return;
     }
 
     const selectedVeh = vehicles.find((v) => v.id === editVehicleId);
     if (selectedVeh && isVehicleInMaintenance(selectedVeh)) {
+      setEditModalTab('basic');
       setModalError(
         `警告：車輛「${selectedVeh.plate}」目前為「維修中（留廠檢修）」狀態，不可派車！請更換其他車輛。`
       );
       return;
     }
     if (selectedVeh && selectedVeh.isScrapped === '是') {
+      setEditModalTab('basic');
       setModalError(
         `警告：車輛「${selectedVeh.plate}」已報廢，不可派車！請更換其他車輛。`
       );
@@ -502,6 +553,7 @@ export function DispatchManagementPage() {
 
     const builtDeparture = buildArrivalString(departureParts);
     if (builtDeparture === null) {
+      setEditModalTab('time');
       setModalError(
         '請完整選取發車時間的「年、月、日、上下午、時、分」，或點擊「清除時間」。'
       );
@@ -510,6 +562,7 @@ export function DispatchManagementPage() {
 
     const builtArrival = buildArrivalString(arrivalParts);
     if (builtArrival === null) {
+      setEditModalTab('time');
       setModalError(
         '請完整選取抵達目的地時間的「年、月、日、上下午、時、分」，或點擊「清除時間」。'
       );
@@ -518,6 +571,7 @@ export function DispatchManagementPage() {
 
     const builtReturnFactory = buildArrivalString(returnFactoryParts);
     if (builtReturnFactory === null) {
+      setEditModalTab('time');
       setModalError(
         '請完整選取回到廠區時間的「年、月、日、上下午、時、分」，或點擊「清除時間」。'
       );
@@ -533,11 +587,12 @@ export function DispatchManagementPage() {
     });
 
     if (conflict) {
+      setEditModalTab('basic');
       setModalError('警告：該車輛在此時段已被預訂！請調整時間或更換車輛。');
       return;
     }
 
-    const updated: Dispatch = {
+    const baseUpdated: Dispatch = {
       ...editingDispatch,
       date: editDate,
       driverId: editDriverId,
@@ -551,9 +606,21 @@ export function DispatchManagementPage() {
       returnedToFactoryAt: builtReturnFactory,
     };
 
+    const synced = buildSyncedDispatchCargo(
+      baseUpdated,
+      editCargoValue,
+      outsourcedReturns
+    );
+
     closeModal();
-    await saveDispatch(updated);
-    toast.success('派車單內容已成功更新');
+    await saveDispatch(synced.dispatchPayload);
+    for (const ret of synced.returnsToSave) {
+      await saveOutsourcedReturn(ret);
+    }
+    for (const delId of synced.returnIdsToDelete) {
+      await deleteOutsourcedReturn(delId);
+    }
+    toast.success('派車單內容與物料已成功更新');
   };
 
   const handleConfirmDelete = async () => {
@@ -1240,6 +1307,80 @@ export function DispatchManagementPage() {
           </button>
         </div>
 
+        {/* 分頁切換列：基本排程 / 時間維護 / 物料維護 */}
+        <div
+          role="tablist"
+          aria-label="修改派車單內容分頁"
+          className="grid shrink-0 grid-cols-3 gap-1.5 border-b border-slate-200 bg-slate-100/80 px-5 py-2.5 dark:border-slate-800 dark:bg-slate-950/80"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={editModalTab === 'basic'}
+            onClick={() => setEditModalTab('basic')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
+              editModalTab === 'basic'
+                ? 'bg-violet-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-white/80 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>基本排程</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={editModalTab === 'time'}
+            onClick={() => setEditModalTab('time')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
+              editModalTab === 'time'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-white/80 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>時間維護</span>
+            {(hasAnyDeparturePart ||
+              hasAnyArrivalPart ||
+              hasAnyReturnFactoryPart) && (
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  editModalTab === 'time' ? 'bg-cyan-200' : 'bg-emerald-500'
+                }`}
+                aria-hidden="true"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={editModalTab === 'cargo'}
+            onClick={() => setEditModalTab('cargo')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition cursor-pointer ${
+              editModalTab === 'cargo'
+                ? 'bg-gradient-to-r from-orange-500 to-pink-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-white/80 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Package className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>物料維護</span>
+            {(editCargoBadgeCounts.outbound > 0 ||
+              editCargoBadgeCounts.ret > 0) && (
+              <span
+                className={`font-mono-num rounded-md px-1.5 py-px text-[10px] ${
+                  editModalTab === 'cargo'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-300'
+                }`}
+              >
+                送{editCargoBadgeCounts.outbound}/回{editCargoBadgeCounts.ret}
+              </span>
+            )}
+          </button>
+        </div>
+
         <form
           onSubmit={handleSaveEdit}
           className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 custom-scrollbar"
@@ -1260,6 +1401,8 @@ export function DispatchManagementPage() {
             </div>
           )}
 
+          {/* 分頁 1：基本排程資料 */}
+          {editModalTab === 'basic' && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
@@ -1418,7 +1561,12 @@ export function DispatchManagementPage() {
                 ))}
               </select>
             </div>
+          </div>
+          )}
 
+          {/* 分頁 2：時間維護（發車時間、抵達目的地時間、回到廠區時間） */}
+          {editModalTab === 'time' && (
+          <div className="space-y-4">
             {/* 發車時間：年、月、日 + 上下午 + 時、分 多欄位選取 */}
             <div className="rounded-2xl border border-blue-200/80 bg-blue-50/40 p-3.5 sm:col-span-2 dark:border-blue-500/30 dark:bg-blue-950/20">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1971,6 +2119,20 @@ export function DispatchManagementPage() {
               </div>
             </div>
           </div>
+          )}
+
+          {/* 分頁 3：物料維護（去程送出物料 ＋ 回程順道回廠物料） */}
+          {editModalTab === 'cargo' && editingDispatch && (
+            <DualCargoEditor
+              key={editingDispatch.id}
+              vendorId={editVendorId}
+              dispatchId={editingDispatch.id}
+              materials={materials}
+              outsourcedReturns={outsourcedReturns}
+              value={editCargoValue}
+              onChange={setEditCargoValue}
+            />
+          )}
 
           <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">
             <button

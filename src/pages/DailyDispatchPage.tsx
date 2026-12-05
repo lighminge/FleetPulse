@@ -14,6 +14,7 @@ import {
   MapPin,
   MapPinCheck,
   Navigation,
+  Package,
   Printer,
   RotateCcw,
   Timer,
@@ -23,6 +24,13 @@ import {
 import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ReturnToFactoryModal } from '../components/dispatch/ReturnToFactoryModal';
+import { DualCargoEditor } from '../components/dispatch/DualCargoEditor';
+import {
+  buildSyncedDispatchCargo,
+  createEmptyDraft,
+  initDualCargoEditorValue,
+  type DualCargoEditorValue,
+} from '../lib/dispatchCargoSync';
 import {
   calculateActualDuration,
   formatClockString,
@@ -54,8 +62,12 @@ export function DailyDispatchPage() {
   const drivers = useFleetStore((s) => s.drivers);
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
+  const materials = useFleetStore((s) => s.materials);
+  const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
   const saveFuelLog = useFleetStore((s) => s.saveFuelLog);
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
+  const saveOutsourcedReturn = useFleetStore((s) => s.saveOutsourcedReturn);
+  const deleteOutsourcedReturn = useFleetStore((s) => s.deleteOutsourcedReturn);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [returnFactoryOpen, setReturnFactoryOpen] = useState(false);
@@ -66,6 +78,27 @@ export function DailyDispatchPage() {
   const fuelModalTitleId = useId();
   const fuelLitersInputRef = useRef<HTMLInputElement>(null);
   const highlightedCardRef = useRef<HTMLElement>(null);
+
+  // 彈出式「送出／回廠物料維護」視窗狀態
+  const cargoModalRef = useRef<HTMLDialogElement>(null);
+  const cargoModalTitleId = useId();
+  const [cargoTargetId, setCargoTargetId] = useState<string | null>(null);
+  const [cargoEditorValue, setCargoEditorValue] =
+    useState<DualCargoEditorValue>(() => ({
+      outboundItems: [],
+      selectedExternalReturnIds: [],
+      manualReturnItems: [],
+      draftOutbound: createEmptyDraft('塑膠箱'),
+      draftReturn: createEmptyDraft('鐵桶'),
+    }));
+
+  const cargoTargetDispatch = useMemo(
+    () =>
+      cargoTargetId
+        ? dispatches.find((d) => d.id === cargoTargetId) ?? null
+        : null,
+    [dispatches, cargoTargetId]
+  );
 
   const [localDate, setLocalDate] = useState(() => getTodayString());
   const targetDate = isValidDateParam(urlDate) ? urlDate : localDate;
@@ -118,6 +151,68 @@ export function DailyDispatchPage() {
       dialog.removeEventListener('close', handleClose);
     };
   }, []);
+
+  // 同步「送出／回廠物料維護」原生 <dialog>（僅能透過 X 或取消關閉）
+  useEffect(() => {
+    const dialog = cargoModalRef.current;
+    if (!dialog) return;
+    if (cargoTargetId && !dialog.open) {
+      dialog.showModal();
+    } else if (!cargoTargetId && dialog.open) {
+      dialog.close();
+    }
+  }, [cargoTargetId]);
+
+  useEffect(() => {
+    const dialog = cargoModalRef.current;
+    if (!dialog) return;
+    const handleCancel = (e: Event) => e.preventDefault();
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setCargoTargetId(null);
+    };
+    dialog.addEventListener('cancel', handleCancel);
+    dialog.addEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
+    };
+  }, []);
+
+  const openCargoModal = (d: Dispatch) => {
+    setCargoEditorValue(initDualCargoEditorValue(d, outsourcedReturns));
+    setCargoTargetId(d.id);
+  };
+
+  const closeCargoModal = () => {
+    if (cargoModalRef.current?.open) {
+      cargoModalRef.current.close();
+    }
+    setCargoTargetId(null);
+  };
+
+  const handleSaveCargoModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cargoTargetDispatch) return;
+
+    const synced = buildSyncedDispatchCargo(
+      cargoTargetDispatch,
+      cargoEditorValue,
+      outsourcedReturns
+    );
+
+    closeCargoModal();
+    await saveDispatch(synced.dispatchPayload);
+    for (const ret of synced.returnsToSave) {
+      await saveOutsourcedReturn(ret);
+    }
+    for (const delId of synced.returnIdsToDelete) {
+      await deleteOutsourcedReturn(delId);
+    }
+    toast.success(
+      `已儲存派車單物料（送出 ${synced.outboundCount} 項 · 回廠 ${synced.returnCount} 項）`
+    );
+  };
 
   const dayDispatches = useMemo(() => {
     return dispatches
@@ -602,6 +697,20 @@ export function DailyDispatchPage() {
                           </div>
                         )}
 
+                        {/* 送出／回廠物料輸入與維護彈窗按鈕 */}
+                        <button
+                          type="button"
+                          onClick={() => openCargoModal(d)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-orange-300 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-800 shadow-xs transition hover:bg-orange-500 hover:text-white active:scale-[0.98] dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300 dark:hover:bg-orange-500 dark:hover:text-white cursor-pointer"
+                          title="輸入或維護本車送出與順道回廠物料"
+                        >
+                          <Package
+                            className="h-3.5 w-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>送出／回廠物料</span>
+                        </button>
+
                         {/* 彈出加油登錄視窗按鈕 */}
                         <button
                           type="button"
@@ -986,6 +1095,87 @@ export function DailyDispatchPage() {
             >
               <Fuel className="h-4 w-4" aria-hidden="true" />
               送出加油紀錄
+            </button>
+          </div>
+        </form>
+      </dialog>
+
+      {/* 4. 彈出式「送出／回廠物料維護」原生 Modal（僅可由 X 或取消關閉） */}
+      <dialog
+        ref={cargoModalRef}
+        aria-labelledby={cargoModalTitleId}
+        {...({ closedby: 'none' } as Record<string, string>)}
+        className="no-print m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-1.5rem)] max-w-2xl overflow-hidden rounded-2xl border border-orange-400/50 bg-white p-0 text-slate-900 shadow-2xl open:flex open:flex-col dark:border-orange-500/45 dark:bg-[#0b1426] dark:text-slate-100"
+      >
+        <div
+          className="h-1.5 w-full shrink-0 bg-gradient-to-r from-orange-500 via-amber-500 to-pink-600"
+          aria-hidden="true"
+        />
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-[#08101f]">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300">
+              <Package className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h3
+                id={cargoModalTitleId}
+                className="text-base font-bold text-slate-900 dark:text-white"
+              >
+                維護派車單送出與回廠物料
+              </h3>
+              {cargoTargetDispatch && (
+                <p className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                  {cargoTargetDispatch.date} {cargoTargetDispatch.startTime}-
+                  {cargoTargetDispatch.endTime} ·{' '}
+                  {vendors.find((v) => v.id === cargoTargetDispatch.vendorId)
+                    ?.name || '未知廠商'}{' '}
+                  ·{' '}
+                  {drivers.find((x) => x.id === cargoTargetDispatch.driverId)
+                    ?.name || '未知司機'}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={closeCargoModal}
+            aria-label="關閉物料維護視窗"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSaveCargoModal}
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 custom-scrollbar"
+        >
+          {cargoTargetDispatch && (
+            <DualCargoEditor
+              key={cargoTargetDispatch.id}
+              vendorId={cargoTargetDispatch.vendorId}
+              dispatchId={cargoTargetDispatch.id}
+              materials={materials}
+              outsourcedReturns={outsourcedReturns}
+              value={cargoEditorValue}
+              onChange={setCargoEditorValue}
+            />
+          )}
+
+          <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={closeCargoModal}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-pink-600 px-5 py-2 text-sm font-bold text-white shadow-xs transition hover:brightness-105 cursor-pointer"
+            >
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              儲存送出／回廠物料
             </button>
           </div>
         </form>
