@@ -74,7 +74,7 @@ function getMondayOfWeek(baseDate: Date): Date {
   return d;
 }
 
-/** 單行溢位偵測與滑鼠移入自動跑馬燈元件（支援多色分段內容） */
+/** 單行溢位偵測與滑鼠移入無限循環跑馬燈元件（支援多色分段內容，跑完後自動無縫繼續循環） */
 function MimicMarqueeLabel({
   measureKey,
   children,
@@ -83,19 +83,24 @@ function MimicMarqueeLabel({
   children: ReactNode;
 }) {
   const containerRef = useRef<HTMLSpanElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
+    const measureEl = measureRef.current;
+    if (!el || !measureEl) return;
 
     const updateOverflow = () => {
-      const hiddenWidth = Math.ceil(el.scrollWidth - el.clientWidth);
-      const isTruncated = hiddenWidth > 1;
+      const contentWidth = Math.ceil(measureEl.getBoundingClientRect().width);
+      const boxWidth = Math.floor(el.clientWidth);
+      const isTruncated = contentWidth - boxWidth > 1;
       el.classList.toggle('is-truncated', isTruncated);
       if (isTruncated) {
-        el.style.setProperty('--scroll-width', String(Math.max(60, hiddenWidth)));
+        // 含 36px 間隔之完整單圈距離，維持穩定可讀速度（約 44px/s，最短 3.2s）
+        const durationSec = Math.max(3.2, (contentWidth + 36) / 44);
+        el.style.setProperty('--marquee-duration', `${durationSec.toFixed(2)}s`);
       } else {
-        el.style.removeProperty('--scroll-width');
+        el.style.removeProperty('--marquee-duration');
       }
     };
 
@@ -104,12 +109,20 @@ function MimicMarqueeLabel({
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(updateOverflow);
     observer.observe(el);
+    observer.observe(measureEl);
     return () => observer.disconnect();
   }, [measureKey]);
 
   return (
     <span ref={containerRef} className="occ-marquee">
-      <span>{children}</span>
+      <span className="occ-marquee-track">
+        <span className="occ-marquee-item">
+          <span ref={measureRef}>{children}</span>
+        </span>
+        <span className="occ-marquee-item occ-marquee-dup" aria-hidden="true">
+          {children}
+        </span>
+      </span>
     </span>
   );
 }
@@ -783,10 +796,10 @@ export function HomePage() {
                         </div>
                       </div>
 
-                      {/* Right Schematic Rail Bar（預留上下空間給浮貼印章，含物料時自動增高以完整呈現三行） */}
+                      {/* Right Schematic Rail Bar（預留上下空間給浮貼印章，含物料時自動增高以完整呈現三行與左下角送出／回廠標記） */}
                       <div
                         className={`relative flex-1 ${
-                          laneHasCargo ? 'h-[106px]' : 'h-[88px]'
+                          laneHasCargo ? 'h-[120px]' : 'h-[88px]'
                         }`}
                       >
                         <div
@@ -987,16 +1000,18 @@ export function HomePage() {
                                 </div>
                               )}
 
-                              {/* 派車方塊主體（第1行：廠商名稱[白](縣市/鄉鎮市區)[天藍]-司機名稱[琥珀金]；第2行：派車排程起迄時間[翠綠]；溢位時滑鼠移入自動跑馬燈捲動） */}
+                              {/* 派車方塊主體（第1行：廠商名稱[白](縣市/鄉鎮市區)[天藍]-司機名稱[琥珀金]；第2行：派車排程起迄時間[翠綠]；第3行：全寬物料明細；左下角顯示「送出／回廠」標記；溢位時滑鼠移入無限循環跑馬燈） */}
                               <div
-                                className={`flex h-full w-full items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 transition group-hover:scale-[1.01] group-hover:brightness-115 ${blockStyle}`}
+                                className={`relative flex h-full w-full flex-col justify-center overflow-hidden rounded-lg border px-2 transition group-hover:scale-[1.01] group-hover:brightness-115 ${
+                                  cargoLineText ? 'pt-1 pb-4.5' : 'py-1'
+                                } ${blockStyle}`}
                               >
-                                <span
-                                  className={`h-2 w-2 shrink-0 rounded-full ${dotStyle}`}
-                                  aria-hidden="true"
-                                />
-                                <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 leading-tight">
-                                  <div className="flex w-full min-w-0 items-center text-[11px]">
+                                <div className="flex min-w-0 flex-col justify-center gap-0.5 leading-tight">
+                                  <div className="flex w-full min-w-0 items-center gap-1 text-[11px]">
+                                    <span
+                                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotStyle}`}
+                                      aria-hidden="true"
+                                    />
                                     <MimicMarqueeLabel measureKey={line1Text}>
                                       <span className="font-extrabold text-white">
                                         {venName}
@@ -1020,16 +1035,7 @@ export function HomePage() {
                                     </MimicMarqueeLabel>
                                   </div>
                                   {cargoLineText && (
-                                    <div className="flex w-full min-w-0 items-center gap-1 text-[10px]">
-                                      <span
-                                        className={`shrink-0 rounded px-1 py-px text-[9px] leading-none font-extrabold ${
-                                          isReturnCargo
-                                            ? 'bg-pink-500 text-white'
-                                            : 'bg-orange-400 text-slate-950'
-                                        }`}
-                                      >
-                                        {cargoDirLabel}
-                                      </span>
+                                    <div className="flex w-full min-w-0 items-center text-[10px]">
                                       <MimicMarqueeLabel
                                         measureKey={`${cargoDirLabel}:${cargoLineText}`}
                                       >
@@ -1046,6 +1052,19 @@ export function HomePage() {
                                     </div>
                                   )}
                                 </div>
+
+                                {/* 區塊內左下角：「送出」與「回廠」標記，讓第3行物料名稱享有完整寬度 */}
+                                {cargoLineText && (
+                                  <span
+                                    className={`pointer-events-none absolute bottom-0.5 left-1.5 inline-flex items-center rounded px-1.5 py-px text-[9px] leading-tight font-extrabold shadow-xs ${
+                                      isReturnCargo
+                                        ? 'bg-pink-500 text-white'
+                                        : 'bg-orange-400 text-slate-950'
+                                    }`}
+                                  >
+                                    {cargoDirLabel}
+                                  </span>
+                                )}
                               </div>
                             </Link>
                           );

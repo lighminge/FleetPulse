@@ -9,9 +9,11 @@ import {
   Clock,
   Edit2,
   Filter,
+  Lock,
   Package,
   Plus,
   Search,
+  ShieldAlert,
   Trash2,
   UserX,
   X,
@@ -94,6 +96,14 @@ export function DispatchSchedulePage() {
 
   const modalRef = useRef<HTMLDialogElement>(null);
   const modalTitleId = useId();
+  const guardDialogRef = useRef<HTMLDialogElement>(null);
+  const guardTitleId = useId();
+
+  const [guardAlert, setGuardAlert] = useState<{
+    title: string;
+    message: string;
+    detail?: string;
+  } | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -152,6 +162,89 @@ export function DispatchSchedulePage() {
   const [filterVehicleId, setFilterVehicleId] = useState('');
   const [filterDriverId, setFilterDriverId] = useState('');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+
+  const editingDispatch = useMemo(
+    () => (editingId ? dispatches.find((x) => x.id === editingId) ?? null : null),
+    [dispatches, editingId]
+  );
+  const isEditingReturned = Boolean(editingDispatch?.returnedToFactoryAt);
+
+  // Sync returned-dispatch protection warning <dialog>（顯示於編輯彈窗之上層）
+  useEffect(() => {
+    const dialog = guardDialogRef.current;
+    if (!dialog) return;
+    if (guardAlert && !dialog.open) {
+      dialog.showModal();
+    } else if (!guardAlert && dialog.open) {
+      dialog.close();
+    }
+  }, [guardAlert]);
+
+  useEffect(() => {
+    const dialog = guardDialogRef.current;
+    if (!dialog) return;
+    const handleCancel = (e: Event) => e.preventDefault();
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setGuardAlert(null);
+    };
+    dialog.addEventListener('cancel', handleCancel);
+    dialog.addEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
+    };
+  }, []);
+
+  const openReturnedGuardAlert = (
+    action: 'delete' | 'cargo-add' | 'cargo-edit' | 'cargo-delete',
+    target?: Dispatch | null
+  ) => {
+    const venName = target
+      ? vendors.find((v) => v.id === target.vendorId)?.name || '未知廠商'
+      : '';
+    const detail = target
+      ? `${target.date} ${target.startTime}-${target.endTime}｜${venName}｜已回廠時間：${target.returnedToFactoryAt}`
+      : undefined;
+
+    if (action === 'delete') {
+      setGuardAlert({
+        title: '無法刪除此派車單',
+        message:
+          '此派車單已有「已回廠」紀錄，整筆派車單已鎖定，不能被刪除！',
+        detail,
+      });
+    } else if (action === 'cargo-add') {
+      setGuardAlert({
+        title: '無法新增派車單物料',
+        message:
+          '此派車單已有「已回廠」紀錄，派車單內的裝載物料已鎖定，不能再新增物料！',
+        detail,
+      });
+    } else if (action === 'cargo-edit') {
+      setGuardAlert({
+        title: '無法修改派車單物料',
+        message:
+          '此派車單已有「已回廠」紀錄，派車單內的裝載物料已鎖定，不能修改容器或數量！',
+        detail,
+      });
+    } else {
+      setGuardAlert({
+        title: '無法刪除派車單物料',
+        message:
+          '此派車單已有「已回廠」紀錄，派車單內的裝載物料已鎖定，不能刪除既有物料！',
+        detail,
+      });
+    }
+  };
+
+  const requestDeleteDispatch = (d: Dispatch) => {
+    if (d.returnedToFactoryAt) {
+      openReturnedGuardAlert('delete', d);
+      return;
+    }
+    setDeleteTargetId(d.id);
+  };
 
   // Sync native <dialog> open/close state
   useEffect(() => {
@@ -278,6 +371,10 @@ export function DispatchSchedulePage() {
   };
 
   const handleSelectCargoMaterial = (mat: Material) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-add', editingDispatch);
+      return;
+    }
     const isAlreadyPicked =
       cargoMaterialId === mat.id ||
       (!cargoMaterialId && cargoMaterialName === mat.name);
@@ -292,6 +389,10 @@ export function DispatchSchedulePage() {
   };
 
   const handleAddCargoItem = () => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-add', editingDispatch);
+      return;
+    }
     const trimmedName = cargoMaterialName.trim();
     if (!trimmedName) {
       toast.error('請先於上方查詢並點選要裝載的物料');
@@ -320,6 +421,10 @@ export function DispatchSchedulePage() {
   };
 
   const handleUpdateCargoItemQty = (id: string, nextVal: string) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-edit', editingDispatch);
+      return;
+    }
     const parsed = Math.max(1, Math.floor(Number(nextVal) || 1));
     setCargoItems((prev) =>
       prev.map((it) => (it.id === id ? { ...it, containerQty: parsed } : it))
@@ -330,6 +435,10 @@ export function DispatchSchedulePage() {
     id: string,
     nextType: MaterialContainerType
   ) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-edit', editingDispatch);
+      return;
+    }
     setCargoItems((prev) =>
       prev.map((it) =>
         it.id === id ? { ...it, containerType: nextType } : it
@@ -338,6 +447,10 @@ export function DispatchSchedulePage() {
   };
 
   const handleRemoveCargoItem = (id: string) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-delete', editingDispatch);
+      return;
+    }
     setCargoItems((prev) => prev.filter((it) => it.id !== id));
   };
 
@@ -427,22 +540,29 @@ export function DispatchSchedulePage() {
 
     const isNew = !editingId;
     const existing = dispatches.find((d) => d.id === editingId);
+    const isLockedReturned = Boolean(existing?.returnedToFactoryAt);
 
-    const finalCargoItems: CargoItem[] = [...cargoItems];
-    const trimmedDraftName = cargoMaterialName.trim();
-    if (trimmedDraftName) {
-      const parsedDraftQty = Math.max(
-        1,
-        Math.floor(Number(cargoContainerQty) || 1)
-      );
-      finalCargoItems.push({
-        id: createCargoItemId('cargo-draft'),
-        ...(cargoMaterialId ? { materialId: cargoMaterialId } : {}),
-        materialName: trimmedDraftName,
-        containerType: cargoContainerType,
-        containerQty: parsedDraftQty,
-        ...(cargoUnitType ? { unitType: cargoUnitType } : {}),
-      });
+    // 若派車單已回廠，強制完整保留既有物料內容，禁止任何異動
+    const finalCargoItems: CargoItem[] = isLockedReturned
+      ? getDispatchCargoItems(existing!)
+      : [...cargoItems];
+
+    if (!isLockedReturned) {
+      const trimmedDraftName = cargoMaterialName.trim();
+      if (trimmedDraftName) {
+        const parsedDraftQty = Math.max(
+          1,
+          Math.floor(Number(cargoContainerQty) || 1)
+        );
+        finalCargoItems.push({
+          id: createCargoItemId('cargo-draft'),
+          ...(cargoMaterialId ? { materialId: cargoMaterialId } : {}),
+          materialName: trimmedDraftName,
+          containerType: cargoContainerType,
+          containerQty: parsedDraftQty,
+          ...(cargoUnitType ? { unitType: cargoUnitType } : {}),
+        });
+      }
     }
 
     const finalSummary = summarizeCargoItems(finalCargoItems);
@@ -494,6 +614,12 @@ export function DispatchSchedulePage() {
   const handleConfirmDelete = async () => {
     if (!deleteTargetId) return;
     const id = deleteTargetId;
+    const target = dispatches.find((d) => d.id === id);
+    if (target?.returnedToFactoryAt) {
+      setDeleteTargetId(null);
+      openReturnedGuardAlert('delete', target);
+      return;
+    }
     setDeleteTargetId(null);
     await deleteDispatch(id);
     if (editingId === id) closeModal();
@@ -849,8 +975,19 @@ export function DispatchSchedulePage() {
                                 : 'opacity-95 hover:opacity-100'
                             }`}
                           >
-                            <div className="font-mono-num truncate pr-4 text-[11px] font-bold leading-tight">
-                              {d.startTime} - {d.endTime}
+                            <div className="font-mono-num flex items-center gap-1 truncate pr-4 text-[11px] font-bold leading-tight">
+                              <span>
+                                {d.startTime} - {d.endTime}
+                              </span>
+                              {d.returnedToFactoryAt && (
+                                <span
+                                  title={`已回廠 ${d.returnedToFactoryAt}（鎖定不可刪除）`}
+                                  className="inline-flex shrink-0 items-center gap-0.5 rounded bg-lime-400 px-1 py-px text-[8px] font-black text-slate-950"
+                                >
+                                  <Lock className="h-2 w-2" aria-hidden="true" />
+                                  已回廠
+                                </span>
+                              )}
                             </div>
                             <div className="mt-0.5 truncate text-[11px] leading-tight">
                               {drv}{' '}
@@ -893,9 +1030,13 @@ export function DispatchSchedulePage() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setDeleteTargetId(d.id);
+                                requestDeleteDispatch(d);
                               }}
-                              aria-label="刪除此排程"
+                              aria-label={
+                                d.returnedToFactoryAt
+                                  ? '此派車單已回廠不可刪除'
+                                  : '刪除此排程'
+                              }
                               className="absolute top-1 right-1 rounded-full bg-black/30 p-0.5 text-white opacity-100 transition hover:bg-rose-600 md:opacity-0 md:group-hover:opacity-100 cursor-pointer"
                             >
                               <X className="h-3 w-3" />
@@ -1235,24 +1376,54 @@ export function DispatchSchedulePage() {
               </select>
             </div>
 
-            {/* 6. 裝載物料內容選取（可輸入多筆清單並自動統計數量，連動「物料管理」） */}
-            <div className="space-y-3 rounded-2xl border border-lime-300/70 bg-lime-50/40 p-3.5 sm:col-span-2 dark:border-lime-500/30 dark:bg-lime-950/15">
+            {/* 6. 裝載物料內容選取（可輸入多筆清單並自動統計數量，已回廠時鎖定不可新增／修改／刪除） */}
+            <div
+              className={`space-y-3 rounded-2xl border p-3.5 sm:col-span-2 ${
+                isEditingReturned
+                  ? 'border-amber-400/80 bg-amber-50/45 dark:border-amber-500/45 dark:bg-amber-950/20'
+                  : 'border-lime-300/70 bg-lime-50/40 dark:border-lime-500/30 dark:bg-lime-950/15'
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor="disp-cargo-search"
                   className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200"
                 >
-                  <Package className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400" />
+                  {isEditingReturned ? (
+                    <Lock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                  ) : (
+                    <Package className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400" />
+                  )}
                   6. 裝載物料內容（可輸入多筆，連動「物料管理」）
                 </label>
-                <Link
-                  to="/materials"
-                  onClick={closeModal}
-                  className="text-[11px] font-bold text-lime-700 hover:underline dark:text-lime-400"
-                >
-                  管理物料主檔 →
-                </Link>
+                {isEditingReturned ? (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-300">
+                    <Lock className="h-3 w-3" aria-hidden="true" />
+                    已回廠鎖定・物料不可異動
+                  </span>
+                ) : (
+                  <Link
+                    to="/materials"
+                    onClick={closeModal}
+                    className="text-[11px] font-bold text-lime-700 hover:underline dark:text-lime-400"
+                  >
+                    管理物料主檔 →
+                  </Link>
+                )}
               </div>
+
+              {isEditingReturned && editingDispatch?.returnedToFactoryAt && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-200">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    本筆派車單已於{' '}
+                    <strong className="font-mono-num">
+                      {editingDispatch.returnedToFactoryAt}
+                    </strong>{' '}
+                    完成回到廠區，裝載物料內容與整筆派車單已鎖定，不可新增、修改或刪除。
+                  </span>
+                </div>
+              )}
 
               <div className="relative">
                 <Search
@@ -1262,10 +1433,30 @@ export function DispatchSchedulePage() {
                 <input
                   id="disp-cargo-search"
                   type="text"
+                  readOnly={isEditingReturned}
                   value={cargoKeyword}
-                  onChange={(e) => setCargoKeyword(e.target.value)}
-                  placeholder="輸入關鍵字查詢裝載物料名稱、料號或規格..."
-                  className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-8 pl-9 text-xs text-slate-900 outline-none focus:border-lime-500 focus:ring-2 focus:ring-lime-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  onClick={() => {
+                    if (isEditingReturned) {
+                      openReturnedGuardAlert('cargo-add', editingDispatch);
+                    }
+                  }}
+                  onChange={(e) => {
+                    if (isEditingReturned) {
+                      openReturnedGuardAlert('cargo-add', editingDispatch);
+                      return;
+                    }
+                    setCargoKeyword(e.target.value);
+                  }}
+                  placeholder={
+                    isEditingReturned
+                      ? '已回廠鎖定，無法再新增裝載物料'
+                      : '輸入關鍵字查詢裝載物料名稱、料號或規格...'
+                  }
+                  className={`w-full rounded-xl border py-2 pr-8 pl-9 text-xs outline-none ${
+                    isEditingReturned
+                      ? 'cursor-not-allowed border-slate-300 bg-slate-100/80 text-slate-500 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-400'
+                      : 'border-slate-300 bg-white text-slate-900 focus:border-lime-500 focus:ring-2 focus:ring-lime-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white'
+                  }`}
                 />
                 {cargoKeyword && (
                   <button
@@ -1426,13 +1617,35 @@ export function DispatchSchedulePage() {
                           <select
                             aria-label={`${it.materialName} 物料容器`}
                             value={it.containerType}
+                            onMouseDown={(e) => {
+                              if (isEditingReturned) {
+                                e.preventDefault();
+                                openReturnedGuardAlert(
+                                  'cargo-edit',
+                                  editingDispatch
+                                );
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (isEditingReturned) {
+                                e.preventDefault();
+                                openReturnedGuardAlert(
+                                  'cargo-edit',
+                                  editingDispatch
+                                );
+                              }
+                            }}
                             onChange={(e) =>
                               handleUpdateCargoItemContainer(
                                 it.id,
                                 e.target.value as MaterialContainerType
                               )
                             }
-                            className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 outline-none focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                            className={`rounded-md border px-2 py-1 text-[11px] font-bold outline-none ${
+                              isEditingReturned
+                                ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                                : 'border-slate-300 bg-white text-slate-800 focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
+                            }`}
                           >
                             {CONTAINER_OPTIONS.map((opt) => (
                               <option key={opt} value={opt}>
@@ -1445,17 +1658,43 @@ export function DispatchSchedulePage() {
                             aria-label={`${it.materialName} 數量`}
                             min={1}
                             step={1}
+                            readOnly={isEditingReturned}
                             value={it.containerQty}
+                            onClick={() => {
+                              if (isEditingReturned) {
+                                openReturnedGuardAlert(
+                                  'cargo-edit',
+                                  editingDispatch
+                                );
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (isEditingReturned) {
+                                e.preventDefault();
+                                openReturnedGuardAlert(
+                                  'cargo-edit',
+                                  editingDispatch
+                                );
+                              }
+                            }}
                             onChange={(e) =>
                               handleUpdateCargoItemQty(it.id, e.target.value)
                             }
-                            className="font-mono-num w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-[11px] font-bold text-slate-900 outline-none focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                            className={`font-mono-num w-16 rounded-md border px-2 py-1 text-center text-[11px] font-bold outline-none ${
+                              isEditingReturned
+                                ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                                : 'border-slate-300 bg-white text-slate-900 focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white'
+                            }`}
                           />
                           <button
                             type="button"
                             onClick={() => handleRemoveCargoItem(it.id)}
                             aria-label={`移除 ${it.materialName}`}
-                            className="rounded-md p-1 text-rose-500 transition hover:bg-rose-100 dark:hover:bg-rose-500/20 cursor-pointer"
+                            className={`rounded-md p-1 transition cursor-pointer ${
+                              isEditingReturned
+                                ? 'text-slate-400 hover:bg-amber-100 hover:text-amber-700 dark:hover:bg-amber-500/20'
+                                : 'text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-500/20'
+                            }`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1513,14 +1752,26 @@ export function DispatchSchedulePage() {
                 <button
                   type="button"
                   onClick={() => {
+                    if (editingDispatch?.returnedToFactoryAt) {
+                      openReturnedGuardAlert('delete', editingDispatch);
+                      return;
+                    }
                     const idToDel = editingId;
                     closeModal();
                     setDeleteTargetId(idToDel);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                    isEditingReturned
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300'
+                      : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300'
+                  }`}
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  刪除此排程
+                  {isEditingReturned ? (
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {isEditingReturned ? '刪除此排程（已回廠鎖定）' : '刪除此排程'}
                 </button>
               )}
             </div>
@@ -1547,6 +1798,53 @@ export function DispatchSchedulePage() {
             </div>
           </div>
         </form>
+      </dialog>
+
+      {/* 已回廠派車單保護警示畫面（禁止刪除派車單及新增／修改／刪除物料） */}
+      <dialog
+        ref={guardDialogRef}
+        aria-labelledby={guardTitleId}
+        {...({ closedby: 'none' } as Record<string, string>)}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-2xl border border-rose-400/70 bg-white p-0 text-slate-900 shadow-2xl dark:border-rose-500/60 dark:bg-[#0b1426] dark:text-slate-100"
+      >
+        <div
+          className="h-1.5 w-full bg-gradient-to-r from-rose-600 via-amber-500 to-rose-600"
+          aria-hidden="true"
+        />
+        <div className="space-y-4 p-5">
+          <div className="flex items-start gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rose-300 bg-rose-100 text-rose-600 dark:border-rose-500/40 dark:bg-rose-500/20 dark:text-rose-300">
+              <ShieldAlert className="h-6 w-6" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2
+                id={guardTitleId}
+                className="text-base font-extrabold text-rose-700 dark:text-rose-300"
+              >
+                {guardAlert?.title || '操作受限警示'}
+              </h2>
+              <p className="mt-1.5 text-sm leading-relaxed font-semibold text-slate-700 dark:text-slate-200">
+                {guardAlert?.message}
+              </p>
+              {guardAlert?.detail && (
+                <div className="font-mono-num mt-2.5 rounded-xl border border-amber-300/80 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/40 dark:text-amber-200">
+                  {guardAlert.detail}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end border-t border-slate-200 pt-3.5 dark:border-slate-800">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => guardDialogRef.current?.close('')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-rose-700 cursor-pointer"
+            >
+              我知道了
+            </button>
+          </div>
+        </div>
       </dialog>
 
       <ConfirmDialog

@@ -5,10 +5,13 @@ import {
   ArchiveRestore,
   ArrowRight,
   Building2,
+  Calendar,
   CalendarClock,
   Car,
   CheckCircle2,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Edit3,
   ExternalLink,
@@ -68,6 +71,8 @@ const CONTAINER_OPTIONS: MaterialContainerType[] = [
   '紙箱',
   '折疊籠',
 ];
+
+const RETURN_PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100];
 
 type FilterTab = 'pending' | 'dispatched' | 'returned' | 'warehoused' | 'all';
 
@@ -213,6 +218,13 @@ export function OutsourcedReturnsPage() {
     return 'pending';
   });
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterStartDate, setFilterStartDate] = useState('');
+  const [filterEndDate, setFilterEndDate] = useState('');
+  const [filterMaterialName, setFilterMaterialName] = useState('');
+  const [filterReturnDate, setFilterReturnDate] = useState('');
+  const [filterDriverName, setFilterDriverName] = useState('');
+  const [listPage, setListPage] = useState(1);
+  const [listPageSize, setListPageSize] = useState(10);
   const [deleteTarget, setDeleteTarget] = useState<OutsourcedReturn | null>(
     null
   );
@@ -412,8 +424,29 @@ export function OutsourcedReturnsPage() {
     };
   }, [enrichedReturns]);
 
+  const hasActiveListFilters = Boolean(
+    searchQuery.trim() ||
+      filterStartDate ||
+      filterEndDate ||
+      filterMaterialName.trim() ||
+      filterReturnDate ||
+      filterDriverName.trim()
+  );
+
+  const handleResetListFilters = () => {
+    setSearchQuery('');
+    setFilterStartDate('');
+    setFilterEndDate('');
+    setFilterMaterialName('');
+    setFilterReturnDate('');
+    setFilterDriverName('');
+    setListPage(1);
+  };
+
   const filteredReturns = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const matQ = filterMaterialName.trim().toLowerCase();
+    const drvQ = filterDriverName.trim().toLowerCase();
     const statusWeight: Record<OutsourcedReturnStatus, number> = {
       returned: 0,
       pending: 1,
@@ -422,17 +455,70 @@ export function OutsourcedReturnsPage() {
     };
 
     return enrichedReturns
-      .filter(({ item, effectiveStatus }) => {
+      .filter(({ item, linkedDispatch, effectiveStatus }) => {
         if (activeTab !== 'all' && effectiveStatus !== activeTab) {
           return false;
         }
+
+        const createdDate = (item.createdAt || '').slice(0, 10);
+        const dispatchDate =
+          linkedDispatch?.date || item.dispatchedDate || '';
+        const returnedDate = (
+          item.returnedAt ||
+          linkedDispatch?.returnedToFactoryAt ||
+          ''
+        ).slice(0, 10);
+
+        // 1. 日期區間篩選（預設全部）
+        if (filterStartDate || filterEndDate) {
+          const dateCandidates = [
+            returnedDate,
+            dispatchDate,
+            createdDate,
+          ].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+          const matchedRange = dateCandidates.some(
+            (d) =>
+              (!filterStartDate || d >= filterStartDate) &&
+              (!filterEndDate || d <= filterEndDate)
+          );
+          if (!matchedRange) return false;
+        }
+
+        // 2. 回廠日期精準查詢
+        if (filterReturnDate && returnedDate !== filterReturnDate) {
+          return false;
+        }
+
+        const subItems = getOutsourcedReturnItems(item);
+
+        // 3. 物料名稱查詢
+        if (matQ) {
+          const matchedMat =
+            (item.materialName || '').toLowerCase().includes(matQ) ||
+            subItems.some((s) => s.materialName.toLowerCase().includes(matQ));
+          if (!matchedMat) return false;
+        }
+
+        // 4. 司機名稱查詢
+        const drvId =
+          item.returnedByDriverId ||
+          linkedDispatch?.driverId ||
+          item.dispatchedDriverId;
+        const drvName = drvId
+          ? drivers.find((d) => d.id === drvId)?.name || ''
+          : '';
+        if (drvQ && !drvName.toLowerCase().includes(drvQ)) {
+          return false;
+        }
+
+        // 5. 綜合關鍵字搜尋
         if (!q) return true;
         const ven = vendors.find((v) => v.id === item.vendorId);
         const region = getVendorRegionLabel(ven);
-        const subItems = getOutsourcedReturnItems(item);
         const hay = [
           ven?.name || '',
           region,
+          drvName,
           item.materialName,
           item.containerType,
           String(item.containerQty),
@@ -456,10 +542,33 @@ export function OutsourcedReturnsPage() {
         }
         return (b.item.createdAt || '').localeCompare(a.item.createdAt || '');
       });
-  }, [enrichedReturns, activeTab, searchQuery, vendors]);
+  }, [
+    enrichedReturns,
+    activeTab,
+    searchQuery,
+    filterStartDate,
+    filterEndDate,
+    filterMaterialName,
+    filterReturnDate,
+    filterDriverName,
+    vendors,
+    drivers,
+  ]);
+
+  const listTotalPages = Math.max(
+    1,
+    Math.ceil(filteredReturns.length / listPageSize)
+  );
+  const safeListPage = Math.min(listPage, listTotalPages);
+  const listStartIdx = (safeListPage - 1) * listPageSize;
+  const paginatedReturns = useMemo(
+    () => filteredReturns.slice(listStartIdx, listStartIdx + listPageSize),
+    [filteredReturns, listStartIdx, listPageSize]
+  );
 
   const handleTabSwitch = (tab: FilterTab) => {
     setActiveTab(tab);
+    setListPage(1);
     setSelectedWarehouseIds([]);
     if (searchParams.has('tab')) {
       const next = new URLSearchParams(searchParams);
@@ -1365,11 +1474,143 @@ export function OutsourcedReturnsPage() {
             />
             <input
               type="search"
-              placeholder="搜尋廠商、地區、物料、容器或入庫備註..."
+              placeholder="綜合搜尋廠商、地區、容器或備註..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setListPage(1);
+              }}
               className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-3 pl-9 text-xs text-slate-900 outline-none transition focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
+          </div>
+        </div>
+
+        {/* 進階查詢列：日期區間（預設全部）+ 物料名稱 + 回廠日期 + 司機名稱 */}
+        <div className="border-b border-slate-200/90 bg-slate-50/75 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-950/45">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-12 xl:items-end">
+            {/* 日期區間（預設全部） */}
+            <div className="sm:col-span-2 xl:col-span-4">
+              <div className="mb-1 flex items-center justify-between gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                <span className="inline-flex items-center gap-1">
+                  <Calendar className="h-3.5 w-3.5 text-pink-500" aria-hidden="true" />
+                  日期區間
+                </span>
+                <span className="font-mono-num text-[10px] font-semibold text-slate-400">
+                  {!filterStartDate && !filterEndDate ? '預設：全部' : '已套用區間'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  aria-label="篩選起始日期"
+                  value={filterStartDate}
+                  onClick={openNativeDatePicker}
+                  onChange={(e) => {
+                    setFilterStartDate(e.target.value);
+                    setListPage(1);
+                  }}
+                  className="font-mono-num min-w-0 flex-1 cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                <span className="shrink-0 text-xs font-bold text-slate-400">～</span>
+                <input
+                  type="date"
+                  aria-label="篩選結束日期"
+                  value={filterEndDate}
+                  onClick={openNativeDatePicker}
+                  onChange={(e) => {
+                    setFilterEndDate(e.target.value);
+                    setListPage(1);
+                  }}
+                  className="font-mono-num min-w-0 flex-1 cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            {/* 物料名稱查詢 */}
+            <div className="xl:col-span-3">
+              <label
+                htmlFor="filter-outsourced-material"
+                className="mb-1 flex items-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300"
+              >
+                <Package className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400" aria-hidden="true" />
+                物料名稱
+              </label>
+              <input
+                id="filter-outsourced-material"
+                type="search"
+                placeholder="輸入物料名稱查詢..."
+                value={filterMaterialName}
+                onChange={(e) => {
+                  setFilterMaterialName(e.target.value);
+                  setListPage(1);
+                }}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+            </div>
+
+            {/* 回廠日期查詢 */}
+            <div className="xl:col-span-2">
+              <label
+                htmlFor="filter-outsourced-return-date"
+                className="mb-1 flex items-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300"
+              >
+                <Home className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                回廠日期
+              </label>
+              <input
+                id="filter-outsourced-return-date"
+                type="date"
+                value={filterReturnDate}
+                onClick={openNativeDatePicker}
+                onChange={(e) => {
+                  setFilterReturnDate(e.target.value);
+                  setListPage(1);
+                }}
+                className="font-mono-num w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+            </div>
+
+            {/* 司機名稱查詢 */}
+            <div className="xl:col-span-2">
+              <label
+                htmlFor="filter-outsourced-driver"
+                className="mb-1 flex items-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300"
+              >
+                <Users className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                司機名稱
+              </label>
+              <input
+                id="filter-outsourced-driver"
+                type="search"
+                list="outsourced-driver-filter-list"
+                placeholder="輸入或選取司機..."
+                value={filterDriverName}
+                onChange={(e) => {
+                  setFilterDriverName(e.target.value);
+                  setListPage(1);
+                }}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              <datalist id="outsourced-driver-filter-list">
+                {drivers.map((d) => (
+                  <option key={d.id} value={d.name} />
+                ))}
+              </datalist>
+            </div>
+
+            {/* 清除篩選按鈕 */}
+            <div className="flex items-center justify-end xl:col-span-1">
+              <button
+                type="button"
+                disabled={!hasActiveListFilters}
+                onClick={handleResetListFilters}
+                className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                title="重設全部查詢條件"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                重設
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1431,7 +1672,8 @@ export function OutsourcedReturnsPage() {
               </p>
             </div>
           ) : (
-            filteredReturns.map(({ item, linkedDispatch, effectiveStatus }) => {
+            paginatedReturns.map(({ item, linkedDispatch, effectiveStatus }, idx) => {
+              const serialNumber = listStartIdx + idx + 1;
               const ven = vendors.find((v) => v.id === item.vendorId);
               const region = getVendorRegionLabel(ven);
               const drvId =
@@ -1460,6 +1702,11 @@ export function OutsourcedReturnsPage() {
                   }`}
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-3">
+                    {/* 前置序號 */}
+                    <span className="font-mono-num mt-0.5 inline-flex h-6 min-w-[2rem] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 px-1.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                      {String(serialNumber).padStart(2, '0')}
+                    </span>
+
                     {/* 倉管勾選框（僅已回廠待入庫顯示） */}
                     {effectiveStatus === 'returned' && (
                       <button
@@ -1722,6 +1969,62 @@ export function OutsourcedReturnsPage() {
             })
           )}
         </div>
+
+        {/* 分頁控制列（以 10 的倍數下拉選擇每頁筆數） */}
+        {filteredReturns.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-5 py-3 text-xs dark:border-slate-800 dark:bg-slate-950/45">
+            <div className="flex flex-wrap items-center gap-3 text-slate-600 dark:text-slate-300">
+              <span className="font-mono-num font-semibold">
+                共 {filteredReturns.length} 筆 · 顯示第 {listStartIdx + 1}–
+                {Math.min(listStartIdx + listPageSize, filteredReturns.length)} 筆
+              </span>
+              <label className="inline-flex items-center gap-1.5 font-semibold">
+                <span>每頁</span>
+                <select
+                  aria-label="每頁顯示筆數"
+                  value={listPageSize}
+                  onChange={(e) => {
+                    setListPageSize(Number(e.target.value));
+                    setListPage(1);
+                  }}
+                  className="font-mono-num rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                >
+                  {RETURN_PAGE_SIZE_OPTIONS.map((size) => (
+                    <option key={size} value={size}>
+                      {size} 筆
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeListPage <= 1}
+                onClick={() => setListPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                上一頁
+              </button>
+              <span className="font-mono-num px-2 font-bold text-slate-700 dark:text-slate-200">
+                第 {safeListPage} / {listTotalPages} 頁
+              </span>
+              <button
+                type="button"
+                disabled={safeListPage >= listTotalPages}
+                onClick={() =>
+                  setListPage((p) => Math.min(listTotalPages, p + 1))
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                下一頁
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 彈窗 A：點選廠商卡片後跳出登打物料資料 <dialog> */}

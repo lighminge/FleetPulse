@@ -208,16 +208,13 @@ html {
   }
 }
 
-/* 單行溢位懸停跑馬燈（遵循 modern-web-guidance single-line-overflow 規範） */
-@property --truncated {
-  syntax: "<integer>";
-  inherits: false;
-  initial-value: 0;
-}
-
-@keyframes occ-truncated-flag {
-  from, to {
-    --truncated: 1;
+/* 單行溢位懸停無限循環跑馬燈（滑鼠移入後跑完自動無縫重頭繼續跑） */
+@keyframes occ-marquee-loop {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
   }
 }
 
@@ -228,38 +225,45 @@ html {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: occ-truncated-flag linear both;
-  animation-timeline: scroll(self inline);
 }
 
-.occ-marquee.is-truncated {
-  --truncated: 1;
+.occ-marquee-track,
+.occ-marquee-item {
+  display: inline;
+}
+
+.occ-marquee-dup {
+  display: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .occ-mimic-block:is(:hover, :focus-visible) .occ-marquee {
+  .occ-mimic-block:is(:hover, :focus-visible) .occ-marquee.is-truncated {
     text-overflow: clip;
   }
 
-  @container style(--truncated: 1) {
-    .occ-mimic-block:is(:hover, :focus-visible) .occ-marquee > span {
-      display: inline-block;
-      margin-inline-start: 100%;
-      translate: calc(1px - 100%);
-      transition-property: margin-inline-start, translate;
-      transition-duration: calc(max(120, var(--scroll-width, 160)) * 18ms);
-      transition-timing-function: ease-in;
-    }
+  .occ-mimic-block:is(:hover, :focus-visible)
+    .occ-marquee.is-truncated
+    .occ-marquee-track {
+    display: inline-flex;
+    align-items: center;
+    width: max-content;
+    will-change: transform;
+    animation: occ-marquee-loop var(--marquee-duration, 5s) linear infinite;
   }
 
-  /* 瀏覽器不支援 container style queries 時以 ResizeObserver 切換的 .is-truncated 降級 */
-  .occ-mimic-block:is(:hover, :focus-visible) .occ-marquee.is-truncated > span {
-    display: inline-block;
-    margin-inline-start: 100%;
-    translate: calc(1px - 100%);
-    transition-property: margin-inline-start, translate;
-    transition-duration: calc(max(120, var(--scroll-width, 160)) * 18ms);
-    transition-timing-function: ease-in;
+  .occ-mimic-block:is(:hover, :focus-visible)
+    .occ-marquee.is-truncated
+    .occ-marquee-item {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    padding-inline-end: 2.25rem;
+  }
+
+  .occ-mimic-block:is(:hover, :focus-visible)
+    .occ-marquee.is-truncated
+    .occ-marquee-dup {
+    display: inline-flex;
   }
 }
 
