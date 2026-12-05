@@ -120,12 +120,41 @@ export function OutsourcedReturnsPage() {
 
   // 登錄／編輯表單狀態
   const [editingReturnId, setEditingReturnId] = useState<string | null>(null);
+  const [vendorSearchKeyword, setVendorSearchKeyword] = useState('');
   const [vendorId, setVendorId] = useState('');
   const [materialName, setMaterialName] = useState('');
   const [containerType, setContainerType] =
     useState<MaterialContainerType>('鐵桶');
   const [containerQty, setContainerQty] = useState('1');
   const [notes, setNotes] = useState('');
+  const materialInputRef = useRef<HTMLInputElement>(null);
+
+  // 關鍵字篩選廠商卡片
+  const matchedVendors = useMemo(() => {
+    const q = vendorSearchKeyword.trim().toLowerCase();
+    if (!q) return vendors;
+    return vendors.filter((v) => {
+      const region = getVendorRegionLabel(v);
+      const hay = [
+        v.name,
+        region,
+        v.postalCode || '',
+        v.address1 || '',
+        v.nature || '',
+        v.taxId || '',
+        v.contact || '',
+        v.phone1 || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [vendors, vendorSearchKeyword]);
+
+  const selectedEntryVendor = useMemo(
+    () => (vendorId ? vendors.find((v) => v.id === vendorId) : undefined),
+    [vendors, vendorId]
+  );
 
   // 清單篩選
   const [activeTab, setActiveTab] = useState<FilterTab>('pending');
@@ -299,6 +328,7 @@ export function OutsourcedReturnsPage() {
 
   const resetEntryForm = () => {
     setEditingReturnId(null);
+    setVendorSearchKeyword('');
     setVendorId('');
     setMaterialName('');
     setContainerType('鐵桶');
@@ -734,17 +764,24 @@ export function OutsourcedReturnsPage() {
           )}
         </div>
 
-        <form onSubmit={handleSavePendingOnly} className="p-5">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-            {/* 託外完工廠商 */}
-            <div className="md:col-span-4">
-              <div className="mb-1.5 flex items-center justify-between">
-                <label
-                  htmlFor="outsourced-vendor"
-                  className="text-xs font-bold text-slate-700 dark:text-slate-200"
-                >
-                  託外完工廠商 <span className="text-rose-500">*</span>
-                </label>
+        <form onSubmit={handleSavePendingOnly} className="space-y-5 p-5">
+          {/* 步驟 1：關鍵字查詢廠商並以卡片點選 */}
+          <div className="space-y-3 rounded-2xl border border-slate-200/90 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="outsourced-vendor-search"
+                className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                <span className="font-mono-num inline-flex h-5 w-5 items-center justify-center rounded-md bg-teal-600 text-[10px] font-bold text-white">
+                  1
+                </span>
+                關鍵字查詢並點選託外完工廠商{' '}
+                <span className="text-rose-500">*</span>
+              </label>
+              <div className="flex items-center gap-3">
+                <span className="font-mono-num text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  符合 {matchedVendors.length} / {vendors.length} 家廠商
+                </span>
                 <Link
                   to="/vendors"
                   className="text-[11px] font-semibold text-orange-600 hover:underline dark:text-orange-400"
@@ -752,113 +789,238 @@ export function OutsourcedReturnsPage() {
                   管理廠商資料 →
                 </Link>
               </div>
-              <select
-                id="outsourced-vendor"
-                value={vendorId}
-                onChange={(e) => setVendorId(e.target.value)}
-                required
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 shadow-xs outline-none transition focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                <option value="">請選取廠商（來源：廠商管理）</option>
-                {vendors.map((v) => {
+            </div>
+
+            {/* 關鍵字搜尋列 */}
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                id="outsourced-vendor-search"
+                type="text"
+                value={vendorSearchKeyword}
+                onChange={(e) => setVendorSearchKeyword(e.target.value)}
+                placeholder="輸入關鍵字查詢廠商（支援廠商名稱、縣市／鄉鎮區、加工性質、統編或電話）..."
+                className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-9 pl-10 text-sm text-slate-900 shadow-xs outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+              {vendorSearchKeyword && (
+                <button
+                  type="button"
+                  onClick={() => setVendorSearchKeyword('')}
+                  aria-label="清除廠商查詢關鍵字"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            {/* 符合條件的廠商卡片清單 */}
+            {vendors.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-white/80 py-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-400">
+                廠商管理目前尚無資料，請先至「廠商管理」新增廠商。
+              </div>
+            ) : matchedVendors.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-white/80 py-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-400">
+                找不到符合「{vendorSearchKeyword}」的廠商，請調整關鍵字重新查詢。
+              </div>
+            ) : (
+              <div className="grid max-h-60 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3 custom-scrollbar">
+                {matchedVendors.map((v) => {
                   const region = getVendorRegionLabel(v);
+                  const isSelected = vendorId === v.id;
                   return (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                      {region ? `（${region}）` : ''}
-                      {v.nature ? ` · ${v.nature}` : ''}
-                    </option>
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => {
+                        setVendorId(v.id);
+                        setTimeout(() => {
+                          materialInputRef.current?.focus();
+                        }, 30);
+                      }}
+                      className={`group flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition cursor-pointer ${
+                        isSelected
+                          ? 'border-teal-500 bg-teal-50/90 ring-2 ring-teal-500/30 dark:border-teal-400 dark:bg-teal-950/45 dark:ring-teal-400/25'
+                          : 'border-slate-200 bg-white hover:border-teal-400 hover:bg-teal-50/35 dark:border-slate-700/90 dark:bg-slate-900/90 dark:hover:border-teal-500/70 dark:hover:bg-teal-950/20'
+                      }`}
+                    >
+                      <div className="flex w-full items-start justify-between gap-2">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                          <Building2
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isSelected
+                                ? 'text-teal-600 dark:text-teal-400'
+                                : 'text-orange-500'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{v.name}</span>
+                        </span>
+                        {isSelected && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                            <CheckCircle2 className="h-3 w-3" />
+                            已選取
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {region && (
+                          <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
+                            {region}
+                          </span>
+                        )}
+                        {v.nature && (
+                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {v.nature}
+                          </span>
+                        )}
+                      </div>
+
+                      {(v.contact || v.phone1) && (
+                        <div className="font-mono-num truncate w-full text-[11px] text-slate-500 dark:text-slate-400">
+                          {v.contact ? `聯絡人：${v.contact}` : ''}
+                          {v.contact && v.phone1 ? ' · ' : ''}
+                          {v.phone1 || ''}
+                        </div>
+                      )}
+                    </button>
                   );
                 })}
-              </select>
+              </div>
+            )}
+
+            {/* 已選取廠商狀態提示列 */}
+            {selectedEntryVendor ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-300 bg-teal-50/90 px-3.5 py-2 text-xs dark:border-teal-500/40 dark:bg-teal-950/40">
+                <div className="flex flex-wrap items-center gap-2 font-semibold text-teal-900 dark:text-teal-200">
+                  <CheckCircle2 className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                  <span>
+                    已選取廠商：
+                    <strong className="text-sm">{selectedEntryVendor.name}</strong>
+                    {getVendorRegionLabel(selectedEntryVendor) && (
+                      <span className="ml-1 text-sky-700 dark:text-sky-300">
+                        ({getVendorRegionLabel(selectedEntryVendor)})
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVendorId('')}
+                  className="rounded-lg border border-teal-300 bg-white px-2.5 py-1 text-[11px] font-bold text-teal-700 transition hover:bg-teal-100 dark:border-teal-500/40 dark:bg-slate-900 dark:text-teal-300 cursor-pointer"
+                >
+                  清除重選
+                </button>
+              </div>
+            ) : (
+              <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                請點選上方其中一張廠商卡片，即可於下方填寫回廠物料與容器數量。
+              </p>
+            )}
+          </div>
+
+          {/* 步驟 2：登錄回廠物料相關資料 */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span className="font-mono-num inline-flex h-5 w-5 items-center justify-center rounded-md bg-teal-600 text-[10px] font-bold text-white">
+                2
+              </span>
+              填寫回廠物料與容器資料
             </div>
 
-            {/* 物料名稱 */}
-            <div className="md:col-span-4">
-              <label
-                htmlFor="outsourced-material-name"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                物料名稱 <span className="text-rose-500">*</span>
-              </label>
-              <input
-                id="outsourced-material-name"
-                type="text"
-                required
-                placeholder="例如：CNC 鋁合金外殼、電鍍螺絲組"
-                value={materialName}
-                onChange={(e) => setMaterialName(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-xs outline-none transition focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
-            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+              {/* 物料名稱 */}
+              <div className="md:col-span-6">
+                <label
+                  htmlFor="outsourced-material-name"
+                  className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  物料名稱 <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  ref={materialInputRef}
+                  id="outsourced-material-name"
+                  type="text"
+                  required
+                  placeholder="例如：CNC 鋁合金外殼、電鍍螺絲組"
+                  value={materialName}
+                  onChange={(e) => setMaterialName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-xs outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
 
-            {/* 物料容器 */}
-            <div className="md:col-span-2">
-              <label
-                htmlFor="outsourced-container-type"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                物料容器 <span className="text-rose-500">*</span>
-              </label>
-              <select
-                id="outsourced-container-type"
-                value={containerType}
-                onChange={(e) =>
-                  setContainerType(e.target.value as MaterialContainerType)
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 shadow-xs outline-none transition focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                {CONTAINER_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-            </div>
+              {/* 物料容器 */}
+              <div className="md:col-span-3">
+                <label
+                  htmlFor="outsourced-container-type"
+                  className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  物料容器 <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  id="outsourced-container-type"
+                  value={containerType}
+                  onChange={(e) =>
+                    setContainerType(e.target.value as MaterialContainerType)
+                  }
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 shadow-xs outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                >
+                  {CONTAINER_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            {/* 容器數量 */}
-            <div className="md:col-span-2">
-              <label
-                htmlFor="outsourced-container-qty"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                容器數量 <span className="text-rose-500">*</span>
-              </label>
-              <input
-                id="outsourced-container-qty"
-                type="number"
-                min={1}
-                step={1}
-                required
-                value={containerQty}
-                onChange={(e) => setContainerQty(e.target.value)}
-                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900 shadow-xs outline-none transition focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
-            </div>
+              {/* 容器數量 */}
+              <div className="md:col-span-3">
+                <label
+                  htmlFor="outsourced-container-qty"
+                  className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  容器數量 <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  id="outsourced-container-qty"
+                  type="number"
+                  min={1}
+                  step={1}
+                  required
+                  value={containerQty}
+                  onChange={(e) => setContainerQty(e.target.value)}
+                  className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900 shadow-xs outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
 
-            {/* 備註 */}
-            <div className="md:col-span-12">
-              <label
-                htmlFor="outsourced-notes"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                備註（選填）
-              </label>
-              <input
-                id="outsourced-notes"
-                type="text"
-                placeholder="例如：需帶棧板、廠商下午四點前取貨、工單編號等"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs outline-none transition focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
+              {/* 備註 */}
+              <div className="md:col-span-12">
+                <label
+                  htmlFor="outsourced-notes"
+                  className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  備註（選填）
+                </label>
+                <input
+                  id="outsourced-notes"
+                  type="text"
+                  placeholder="例如：需帶棧板、廠商下午四點前取貨、工單編號等"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-xs outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+              </div>
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200/80 pt-4 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200/80 pt-4 dark:border-slate-800">
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-200 dark:hover:bg-rose-500/25 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2.5 text-xs font-bold text-teal-800 transition hover:bg-teal-100 dark:border-teal-500/40 dark:bg-teal-500/15 dark:text-teal-200 dark:hover:bg-teal-500/25 cursor-pointer"
             >
               <Clock className="h-4 w-4" aria-hidden="true" />
               {editingReturnId
@@ -868,7 +1030,7 @@ export function OutsourcedReturnsPage() {
             <button
               type="button"
               onClick={handleSaveAndDispatchNow}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm shadow-rose-500/25 transition hover:bg-rose-700 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm shadow-teal-500/25 transition hover:bg-teal-700 cursor-pointer"
             >
               <Truck className="h-4 w-4" aria-hidden="true" />
               {editingReturnId ? '儲存並安排派車' : '登錄並立即安排派車'}

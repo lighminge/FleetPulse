@@ -40,6 +40,19 @@ export interface MaintenanceItem {
   price: number;
 }
 
+export type MaintenancePresetCategory =
+  | 'purpose'
+  | 'garage'
+  | 'suggestion'
+  | 'partItem';
+
+export interface MaintenancePreset {
+  id: string;
+  category: MaintenancePresetCategory;
+  label: string;
+  defaultPrice?: number;
+}
+
 export interface MaintenanceLog {
   id: string;
   date: string;

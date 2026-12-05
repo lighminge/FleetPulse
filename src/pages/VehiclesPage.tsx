@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowUpRight,
+  BarChart3,
+  BookmarkPlus,
   Car,
   Check,
   ChevronLeft,
@@ -14,6 +17,7 @@ import {
   FileText,
   Filter,
   Gauge,
+  List,
   PenTool,
   Plus,
   Save,
@@ -26,17 +30,26 @@ import {
 import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { MaintenancePresetModal } from '../components/vehicles/MaintenancePresetModal';
+import { PRESET_CATEGORY_META } from '../components/vehicles/maintenancePresetMeta';
+import {
+  FuelLogsChart,
+  MaintenanceLogsChart,
+} from '../components/vehicles/VehicleLogCharts';
 import { getCurrentMonthString } from '../lib/dateUtils';
 import { exportVehicleLogsExcel } from '../lib/excel';
 import type {
   FuelLog,
   MaintenanceItem,
   MaintenanceLog,
+  MaintenancePreset,
+  MaintenancePresetCategory,
   Vehicle,
 } from '../types/fleet';
 
 type VehicleTab = 'reg' | 'fuel' | 'main';
 type StatusFilter = 'all' | 'active' | 'scrapped';
+type LogViewMode = 'table' | 'chart';
 
 const EMPTY_VEHICLE: Omit<Vehicle, 'id' | 'fuelLogs' | 'maintenanceLogs'> = {
   plate: '',
@@ -52,17 +65,30 @@ const EMPTY_VEHICLE: Omit<Vehicle, 'id' | 'fuelLogs' | 'maintenanceLogs'> = {
   notes: '',
 };
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100];
 
 export function VehiclesPage() {
   const vehicles = useFleetStore((s) => s.vehicles);
+  const maintenancePresets = useFleetStore((s) => s.maintenancePresets);
   const saveVehicle = useFleetStore((s) => s.saveVehicle);
   const saveFuelLog = useFleetStore((s) => s.saveFuelLog);
   const deleteFuelLog = useFleetStore((s) => s.deleteFuelLog);
   const saveMaintenanceLog = useFleetStore((s) => s.saveMaintenanceLog);
   const deleteMaintenanceLog = useFleetStore((s) => s.deleteMaintenanceLog);
+  const saveMaintenancePreset = useFleetStore((s) => s.saveMaintenancePreset);
+  const deleteMaintenancePreset = useFleetStore(
+    (s) => s.deleteMaintenancePreset
+  );
 
   const topRef = useRef<HTMLDivElement>(null);
+
+  const openNativeDatePicker = (e: React.MouseEvent<HTMLInputElement>) => {
+    try {
+      e.currentTarget.showPicker?.();
+    } catch {
+      // 靜默略過不支援 showPicker 的環境
+    }
+  };
 
   // 卡片總覽篩選狀態
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -75,15 +101,13 @@ export function VehiclesPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [regForm, setRegForm] = useState({ ...EMPTY_VEHICLE });
 
-  // Fuel tab states
+  // Fuel tab states（年月篩選預設「全部」）
   const [editingFuelId, setEditingFuelId] = useState<string | null>(null);
   const [fuelDate, setFuelDate] = useState('');
   const [fuelMileage, setFuelMileage] = useState('');
   const [fuelLiters, setFuelLiters] = useState('');
   const [fuelCost, setFuelCost] = useState('');
-  const [fuelFilterMonth, setFuelFilterMonth] = useState(() =>
-    getCurrentMonthString()
-  );
+  const [fuelFilterMonth, setFuelFilterMonth] = useState('');
   const [fuelExportStart, setFuelExportStart] = useState(() =>
     getCurrentMonthString()
   );
@@ -91,8 +115,10 @@ export function VehiclesPage() {
     getCurrentMonthString()
   );
   const [fuelPage, setFuelPage] = useState(1);
+  const [fuelPageSize, setFuelPageSize] = useState(10);
+  const [fuelViewMode, setFuelViewMode] = useState<LogViewMode>('table');
 
-  // Maintenance tab states
+  // Maintenance tab states（年月篩選預設「全部」）
   const [editingMainId, setEditingMainId] = useState<string | null>(null);
   const [mainDate, setMainDate] = useState('');
   const [mainPurpose, setMainPurpose] = useState('');
@@ -106,9 +132,7 @@ export function VehiclesPage() {
   const [isEditingSubItem, setIsEditingSubItem] = useState(false);
   const newItemInputRef = useRef<HTMLInputElement>(null);
 
-  const [mainFilterMonth, setMainFilterMonth] = useState(() =>
-    getCurrentMonthString()
-  );
+  const [mainFilterMonth, setMainFilterMonth] = useState('');
   const [mainExportStart, setMainExportStart] = useState(() =>
     getCurrentMonthString()
   );
@@ -116,6 +140,12 @@ export function VehiclesPage() {
     getCurrentMonthString()
   );
   const [mainPage, setMainPage] = useState(1);
+  const [mainPageSize, setMainPageSize] = useState(10);
+  const [mainViewMode, setMainViewMode] = useState<LogViewMode>('table');
+
+  // 保養常用內容獨立管理視窗（null 表示關閉）
+  const [presetModalCategory, setPresetModalCategory] =
+    useState<MaintenancePresetCategory | null>(null);
 
   // Delete confirmation modal
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -178,10 +208,11 @@ export function VehiclesPage() {
     setFuelLiters('');
     setFuelCost('');
     setFuelMileage(String(v.totalMileage ?? ''));
-    setFuelFilterMonth(defaultMonth);
+    setFuelFilterMonth('');
     setFuelExportStart(defaultMonth);
     setFuelExportEnd(defaultMonth);
     setFuelPage(1);
+    setFuelViewMode('table');
 
     setEditingMainId(null);
     setMainDate('');
@@ -194,10 +225,11 @@ export function VehiclesPage() {
     setNewItemName('');
     setNewItemPrice('');
     setIsEditingSubItem(false);
-    setMainFilterMonth(defaultMonth);
+    setMainFilterMonth('');
     setMainExportStart(defaultMonth);
     setMainExportEnd(defaultMonth);
     setMainPage(1);
+    setMainViewMode('table');
 
     topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -286,12 +318,12 @@ export function VehiclesPage() {
 
   const fuelTotalPages = Math.max(
     1,
-    Math.ceil(filteredFuelLogs.length / PAGE_SIZE)
+    Math.ceil(filteredFuelLogs.length / fuelPageSize)
   );
   const safeFuelPage = Math.min(Math.max(1, fuelPage), fuelTotalPages);
   const pagedFuelLogs = filteredFuelLogs.slice(
-    (safeFuelPage - 1) * PAGE_SIZE,
-    safeFuelPage * PAGE_SIZE
+    (safeFuelPage - 1) * fuelPageSize,
+    safeFuelPage * fuelPageSize
   );
 
   const resetFuelForm = () => {
@@ -372,13 +404,73 @@ export function VehiclesPage() {
 
   const mainTotalPages = Math.max(
     1,
-    Math.ceil(filteredMainLogs.length / PAGE_SIZE)
+    Math.ceil(filteredMainLogs.length / mainPageSize)
   );
   const safeMainPage = Math.min(Math.max(1, mainPage), mainTotalPages);
   const pagedMainLogs = filteredMainLogs.slice(
-    (safeMainPage - 1) * PAGE_SIZE,
-    safeMainPage * PAGE_SIZE
+    (safeMainPage - 1) * mainPageSize,
+    safeMainPage * mainPageSize
   );
+
+  // 車籍資料「備註」區塊專用：依日期新到舊列出該車輛所有保養紀錄
+  const vehicleMaintenanceHistory = useMemo(() => {
+    const logs = [...(selectedVehicle?.maintenanceLogs || [])];
+    logs.sort(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+    );
+    return logs;
+  }, [selectedVehicle]);
+
+  // 依類別分開存取四組常用內容，互不影響
+  const presetsByCategory = useMemo(() => {
+    const grouped: Record<MaintenancePresetCategory, MaintenancePreset[]> = {
+      purpose: [],
+      garage: [],
+      suggestion: [],
+      partItem: [],
+    };
+    for (const p of maintenancePresets) {
+      if (p.category in grouped) {
+        grouped[p.category].push(p);
+      }
+    }
+    return grouped;
+  }, [maintenancePresets]);
+
+  const handleApplyMaintenancePreset = (preset: MaintenancePreset) => {
+    if (preset.category === 'purpose') {
+      setMainPurpose(preset.label);
+      toast.success(`已匯入保養目的「${preset.label}」`);
+    } else if (preset.category === 'garage') {
+      setMainGarage(preset.label);
+      toast.success(`已匯入保養車廠「${preset.label}」`);
+    } else if (preset.category === 'suggestion') {
+      setMainSuggestion((prev) => {
+        const trimmed = prev.trim();
+        if (!trimmed) return preset.label;
+        if (trimmed.includes(preset.label)) return prev;
+        return `${trimmed}、${preset.label}`;
+      });
+      toast.success(`已匯入建議事項「${preset.label}」`);
+    } else if (preset.category === 'partItem') {
+      setMainItems((prev) => [
+        ...prev,
+        { name: preset.label, price: Number(preset.defaultPrice) || 0 },
+      ]);
+      setMainChangedParts('是');
+      toast.success(`已匯入更換明細「${preset.label}」`);
+    }
+  };
+
+  // 從「車籍資料」備註的保養紀錄清單點選後，自動跳轉至「保養紀錄」分頁查看該筆內容
+  const handleJumpToMaintenanceLog = (log: MaintenanceLog) => {
+    setActiveTab('main');
+    setMainFilterMonth('');
+    setMainViewMode('table');
+    setMainPage(1);
+    handleEditMain(log);
+    toast.success(`已跳轉至 ${log.date}「${log.purpose}」保養紀錄內容`);
+  };
 
   const currentMainItemsTotal = useMemo(
     () => mainItems.reduce((sum, item) => sum + (Number(item.price) || 0), 0),
@@ -526,7 +618,7 @@ export function VehiclesPage() {
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
               <span className="occ-line-badge h-6 w-8 bg-sky-600 text-[10px] text-white dark:bg-sky-500 dark:text-slate-950">
-                L4
+                L5
               </span>
               <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-500/25 bg-sky-500/10 text-sky-600 dark:text-sky-400">
                 <Car className="h-4 w-4" aria-hidden="true" />
@@ -1036,19 +1128,102 @@ export function VehiclesPage() {
               />
             </div>
 
-            <div className="md:col-span-2">
-              <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                備註
-              </label>
-              <textarea
-                rows={3}
-                disabled={!isEditingReg}
-                value={regForm.notes}
-                onChange={(e) =>
-                  setRegForm((f) => ({ ...f, notes: e.target.value }))
-                }
-                className={inputClass(!isEditingReg)}
-              />
+            <div className="space-y-3 md:col-span-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                  備註
+                </label>
+                <textarea
+                  rows={3}
+                  disabled={!isEditingReg}
+                  value={regForm.notes}
+                  onChange={(e) =>
+                    setRegForm((f) => ({ ...f, notes: e.target.value }))
+                  }
+                  className={inputClass(!isEditingReg)}
+                />
+              </div>
+
+              {/* 車輛保養紀錄清單（自動呈現於備註欄位內，點選即可跳轉至保養紀錄查看內容） */}
+              {!isCreating && vehicleMaintenanceHistory.length > 0 && (
+                <div className="rounded-xl border border-amber-200/90 bg-amber-50/50 p-3.5 dark:border-amber-500/30 dark:bg-amber-950/20">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                      <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>本車保養紀錄清單（點選跳轉查看詳細內容）</span>
+                    </div>
+                    <span className="font-mono-num rounded-md border border-amber-300/80 bg-white px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:border-amber-500/35 dark:bg-slate-900 dark:text-amber-300">
+                      共 {vehicleMaintenanceHistory.length} 筆
+                    </span>
+                  </div>
+                  <div className="max-h-64 space-y-2 overflow-y-auto pr-1 custom-scrollbar">
+                    {vehicleMaintenanceHistory.map((log) => {
+                      const itemNames = (log.items || [])
+                        .map((it) => it.name)
+                        .filter(Boolean);
+                      const itemsPreview =
+                        itemNames.length > 0
+                          ? itemNames.slice(0, 3).join('、') +
+                            (itemNames.length > 3
+                              ? ` 等 ${itemNames.length} 項`
+                              : '')
+                          : '';
+                      return (
+                        <button
+                          key={log.id}
+                          type="button"
+                          onClick={() => handleJumpToMaintenanceLog(log)}
+                          className="group flex w-full flex-col gap-1.5 rounded-xl border border-amber-200/80 bg-white px-3.5 py-2.5 text-left transition hover:border-amber-400 hover:bg-amber-50/70 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-900/90 dark:hover:border-amber-400/60 dark:hover:bg-amber-950/35 cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-amber-300 dark:bg-slate-950 dark:ring-1 dark:ring-amber-500/35">
+                                {log.date}
+                              </span>
+                              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                {log.purpose}
+                              </span>
+                              {log.garage && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  {log.garage}
+                                </span>
+                              )}
+                              {log.preMileage && (
+                                <span className="font-mono-num text-[11px] text-slate-500 dark:text-slate-400">
+                                  {Number(log.preMileage).toLocaleString()} km
+                                </span>
+                              )}
+                            </div>
+                            {(itemsPreview || log.suggestion) && (
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                {itemsPreview && (
+                                  <span>明細：{itemsPreview}</span>
+                                )}
+                                {log.suggestion && (
+                                  <span className="text-amber-700 dark:text-amber-400">
+                                    建議：{log.suggestion}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
+                            <span className="font-mono-num text-xs font-bold text-amber-600 dark:text-amber-400">
+                              {log.totalCost
+                                ? `NT$ ${Number(log.totalCost).toLocaleString()}`
+                                : 'NT$ 0'}
+                            </span>
+                            <span className="inline-flex items-center gap-0.5 rounded-lg border border-amber-300/80 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800 transition group-hover:bg-amber-600 group-hover:text-white dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:group-hover:bg-amber-500 dark:group-hover:text-slate-950">
+                              查看
+                              <ArrowUpRight className="h-3 w-3" />
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1087,13 +1262,14 @@ export function VehiclesPage() {
               <div className="mb-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    日期
+                    日期（點擊選取）
                   </label>
                   <input
                     type="date"
                     value={fuelDate}
+                    onClick={openNativeDatePicker}
                     onChange={(e) => setFuelDate(e.target.value)}
-                    className={`font-mono-num ${inputClass(false)}`}
+                    className={`font-mono-num cursor-pointer ${inputClass(false)}`}
                   />
                 </div>
                 <div>
@@ -1215,9 +1391,9 @@ export function VehiclesPage() {
               </div>
             </div>
 
-            {/* 篩選、統計與分頁 */}
-            <div className="flex flex-col items-stretch justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 lg:flex-row lg:items-center dark:border-slate-800 dark:bg-slate-950/40">
-              <div className="flex items-center gap-2">
+            {/* 篩選、統計、圖表切換與分頁 */}
+            <div className="flex flex-col items-stretch justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 xl:flex-row xl:items-center dark:border-slate-800 dark:bg-slate-950/40">
+              <div className="flex flex-wrap items-center gap-2">
                 <Filter className="h-4 w-4 text-slate-400" aria-hidden="true" />
                 <label
                   htmlFor="v-f-filter-month"
@@ -1225,15 +1401,30 @@ export function VehiclesPage() {
                 >
                   年月篩選：
                 </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFuelFilterMonth('');
+                    setFuelPage(1);
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    fuelFilterMonth === ''
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  全部
+                </button>
                 <input
                   id="v-f-filter-month"
                   type="month"
                   value={fuelFilterMonth}
+                  onClick={openNativeDatePicker}
                   onChange={(e) => {
                     setFuelFilterMonth(e.target.value);
                     setFuelPage(1);
                   }}
-                  className="font-mono-num rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className="font-mono-num cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
                 {fuelFilterMonth && (
                   <button
@@ -1242,7 +1433,7 @@ export function VehiclesPage() {
                       setFuelFilterMonth('');
                       setFuelPage(1);
                     }}
-                    aria-label="清除年月篩選"
+                    aria-label="重設為全部月份"
                     className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -1250,51 +1441,108 @@ export function VehiclesPage() {
                 )}
               </div>
 
-              <div className="flex items-center justify-center gap-4 rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-                <span>
-                  當前篩選共{' '}
-                  <strong className="font-mono-num text-sm text-blue-600 dark:text-sky-400">
-                    {filteredFuelLogs.length}
-                  </strong>{' '}
-                  筆
-                </span>
-                <span className="text-slate-300 dark:text-slate-700">|</span>
-                <span>
-                  總花費{' '}
-                  <strong className="font-mono-num text-sm text-amber-600 dark:text-amber-400">
-                    NT$ {fuelTotalCost.toLocaleString()}
-                  </strong>
-                </span>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                  <span>
+                    {fuelFilterMonth || '全部月份'}共{' '}
+                    <strong className="font-mono-num text-sm text-blue-600 dark:text-sky-400">
+                      {filteredFuelLogs.length}
+                    </strong>{' '}
+                    筆
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span>
+                    總花費{' '}
+                    <strong className="font-mono-num text-sm text-amber-600 dark:text-amber-400">
+                      NT$ {fuelTotalCost.toLocaleString()}
+                    </strong>
+                  </span>
+                </div>
+
+                {/* 清單 / 圖表 切換 */}
+                <div
+                  role="group"
+                  aria-label="加油紀錄顯示模式切換"
+                  className="flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setFuelViewMode('table')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition cursor-pointer ${
+                      fuelViewMode === 'table'
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    <List className="h-3.5 w-3.5" aria-hidden="true" />
+                    清單
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFuelViewMode('chart')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition cursor-pointer ${
+                      fuelViewMode === 'chart'
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                    圖表
+                  </button>
+                </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 text-xs">
-                <button
-                  type="button"
-                  disabled={safeFuelPage <= 1}
-                  onClick={() => setFuelPage((p) => Math.max(1, p - 1))}
-                  aria-label="上一頁"
-                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <span className="font-mono-num min-w-[48px] text-center font-bold text-slate-700 dark:text-slate-200">
-                  {safeFuelPage} / {fuelTotalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={safeFuelPage >= fuelTotalPages}
-                  onClick={() =>
-                    setFuelPage((p) => Math.min(fuelTotalPages, p + 1))
-                  }
-                  aria-label="下一頁"
-                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
+              {fuelViewMode === 'table' && (
+                <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+                  <label className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                    <span>每頁</span>
+                    <select
+                      aria-label="加油紀錄每頁筆數"
+                      value={fuelPageSize}
+                      onChange={(e) => {
+                        setFuelPageSize(Number(e.target.value));
+                        setFuelPage(1);
+                      }}
+                      className="font-mono-num rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white cursor-pointer"
+                    >
+                      {PAGE_SIZE_OPTIONS.map((size) => (
+                        <option key={size} value={size}>
+                          {size} 筆
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={safeFuelPage <= 1}
+                    onClick={() => setFuelPage((p) => Math.max(1, p - 1))}
+                    aria-label="上一頁"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="font-mono-num min-w-[48px] text-center font-bold text-slate-700 dark:text-slate-200">
+                    {safeFuelPage} / {fuelTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeFuelPage >= fuelTotalPages}
+                    onClick={() =>
+                      setFuelPage((p) => Math.min(fuelTotalPages, p + 1))
+                    }
+                    aria-label="下一頁"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* 響應式加油表格 */}
+            {/* 加油紀錄：圖表模式 / 響應式表格模式 */}
+            {fuelViewMode === 'chart' ? (
+              <FuelLogsChart logs={filteredFuelLogs} />
+            ) : (
             <div
               tabIndex={0}
               role="region"
@@ -1335,7 +1583,7 @@ export function VehiclesPage() {
                           data-label="序號"
                           className="font-mono-num px-4 py-3 text-center font-semibold text-slate-400"
                         >
-                          {(safeFuelPage - 1) * PAGE_SIZE + idx + 1}
+                          {(safeFuelPage - 1) * fuelPageSize + idx + 1}
                         </td>
                         <td
                           data-label="加油日期"
@@ -1386,6 +1634,7 @@ export function VehiclesPage() {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         )}
 
@@ -1423,19 +1672,30 @@ export function VehiclesPage() {
               <div className="mb-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    保養日期
+                    保養日期（點擊選取）
                   </label>
                   <input
                     type="date"
                     value={mainDate}
+                    onClick={openNativeDatePicker}
                     onChange={(e) => setMainDate(e.target.value)}
-                    className={`font-mono-num ${inputClass(false)}`}
+                    className={`font-mono-num cursor-pointer ${inputClass(false)}`}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    保養目的
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                      保養目的
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setPresetModalCategory('purpose')}
+                      className="inline-flex items-center gap-0.5 rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300 cursor-pointer"
+                    >
+                      <BookmarkPlus className="h-3 w-3" />
+                      常用管理
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={mainPurpose}
@@ -1443,11 +1703,35 @@ export function VehiclesPage() {
                     placeholder="例：五千定保"
                     className={inputClass(false)}
                   />
+                  {presetsByCategory.purpose.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {presetsByCategory.purpose.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleApplyMaintenancePreset(p)}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition hover:brightness-95 cursor-pointer ${PRESET_CATEGORY_META.purpose.badgeClass}`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    保養車廠
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                      保養車廠
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setPresetModalCategory('garage')}
+                      className="inline-flex items-center gap-0.5 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300 cursor-pointer"
+                    >
+                      <BookmarkPlus className="h-3 w-3" />
+                      常用管理
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={mainGarage}
@@ -1455,6 +1739,20 @@ export function VehiclesPage() {
                     placeholder="車廠名稱"
                     className={inputClass(false)}
                   />
+                  {presetsByCategory.garage.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {presetsByCategory.garage.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleApplyMaintenancePreset(p)}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition hover:brightness-95 cursor-pointer ${PRESET_CATEGORY_META.garage.badgeClass}`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
@@ -1482,9 +1780,19 @@ export function VehiclesPage() {
                   />
                 </div>
                 <div className="sm:col-span-2 lg:col-span-3">
-                  <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    車廠建議事項
-                  </label>
+                  <div className="mb-1 flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                      車廠建議事項
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setPresetModalCategory('suggestion')}
+                      className="inline-flex items-center gap-0.5 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300 cursor-pointer"
+                    >
+                      <BookmarkPlus className="h-3 w-3" />
+                      常用管理
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={mainSuggestion}
@@ -1492,15 +1800,63 @@ export function VehiclesPage() {
                     placeholder="下次注意事項"
                     className={inputClass(false)}
                   />
+                  {presetsByCategory.suggestion.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {presetsByCategory.suggestion.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleApplyMaintenancePreset(p)}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition hover:brightness-95 cursor-pointer ${PRESET_CATEGORY_META.suggestion.badgeClass}`}
+                        >
+                          + {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
               {/* 更換明細與報價動態子清單 */}
               <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-                <div className="mb-3 flex items-center gap-2 text-xs font-bold text-sky-700 dark:text-sky-400">
-                  <ClipboardList className="h-4 w-4" aria-hidden="true" />
-                  更換明細與報價
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-sky-700 dark:text-sky-400">
+                    <ClipboardList className="h-4 w-4" aria-hidden="true" />
+                    更換明細與報價
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPresetModalCategory('partItem')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 cursor-pointer"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    管理「更換明細」常用內容
+                  </button>
                 </div>
+
+                {presetsByCategory.partItem.length > 0 && (
+                  <div className="mb-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-emerald-200/70 bg-emerald-50/40 px-2.5 py-2 dark:border-emerald-500/20 dark:bg-emerald-950/20">
+                    <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+                      常用明細快點匯入：
+                    </span>
+                    {presetsByCategory.partItem.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handleApplyMaintenancePreset(p)}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold transition hover:brightness-95 cursor-pointer ${PRESET_CATEGORY_META.partItem.badgeClass}`}
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>{p.label}</span>
+                        {p.defaultPrice !== undefined && (
+                          <span className="font-mono-num opacity-80">
+                            (${Number(p.defaultPrice).toLocaleString()})
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <div
                   className={`mb-3 flex flex-col gap-2.5 rounded-xl border p-2.5 sm:flex-row sm:items-center transition-colors ${
@@ -1688,9 +2044,9 @@ export function VehiclesPage() {
               </div>
             </div>
 
-            {/* 篩選、統計與分頁 */}
-            <div className="flex flex-col items-stretch justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 lg:flex-row lg:items-center dark:border-slate-800 dark:bg-slate-950/40">
-              <div className="flex items-center gap-2">
+            {/* 篩選、統計、圖表切換與分頁 */}
+            <div className="flex flex-col items-stretch justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 xl:flex-row xl:items-center dark:border-slate-800 dark:bg-slate-950/40">
+              <div className="flex flex-wrap items-center gap-2">
                 <Filter className="h-4 w-4 text-slate-400" aria-hidden="true" />
                 <label
                   htmlFor="v-m-filter-month"
@@ -1698,15 +2054,30 @@ export function VehiclesPage() {
                 >
                   年月篩選：
                 </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMainFilterMonth('');
+                    setMainPage(1);
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    mainFilterMonth === ''
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  全部
+                </button>
                 <input
                   id="v-m-filter-month"
                   type="month"
                   value={mainFilterMonth}
+                  onClick={openNativeDatePicker}
                   onChange={(e) => {
                     setMainFilterMonth(e.target.value);
                     setMainPage(1);
                   }}
-                  className="font-mono-num rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className="font-mono-num cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
                 {mainFilterMonth && (
                   <button
@@ -1715,7 +2086,7 @@ export function VehiclesPage() {
                       setMainFilterMonth('');
                       setMainPage(1);
                     }}
-                    aria-label="清除年月篩選"
+                    aria-label="重設為全部月份"
                     className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -1723,51 +2094,108 @@ export function VehiclesPage() {
                 )}
               </div>
 
-              <div className="flex items-center justify-center gap-4 rounded-lg border border-slate-200 bg-white px-4 py-1.5 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-                <span>
-                  當前篩選共{' '}
-                  <strong className="font-mono-num text-sm text-blue-600 dark:text-sky-400">
-                    {filteredMainLogs.length}
-                  </strong>{' '}
-                  筆
-                </span>
-                <span className="text-slate-300 dark:text-slate-700">|</span>
-                <span>
-                  總花費{' '}
-                  <strong className="font-mono-num text-sm text-amber-600 dark:text-amber-400">
-                    NT$ {mainTotalCostSummary.toLocaleString()}
-                  </strong>
-                </span>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                  <span>
+                    {mainFilterMonth || '全部月份'}共{' '}
+                    <strong className="font-mono-num text-sm text-blue-600 dark:text-sky-400">
+                      {filteredMainLogs.length}
+                    </strong>{' '}
+                    筆
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span>
+                    總花費{' '}
+                    <strong className="font-mono-num text-sm text-amber-600 dark:text-amber-400">
+                      NT$ {mainTotalCostSummary.toLocaleString()}
+                    </strong>
+                  </span>
+                </div>
+
+                {/* 清單 / 圖表 切換 */}
+                <div
+                  role="group"
+                  aria-label="保養紀錄顯示模式切換"
+                  className="flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setMainViewMode('table')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition cursor-pointer ${
+                      mainViewMode === 'table'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    <List className="h-3.5 w-3.5" aria-hidden="true" />
+                    清單
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMainViewMode('chart')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition cursor-pointer ${
+                      mainViewMode === 'chart'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    }`}
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                    圖表
+                  </button>
+                </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 text-xs">
-                <button
-                  type="button"
-                  disabled={safeMainPage <= 1}
-                  onClick={() => setMainPage((p) => Math.max(1, p - 1))}
-                  aria-label="上一頁"
-                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <span className="font-mono-num min-w-[48px] text-center font-bold text-slate-700 dark:text-slate-200">
-                  {safeMainPage} / {mainTotalPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={safeMainPage >= mainTotalPages}
-                  onClick={() =>
-                    setMainPage((p) => Math.min(mainTotalPages, p + 1))
-                  }
-                  aria-label="下一頁"
-                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
+              {mainViewMode === 'table' && (
+                <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+                  <label className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                    <span>每頁</span>
+                    <select
+                      aria-label="保養紀錄每頁筆數"
+                      value={mainPageSize}
+                      onChange={(e) => {
+                        setMainPageSize(Number(e.target.value));
+                        setMainPage(1);
+                      }}
+                      className="font-mono-num rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:border-sky-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white cursor-pointer"
+                    >
+                      {PAGE_SIZE_OPTIONS.map((size) => (
+                        <option key={size} value={size}>
+                          {size} 筆
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={safeMainPage <= 1}
+                    onClick={() => setMainPage((p) => Math.max(1, p - 1))}
+                    aria-label="上一頁"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="font-mono-num min-w-[48px] text-center font-bold text-slate-700 dark:text-slate-200">
+                    {safeMainPage} / {mainTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeMainPage >= mainTotalPages}
+                    onClick={() =>
+                      setMainPage((p) => Math.min(mainTotalPages, p + 1))
+                    }
+                    aria-label="下一頁"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* 響應式保養表格 */}
+            {/* 保養紀錄：圖表模式 / 響應式表格模式 */}
+            {mainViewMode === 'chart' ? (
+              <MaintenanceLogsChart logs={filteredMainLogs} />
+            ) : (
             <div
               tabIndex={0}
               role="region"
@@ -1805,13 +2233,17 @@ export function VehiclesPage() {
                       <tr
                         key={l.id}
                         onClick={() => handleEditMain(l)}
-                        className="group cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                        className={`group cursor-pointer transition ${
+                          editingMainId === l.id
+                            ? 'bg-amber-50/90 ring-1 ring-inset ring-amber-400/70 dark:bg-amber-950/35'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                        }`}
                       >
                         <td
                           data-label="序號"
                           className="font-mono-num px-3 py-3 text-center font-semibold text-slate-400"
                         >
-                          {(safeMainPage - 1) * PAGE_SIZE + idx + 1}
+                          {(safeMainPage - 1) * mainPageSize + idx + 1}
                         </td>
                         <td
                           data-label="日期"
@@ -1904,9 +2336,19 @@ export function VehiclesPage() {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         )}
       </section>
+
+      <MaintenancePresetModal
+        category={presetModalCategory}
+        presets={maintenancePresets}
+        onClose={() => setPresetModalCategory(null)}
+        onApply={handleApplyMaintenancePreset}
+        onSavePreset={saveMaintenancePreset}
+        onDeletePreset={deleteMaintenancePreset}
+      />
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

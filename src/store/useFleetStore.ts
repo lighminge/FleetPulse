@@ -17,6 +17,7 @@ import type {
   DriverLeave,
   FuelLog,
   MaintenanceLog,
+  MaintenancePreset,
   OutsourcedReturn,
   Vehicle,
   Vendor,
@@ -91,12 +92,27 @@ const INITIAL_VEHICLES: Vehicle[] = [
   },
 ];
 
+const INITIAL_MAINTENANCE_PRESETS: MaintenancePreset[] = [
+  { id: 'MP-P1', category: 'purpose', label: '5000公里定期保養' },
+  { id: 'MP-P2', category: 'purpose', label: '10000公里定期保養' },
+  { id: 'MP-P3', category: 'purpose', label: '煞車系統檢修' },
+  { id: 'MP-P4', category: 'purpose', label: '輪胎更換與定位' },
+  { id: 'MP-G1', category: 'garage', label: '原廠服務廠' },
+  { id: 'MP-G2', category: 'garage', label: '特約保養廠' },
+  { id: 'MP-S1', category: 'suggestion', label: '下次保養檢查來令片厚度' },
+  { id: 'MP-S2', category: 'suggestion', label: '下次保養檢查電瓶電壓與胎紋' },
+  { id: 'MP-I1', category: 'partItem', label: '機油更換', defaultPrice: 1800 },
+  { id: 'MP-I2', category: 'partItem', label: '機油濾芯', defaultPrice: 350 },
+  { id: 'MP-I3', category: 'partItem', label: '空氣濾芯', defaultPrice: 550 },
+];
+
 interface CachedPayload {
   vehicles?: Vehicle[];
   drivers?: Driver[];
   vendors?: Vendor[];
   dispatches?: Dispatch[];
   outsourcedReturns?: OutsourcedReturn[];
+  maintenancePresets?: MaintenancePreset[];
 }
 
 function loadLocalCache(): CachedPayload {
@@ -131,6 +147,7 @@ interface FleetState {
   vendors: Vendor[];
   dispatches: Dispatch[];
   outsourcedReturns: OutsourcedReturn[];
+  maintenancePresets: MaintenancePreset[];
   initialized: boolean;
 
   initSync: () => void;
@@ -150,6 +167,8 @@ interface FleetState {
   deleteDispatch: (id: string) => Promise<void>;
   saveOutsourcedReturn: (item: OutsourcedReturn) => Promise<void>;
   deleteOutsourcedReturn: (id: string) => Promise<void>;
+  saveMaintenancePreset: (preset: MaintenancePreset) => Promise<void>;
+  deleteMaintenancePreset: (id: string) => Promise<void>;
   saveFuelLog: (vehicleId: string, log: FuelLog, isNew: boolean) => Promise<void>;
   deleteFuelLog: (vehicleId: string, logId: string) => Promise<void>;
   saveMaintenanceLog: (
@@ -166,13 +185,21 @@ let syncStarted = false;
 
 export const useFleetStore = create<FleetState>((set, get) => {
   const persistCache = () => {
-    const { vehicles, drivers, vendors, dispatches, outsourcedReturns } = get();
+    const {
+      vehicles,
+      drivers,
+      vendors,
+      dispatches,
+      outsourcedReturns,
+      maintenancePresets,
+    } = get();
     saveLocalCache({
       vehicles,
       drivers,
       vendors,
       dispatches,
       outsourcedReturns,
+      maintenancePresets,
     });
   };
 
@@ -291,6 +318,24 @@ export const useFleetStore = create<FleetState>((set, get) => {
       }
     );
     unsubscribers.push(unsubOutsourced);
+
+    // 保養常用內容：優先雲端同步；若規則未開放則維持本機持久化，不影響主系統連線狀態
+    const unsubPresets = onSnapshot(
+      collection(db, 'maintenancePresets'),
+      (snap) => {
+        if (snap.docs.length > 0) {
+          const data = snap.docs.map(
+            (d) => ({ id: d.id, ...d.data() }) as MaintenancePreset
+          );
+          set({ maintenancePresets: data });
+          persistCache();
+        }
+      },
+      (err) => {
+        console.warn('maintenancePresets 雲端監聽改用本機備援:', err);
+      }
+    );
+    unsubscribers.push(unsubPresets);
   };
 
   return {
@@ -301,6 +346,10 @@ export const useFleetStore = create<FleetState>((set, get) => {
     vendors: cached.vendors || [],
     dispatches: cached.dispatches || [],
     outsourcedReturns: cached.outsourcedReturns || [],
+    maintenancePresets:
+      cached.maintenancePresets !== undefined
+        ? cached.maintenancePresets
+        : INITIAL_MAINTENANCE_PRESETS,
     initialized: false,
 
     initSync: () => {
@@ -441,6 +490,43 @@ export const useFleetStore = create<FleetState>((set, get) => {
         await deleteDoc(doc(db, 'outsourcedReturns', id));
       } catch (e) {
         console.warn('outsourcedReturns 雲端刪除僅套用本機:', e);
+      }
+    },
+
+    saveMaintenancePreset: async (preset) => {
+      set((state) => {
+        const idx = state.maintenancePresets.findIndex(
+          (x) => x.id === preset.id
+        );
+        const nextList =
+          idx >= 0
+            ? state.maintenancePresets.map((x, i) => (i === idx ? preset : x))
+            : [...state.maintenancePresets, preset];
+        return { maintenancePresets: nextList };
+      });
+      persistCache();
+
+      if (get().connectionStatus === 'offline') return;
+
+      try {
+        await setDoc(doc(db, 'maintenancePresets', preset.id), preset);
+      } catch (e) {
+        console.warn('maintenancePresets 雲端寫入改存本機:', e);
+      }
+    },
+
+    deleteMaintenancePreset: async (id) => {
+      set((state) => ({
+        maintenancePresets: state.maintenancePresets.filter((x) => x.id !== id),
+      }));
+      persistCache();
+
+      if (get().connectionStatus === 'offline') return;
+
+      try {
+        await deleteDoc(doc(db, 'maintenancePresets', id));
+      } catch (e) {
+        console.warn('maintenancePresets 雲端刪除僅套用本機:', e);
       }
     },
 

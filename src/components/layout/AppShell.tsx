@@ -81,10 +81,10 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '物料回廠',
     subtitle: '登錄託外已完工物料與容器數量，依空檔即時安排回廠派車',
     icon: PackageCheck,
-    badgeBg: 'bg-rose-600 text-white dark:bg-rose-500 dark:text-white',
+    badgeBg: 'bg-teal-600 text-white dark:bg-teal-500 dark:text-slate-950',
     activeRing:
-      'bg-rose-50/90 text-rose-900 ring-1 ring-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200 dark:ring-rose-400/35',
-    barColor: 'bg-rose-500',
+      'bg-teal-50/90 text-teal-900 ring-1 ring-teal-500/30 dark:bg-teal-500/15 dark:text-teal-200 dark:ring-teal-400/35',
+    barColor: 'bg-teal-500',
   },
   {
     to: '/dispatches',
@@ -129,10 +129,10 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '司機',
     subtitle: '部門司機員編制、職務代理人與執照健康管理',
     icon: Users,
-    badgeBg: 'bg-teal-600 text-white dark:bg-teal-500 dark:text-slate-950',
+    badgeBg: 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white',
     activeRing:
-      'bg-teal-50/90 text-teal-900 ring-1 ring-teal-500/30 dark:bg-teal-500/15 dark:text-teal-200 dark:ring-teal-400/35',
-    barColor: 'bg-teal-500',
+      'bg-indigo-50/90 text-indigo-900 ring-1 ring-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200 dark:ring-indigo-400/35',
+    barColor: 'bg-indigo-500',
   },
   {
     to: '/vendors',
@@ -265,14 +265,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         }`}
       >
         {/* Top MRT Multi-Line Accent Strip */}
-        <div className="grid h-1 w-full grid-cols-8 shrink-0" aria-hidden="true">
+        <div className="grid h-1 w-full grid-cols-9 shrink-0" aria-hidden="true">
           <div className="bg-cyan-500" />
           <div className="bg-amber-500" />
           <div className="bg-blue-600" />
-          <div className="bg-rose-500" />
+          <div className="bg-teal-500" />
           <div className="bg-violet-600" />
           <div className="bg-sky-500" />
           <div className="bg-emerald-500" />
+          <div className="bg-indigo-500" />
           <div className="bg-orange-500" />
         </div>
 
@@ -396,41 +397,34 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
 
         {/* Bottom OCC Telemetry Module */}
-        <div className="border-t border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-800/90 dark:bg-[#060c18]">
-          {!collapsed ? (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                {renderSyncBadge(false)}
+        {!collapsed && (
+          <div className="border-t border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-800/90 dark:bg-[#060c18]">
+            <div className="occ-readout grid grid-cols-2 gap-2 rounded-xl px-2.5 py-2 text-[11px]">
+              <div>
+                <span className="block text-[10px] font-semibold text-slate-400">
+                  今日車次
+                </span>
+                <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-cyan-300">
+                  {liveTelemetry.totalToday}
+                  <span className="ml-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    趟
+                  </span>
+                </span>
               </div>
-              <div className="occ-readout grid grid-cols-2 gap-2 rounded-xl px-2.5 py-2 text-[11px]">
-                <div>
-                  <span className="block text-[10px] font-semibold text-slate-400">
-                    今日車次
+              <div className="border-l border-slate-200 pl-2 dark:border-slate-700/80">
+                <span className="block text-[10px] font-semibold text-slate-400">
+                  服役編組
+                </span>
+                <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-emerald-300">
+                  {liveTelemetry.activeVehicles}
+                  <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    /{liveTelemetry.totalVehicles}
                   </span>
-                  <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-cyan-300">
-                    {liveTelemetry.totalToday}
-                    <span className="ml-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                      趟
-                    </span>
-                  </span>
-                </div>
-                <div className="border-l border-slate-200 pl-2 dark:border-slate-700/80">
-                  <span className="block text-[10px] font-semibold text-slate-400">
-                    服役編組
-                  </span>
-                  <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-emerald-300">
-                    {liveTelemetry.activeVehicles}
-                    <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                      /{liveTelemetry.totalVehicles}
-                    </span>
-                  </span>
-                </div>
+                </span>
               </div>
             </div>
-          ) : (
-            <div className="flex justify-center">{renderSyncBadge(true)}</div>
-          )}
-        </div>
+          </div>
+        )}
       </aside>
 
       {/* Main Content Area */}
