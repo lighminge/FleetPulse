@@ -18,6 +18,7 @@ import type {
   FuelLog,
   MaintenanceLog,
   MaintenancePreset,
+  Material,
   OutsourcedReturn,
   Vehicle,
   Vendor,
@@ -106,6 +107,39 @@ const INITIAL_MAINTENANCE_PRESETS: MaintenancePreset[] = [
   { id: 'MP-I3', category: 'partItem', label: '空氣濾芯', defaultPrice: 550 },
 ];
 
+const INITIAL_MATERIALS: Material[] = [
+  {
+    id: 'MAT-001',
+    code: 'M-1001',
+    name: 'CNC 鋁合金外殼',
+    spec: '6061-T6 陽極處理',
+    defaultContainerType: '塑膠箱',
+    unitType: 'PCS',
+    quantity: 500,
+    notes: '標準防撞塑膠箱裝載',
+  },
+  {
+    id: 'MAT-002',
+    code: 'M-1002',
+    name: '不鏽鋼精密軸心',
+    spec: 'SUS304 Ø12mm',
+    defaultContainerType: '鐵桶',
+    unitType: 'KG',
+    quantity: 120.5,
+    notes: '重型防鏽鐵桶裝載',
+  },
+  {
+    id: 'MAT-003',
+    code: 'M-1003',
+    name: '電鍍扣件螺絲組',
+    spec: 'M6 × 25mm',
+    defaultContainerType: '紙箱',
+    unitType: 'PCS',
+    quantity: 2000,
+    notes: '乾燥紙箱分裝',
+  },
+];
+
 interface CachedPayload {
   vehicles?: Vehicle[];
   drivers?: Driver[];
@@ -113,6 +147,7 @@ interface CachedPayload {
   dispatches?: Dispatch[];
   outsourcedReturns?: OutsourcedReturn[];
   maintenancePresets?: MaintenancePreset[];
+  materials?: Material[];
 }
 
 function loadLocalCache(): CachedPayload {
@@ -148,6 +183,7 @@ interface FleetState {
   dispatches: Dispatch[];
   outsourcedReturns: OutsourcedReturn[];
   maintenancePresets: MaintenancePreset[];
+  materials: Material[];
   initialized: boolean;
 
   initSync: () => void;
@@ -179,6 +215,8 @@ interface FleetState {
   revertOutsourcedReturnToReturned: (id: string) => Promise<void>;
   saveMaintenancePreset: (preset: MaintenancePreset) => Promise<void>;
   deleteMaintenancePreset: (id: string) => Promise<void>;
+  saveMaterial: (material: Material) => Promise<void>;
+  deleteMaterial: (id: string) => Promise<void>;
   saveFuelLog: (vehicleId: string, log: FuelLog, isNew: boolean) => Promise<void>;
   deleteFuelLog: (vehicleId: string, logId: string) => Promise<void>;
   saveMaintenanceLog: (
@@ -202,6 +240,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
       dispatches,
       outsourcedReturns,
       maintenancePresets,
+      materials,
     } = get();
     saveLocalCache({
       vehicles,
@@ -210,6 +249,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
       dispatches,
       outsourcedReturns,
       maintenancePresets,
+      materials,
     });
   };
 
@@ -346,6 +386,24 @@ export const useFleetStore = create<FleetState>((set, get) => {
       }
     );
     unsubscribers.push(unsubPresets);
+
+    // 物料管理：優先雲端同步；若規則未開放則維持本機持久化，不影響主系統連線狀態
+    const unsubMaterials = onSnapshot(
+      collection(db, 'materials'),
+      (snap) => {
+        if (snap.docs.length > 0) {
+          const data = snap.docs.map(
+            (d) => ({ id: d.id, ...d.data() }) as Material
+          );
+          set({ materials: data });
+          persistCache();
+        }
+      },
+      (err) => {
+        console.warn('materials 雲端監聽改用本機備援:', err);
+      }
+    );
+    unsubscribers.push(unsubMaterials);
   };
 
   return {
@@ -360,6 +418,8 @@ export const useFleetStore = create<FleetState>((set, get) => {
       cached.maintenancePresets !== undefined
         ? cached.maintenancePresets
         : INITIAL_MAINTENANCE_PRESETS,
+    materials:
+      cached.materials !== undefined ? cached.materials : INITIAL_MATERIALS,
     initialized: false,
 
     initSync: () => {
@@ -642,6 +702,41 @@ export const useFleetStore = create<FleetState>((set, get) => {
       }
     },
 
+    saveMaterial: async (material) => {
+      set((state) => {
+        const idx = state.materials.findIndex((x) => x.id === material.id);
+        const nextList =
+          idx >= 0
+            ? state.materials.map((x, i) => (i === idx ? material : x))
+            : [material, ...state.materials];
+        return { materials: nextList };
+      });
+      persistCache();
+
+      if (get().connectionStatus === 'offline') return;
+
+      try {
+        await setDoc(doc(db, 'materials', material.id), material);
+      } catch (e) {
+        console.warn('materials 雲端寫入改存本機:', e);
+      }
+    },
+
+    deleteMaterial: async (id) => {
+      set((state) => ({
+        materials: state.materials.filter((x) => x.id !== id),
+      }));
+      persistCache();
+
+      if (get().connectionStatus === 'offline') return;
+
+      try {
+        await deleteDoc(doc(db, 'materials', id));
+      } catch (e) {
+        console.warn('materials 雲端刪除僅套用本機:', e);
+      }
+    },
+
     saveFuelLog: async (vehicleId, log, isNew) => {
       const target = get().vehicles.find((v) => v.id === vehicleId);
       if (!target) return;
@@ -678,6 +773,13 @@ export const useFleetStore = create<FleetState>((set, get) => {
       const target = get().vehicles.find((v) => v.id === vehicleId);
       if (!target) return;
 
+      const inputMil = Number(log.preMileage || 0);
+      const currentTotalMil = Number(target.totalMileage || 0);
+      const nextMileage =
+        Number.isFinite(inputMil) && inputMil > currentTotalMil
+          ? inputMil
+          : target.totalMileage;
+
       const existingLogs = target.maintenanceLogs || [];
       const nextMainLogs = isNew
         ? [...existingLogs, log]
@@ -689,6 +791,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
       await upsertToCollection('vehicles', {
         ...target,
+        totalMileage: nextMileage,
         inMaintenance: nextInMaintenance,
         maintenanceLogs: nextMainLogs,
       });

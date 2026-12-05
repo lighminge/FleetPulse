@@ -6,6 +6,7 @@ import { HomePage } from './pages/HomePage';
 import { DailyDispatchPage } from './pages/DailyDispatchPage';
 import { DispatchSchedulePage } from './pages/DispatchSchedulePage';
 import { OutsourcedReturnsPage } from './pages/OutsourcedReturnsPage';
+import { MaterialsPage } from './pages/MaterialsPage';
 import { DispatchManagementPage } from './pages/DispatchManagementPage';
 import { VehiclesPage } from './pages/VehiclesPage';
 import { StatisticsPage } from './pages/StatisticsPage';
@@ -39,6 +40,7 @@ export default function App() {
             path="/outsourced-returns"
             element={<OutsourcedReturnsPage />}
           />
+          <Route path="/materials" element={<MaterialsPage />} />
           <Route path="/dispatches" element={<DispatchManagementPage />} />
           <Route path="/vehicles" element={<VehiclesPage />} />
           <Route path="/statistics" element={<StatisticsPage />} />

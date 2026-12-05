@@ -6,6 +6,7 @@ import {
   BarChart3,
   CalendarClock,
   Car,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -636,6 +637,10 @@ export function HomePage() {
                 已抵達
               </span>
               <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-lime-400" />
+                已完成
+              </span>
+              <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-slate-500" />
                 已結束
               </span>
@@ -823,13 +828,21 @@ export function HomePage() {
 
                           const departedShort = formatShortTime(d.departedAt);
                           const arrivedShort = formatShortTime(d.arrivedAt);
+                          const returnedShort = formatShortTime(
+                            d.returnedToFactoryAt
+                          );
 
                           let blockStyle =
                             'border-slate-500/80 border-l-[3px] border-l-slate-400 bg-slate-900/92 shadow-sm shadow-slate-950/60';
                           let dotStyle = 'bg-slate-400';
                           let statusLabel = '已結束';
 
-                          if (d.arrivedAt) {
+                          if (d.returnedToFactoryAt) {
+                            blockStyle =
+                              'border-lime-400 border-l-[3px] border-l-lime-300 bg-lime-950/92 shadow-sm shadow-lime-500/35 ring-1 ring-lime-400/45';
+                            dotStyle = 'bg-lime-300';
+                            statusLabel = `已完成（回廠 ${returnedShort}）`;
+                          } else if (d.arrivedAt) {
                             blockStyle =
                               'border-cyan-400/85 border-l-[3px] border-l-cyan-300 bg-cyan-950/92 shadow-sm shadow-cyan-500/30';
                             dotStyle = 'bg-cyan-300';
@@ -879,8 +892,10 @@ export function HomePage() {
                               }}
                               className="occ-mimic-block group absolute top-5 bottom-0.5 z-10 overflow-visible hover:z-40 focus-visible:z-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
                             >
-                              {/* 上方浮貼印章列：同一 flex 容器確保發車與抵達永遠保留間距、絕不互相重疊 */}
-                              {(d.departedAt || d.arrivedAt) && (
+                              {/* 上方浮貼印章列：同一 flex 容器確保發車、抵達與已完成永遠保留間距、絕不互相重疊 */}
+                              {(d.departedAt ||
+                                d.arrivedAt ||
+                                d.returnedToFactoryAt) && (
                                 <div
                                   className={`pointer-events-none absolute -top-4.5 z-30 flex items-center gap-1 whitespace-nowrap ${
                                     anchorRight ? 'right-0 justify-end' : 'left-0'
@@ -905,18 +920,33 @@ export function HomePage() {
                                     spreadStamps && <span />
                                   )}
 
-                                  {d.arrivedAt && (
-                                    <span
-                                      aria-label={`抵達時間 ${arrivedShort}`}
-                                      className="font-mono-num inline-flex items-center gap-0.5 rounded border border-emerald-300/90 bg-emerald-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold text-emerald-200 shadow-md shadow-emerald-950/80"
-                                    >
-                                      <MapPinCheck
-                                        className="h-2.5 w-2.5 shrink-0 text-emerald-400"
-                                        aria-hidden="true"
-                                      />
-                                      抵 {arrivedShort}
-                                    </span>
-                                  )}
+                                  <div className="flex items-center gap-1">
+                                    {d.arrivedAt && (
+                                      <span
+                                        aria-label={`抵達時間 ${arrivedShort}`}
+                                        className="font-mono-num inline-flex items-center gap-0.5 rounded border border-emerald-300/90 bg-emerald-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold text-emerald-200 shadow-md shadow-emerald-950/80"
+                                      >
+                                        <MapPinCheck
+                                          className="h-2.5 w-2.5 shrink-0 text-emerald-400"
+                                          aria-hidden="true"
+                                        />
+                                        抵 {arrivedShort}
+                                      </span>
+                                    )}
+
+                                    {d.returnedToFactoryAt && (
+                                      <span
+                                        aria-label={`已完成 回廠時間 ${returnedShort}`}
+                                        className="font-mono-num inline-flex items-center gap-0.5 rounded border border-lime-300 bg-lime-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold text-lime-200 shadow-md shadow-lime-950/80"
+                                      >
+                                        <CheckCircle2
+                                          className="h-2.5 w-2.5 shrink-0 text-lime-400"
+                                          aria-hidden="true"
+                                        />
+                                        已完成
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               )}
 
@@ -1162,9 +1192,12 @@ export function HomePage() {
                           </span>
                         ) : null}
                         {d.returnedToFactoryAt && (
-                          <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                            <Home className="h-3 w-3" aria-hidden="true" />
-                            已回廠 {formatShortTime(d.returnedToFactoryAt)}
+                          <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-lime-500/45 bg-lime-500/15 px-2 py-0.5 text-[11px] font-bold text-lime-800 dark:text-lime-300">
+                            <CheckCircle2
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
+                            已完成（回廠 {formatShortTime(d.returnedToFactoryAt)}）
                           </span>
                         )}
                         {!d.arrivedAt && !d.returnedToFactoryAt && (

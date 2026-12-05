@@ -48,7 +48,9 @@ import type {
   Dispatch,
   Driver,
   DriverLeave,
+  Material,
   MaterialContainerType,
+  MaterialUnitType,
   OutsourcedReturn,
   OutsourcedReturnStatus,
 } from '../types/fleet';
@@ -123,6 +125,7 @@ export function OutsourcedReturnsPage() {
   const drivers = useFleetStore((s) => s.drivers);
   const vehicles = useFleetStore((s) => s.vehicles);
   const dispatches = useFleetStore((s) => s.dispatches);
+  const materials = useFleetStore((s) => s.materials);
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
   const saveOutsourcedReturn = useFleetStore((s) => s.saveOutsourcedReturn);
   const deleteOutsourcedReturn = useFleetStore((s) => s.deleteOutsourcedReturn);
@@ -146,11 +149,33 @@ export function OutsourcedReturnsPage() {
   const [entryModalOpen, setEntryModalOpen] = useState(false);
   const [editingReturnId, setEditingReturnId] = useState<string | null>(null);
   const [entryVendorId, setEntryVendorId] = useState('');
+  const [materialSearchKeyword, setMaterialSearchKeyword] = useState('');
+  const [entryMaterialId, setEntryMaterialId] = useState('');
   const [materialName, setMaterialName] = useState('');
+  const [entryUnitType, setEntryUnitType] = useState<MaterialUnitType | ''>('');
   const [containerType, setContainerType] =
     useState<MaterialContainerType>('鐵桶');
   const [containerQty, setContainerQty] = useState('1');
   const [notes, setNotes] = useState('');
+
+  // 關鍵字篩選「物料管理」裡的物料資料
+  const matchedMaterials = useMemo(() => {
+    const q = materialSearchKeyword.trim().toLowerCase();
+    if (!q) return materials;
+    return materials.filter((m) => {
+      const hay = [
+        m.code || '',
+        m.name,
+        m.spec || '',
+        m.defaultContainerType,
+        m.unitType,
+        m.notes || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [materials, materialSearchKeyword]);
 
   // 清單篩選（支援 URL ?tab=returned 直接開啟倉管入庫佇列）
   const [activeTab, setActiveTab] = useState<FilterTab>(() => {
@@ -416,7 +441,10 @@ export function OutsourcedReturnsPage() {
   const openEntryModalForVendor = (vId: string) => {
     setEditingReturnId(null);
     setEntryVendorId(vId);
+    setMaterialSearchKeyword('');
+    setEntryMaterialId('');
     setMaterialName('');
+    setEntryUnitType('');
     setContainerType('鐵桶');
     setContainerQty('1');
     setNotes('');
@@ -426,11 +454,21 @@ export function OutsourcedReturnsPage() {
   const openEditEntryModal = (item: OutsourcedReturn) => {
     setEditingReturnId(item.id);
     setEntryVendorId(item.vendorId);
+    setMaterialSearchKeyword('');
+    setEntryMaterialId(item.materialId || '');
     setMaterialName(item.materialName);
+    setEntryUnitType(item.unitType || '');
     setContainerType(item.containerType);
     setContainerQty(String(item.containerQty));
     setNotes(item.notes || '');
     setEntryModalOpen(true);
+  };
+
+  const handleSelectMaterial = (mat: Material) => {
+    setEntryMaterialId(mat.id);
+    setMaterialName(mat.name);
+    setEntryUnitType(mat.unitType);
+    setContainerType(mat.defaultContainerType);
   };
 
   const closeEntryModal = () => {
@@ -446,7 +484,7 @@ export function OutsourcedReturnsPage() {
     }
     const trimmedName = materialName.trim();
     if (!trimmedName) {
-      toast.error('請輸入物料名稱');
+      toast.error('請透過關鍵字查詢並點選物料名稱');
       return null;
     }
     const parsedQty = Math.floor(Number(containerQty));
@@ -468,6 +506,8 @@ export function OutsourcedReturnsPage() {
       notes: notes.trim(),
       createdAt: existing ? existing.createdAt : formatClockString(new Date()),
       status: existing?.status || 'pending',
+      ...(entryMaterialId ? { materialId: entryMaterialId } : {}),
+      ...(entryUnitType ? { unitType: entryUnitType } : {}),
     };
 
     if (existing?.dispatchId) {
@@ -1580,23 +1620,134 @@ export function OutsourcedReturnsPage() {
           )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <label
-                htmlFor="modal-material-name"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                物料名稱 <span className="text-rose-500">*</span>
-              </label>
-              <input
-                ref={materialInputRef}
-                id="modal-material-name"
-                type="text"
-                required
-                placeholder="例如：CNC 鋁合金外殼、電鍍螺絲組"
-                value={materialName}
-                onChange={(e) => setMaterialName(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-xs outline-none transition focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              />
+            {/* 連動「物料管理」：關鍵字查詢並點選物料，選取後自動帶入預設物料容器 */}
+            <div className="space-y-2.5 sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="modal-material-search"
+                  className="text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  物料名稱（連動「物料管理」關鍵字查詢點選）{' '}
+                  <span className="text-rose-500">*</span>
+                </label>
+                <Link
+                  to="/materials"
+                  onClick={closeEntryModal}
+                  className="text-[11px] font-bold text-lime-700 hover:underline dark:text-lime-400"
+                >
+                  管理物料主檔 →
+                </Link>
+              </div>
+
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  ref={materialInputRef}
+                  id="modal-material-search"
+                  type="text"
+                  placeholder="輸入關鍵字查詢物料名稱、料號、規格或容器..."
+                  value={materialSearchKeyword}
+                  onChange={(e) => setMaterialSearchKeyword(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-9 pl-10 text-sm text-slate-900 shadow-xs outline-none transition focus:border-lime-500 focus:ring-2 focus:ring-lime-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                />
+                {materialSearchKeyword && (
+                  <button
+                    type="button"
+                    onClick={() => setMaterialSearchKeyword('')}
+                    aria-label="清除物料查詢關鍵字"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* 查詢結果物料清單（點選即帶入名稱與預設容器） */}
+              {materials.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 py-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-950/40 dark:text-slate-400">
+                  「物料管理」尚無資料，請先至左側「物料管理」新增物料。
+                </div>
+              ) : matchedMaterials.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 py-5 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-950/40 dark:text-slate-400">
+                  找不到符合「{materialSearchKeyword}」的物料，請調整關鍵字。
+                </div>
+              ) : (
+                <div className="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 p-2 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950/50 custom-scrollbar">
+                  {matchedMaterials.map((mat) => {
+                    const isPicked =
+                      entryMaterialId === mat.id ||
+                      (!entryMaterialId && materialName === mat.name);
+                    return (
+                      <button
+                        key={mat.id}
+                        type="button"
+                        onClick={() => handleSelectMaterial(mat)}
+                        className={`flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                          isPicked
+                            ? 'border-lime-500 bg-lime-50/90 ring-2 ring-lime-500/25 dark:border-lime-400 dark:bg-lime-950/40'
+                            : 'border-slate-200 bg-white hover:border-lime-400 hover:bg-lime-50/35 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-lime-500/60'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1.5">
+                          <span className="truncate text-xs font-bold text-slate-900 dark:text-white">
+                            {mat.name}
+                          </span>
+                          {isPicked && (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-lime-600 dark:text-lime-400" />
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                          {mat.code && (
+                            <span className="font-mono-num rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {mat.code}
+                            </span>
+                          )}
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-bold ${getContainerBadgeStyle(
+                              mat.defaultContainerType
+                            )}`}
+                          >
+                            {mat.defaultContainerType}
+                          </span>
+                          <span className="font-mono-num rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                            {mat.unitType === 'KG' ? '重量(KG)' : '個數(PCS)'}
+                          </span>
+                        </div>
+                        {mat.spec && (
+                          <span className="w-full truncate text-[10px] text-slate-500 dark:text-slate-400">
+                            {mat.spec}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* 已選取物料確認條 */}
+              {materialName ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lime-400/70 bg-lime-50/80 px-3 py-2 text-xs font-bold text-lime-900 dark:border-lime-500/40 dark:bg-lime-950/35 dark:text-lime-200">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-lime-600 dark:text-lime-400" />
+                    已選取物料：{materialName}
+                    {entryUnitType && (
+                      <span className="font-mono-num rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                        {entryUnitType === 'KG' ? '重量(KG)' : '個數(PCS)'}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[11px] font-semibold text-lime-700 dark:text-lime-300">
+                    已自動帶入容器：{containerType}
+                  </span>
+                </div>
+              ) : (
+                <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  請點選上方其中一項物料，系統將自動帶入該物料的預設容器。
+                </p>
+              )}
             </div>
 
             <div>

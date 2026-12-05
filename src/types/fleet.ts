@@ -62,6 +62,12 @@ export interface MaintenanceLog {
   changedParts?: YesNo | string;
   /** 留廠檢修（勾選後車輛狀態自動變更為「維修中」且禁止派車） */
   stayInGarage?: boolean;
+  /** 是否曾進行留廠檢修（完修取消勾選後保留紀錄） */
+  hadStayInGarage?: boolean;
+  /** 完修出廠日期 (YYYY-MM-DD) */
+  repairCompletedDate?: string;
+  /** 本次留廠檢修總日數 */
+  garageStayDays?: number;
   items: MaintenanceItem[];
   totalCost: number;
   preMileage: number | string;
@@ -122,16 +128,31 @@ export interface Vendor {
 }
 
 export type MaterialContainerType = '鐵桶' | '塑膠箱' | '紙箱';
+export type MaterialUnitType = 'PCS' | 'KG';
 export type OutsourcedReturnStatus =
   | 'pending'
   | 'dispatched'
   | 'returned'
   | 'warehoused';
 
+export interface Material {
+  id: string;
+  code?: string;
+  name: string;
+  spec?: string;
+  defaultContainerType: MaterialContainerType;
+  unitType: MaterialUnitType;
+  quantity: number;
+  notes?: string;
+  updatedAt?: string;
+}
+
 export interface OutsourcedReturn {
   id: string;
   vendorId: string;
+  materialId?: string;
   materialName: string;
+  unitType?: MaterialUnitType;
   containerType: MaterialContainerType;
   containerQty: number;
   notes?: string;

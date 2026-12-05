@@ -36,7 +36,7 @@ import {
   FuelLogsChart,
   MaintenanceLogsChart,
 } from '../components/vehicles/VehicleLogCharts';
-import { getCurrentMonthString } from '../lib/dateUtils';
+import { getCurrentMonthString, getTodayString } from '../lib/dateUtils';
 import { exportVehicleLogsExcel } from '../lib/excel';
 import { isVehicleInMaintenance } from '../lib/vehicleUtils';
 import type {
@@ -67,6 +67,29 @@ const EMPTY_VEHICLE: Omit<Vehicle, 'id' | 'fuelLogs' | 'maintenanceLogs'> = {
 };
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100];
+
+/** 依保養進廠日期與完修出廠日期計算留廠檢修總日數（當日完修計 1 天；若完修早於進廠回傳 -1） */
+function calculateGarageStayDays(
+  startDate?: string,
+  completedDate?: string
+): number | null {
+  if (!startDate || !completedDate) return null;
+  const sParts = startDate.split('-').map(Number);
+  const eParts = completedDate.split('-').map(Number);
+  if (
+    sParts.length !== 3 ||
+    eParts.length !== 3 ||
+    sParts.some(Number.isNaN) ||
+    eParts.some(Number.isNaN)
+  ) {
+    return null;
+  }
+  const sTime = new Date(sParts[0], sParts[1] - 1, sParts[2]).getTime();
+  const eTime = new Date(eParts[0], eParts[1] - 1, eParts[2]).getTime();
+  const diffDays = Math.round((eTime - sTime) / 86400000);
+  if (diffDays < 0) return -1;
+  return Math.max(1, diffDays);
+}
 
 export function VehiclesPage() {
   const vehicles = useFleetStore((s) => s.vehicles);
@@ -125,6 +148,8 @@ export function VehiclesPage() {
   const [mainPurpose, setMainPurpose] = useState('');
   const [mainGarage, setMainGarage] = useState('');
   const [mainStayInGarage, setMainStayInGarage] = useState(false);
+  const [mainHadStayInGarage, setMainHadStayInGarage] = useState(false);
+  const [mainRepairCompletedDate, setMainRepairCompletedDate] = useState('');
   const [mainMileage, setMainMileage] = useState('');
   const [mainSuggestion, setMainSuggestion] = useState('');
   const [mainItems, setMainItems] = useState<MaintenanceItem[]>([]);
@@ -223,6 +248,8 @@ export function VehiclesPage() {
     setMainPurpose('');
     setMainGarage('');
     setMainStayInGarage(false);
+    setMainHadStayInGarage(false);
+    setMainRepairCompletedDate('');
     setMainMileage(String(v.totalMileage ?? ''));
     setMainSuggestion('');
     setMainItems([]);
@@ -481,14 +508,20 @@ export function VehiclesPage() {
     [mainItems]
   );
 
-  const resetMainForm = () => {
+  const resetMainForm = (overrideMileage?: string) => {
     setEditingMainId(null);
     setMainDate('');
     setMainPurpose('');
     setMainGarage('');
     setMainStayInGarage(false);
+    setMainHadStayInGarage(false);
+    setMainRepairCompletedDate('');
     setMainSuggestion('');
-    setMainMileage(String(selectedVehicle?.totalMileage ?? ''));
+    setMainMileage(
+      overrideMileage !== undefined
+        ? overrideMileage
+        : String(selectedVehicle?.totalMileage ?? '')
+    );
     setMainItems([]);
     setNewItemName('');
     setNewItemPrice('');
@@ -529,6 +562,12 @@ export function VehiclesPage() {
     setMainPurpose(log.purpose);
     setMainGarage(log.garage || '');
     setMainStayInGarage(Boolean(log.stayInGarage));
+    setMainHadStayInGarage(
+      Boolean(
+        log.stayInGarage || log.hadStayInGarage || log.repairCompletedDate
+      )
+    );
+    setMainRepairCompletedDate(log.repairCompletedDate || '');
     setMainMileage(String(log.preMileage ?? ''));
     setMainSuggestion(log.suggestion || '');
     setMainItems(Array.isArray(log.items) ? [...log.items] : []);
@@ -537,6 +576,24 @@ export function VehiclesPage() {
     setIsEditingSubItem(false);
     topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  const handleToggleStayInGarage = (checked: boolean) => {
+    setMainStayInGarage(checked);
+    if (checked) {
+      setMainHadStayInGarage(true);
+      setMainRepairCompletedDate('');
+    } else if (mainHadStayInGarage) {
+      setMainRepairCompletedDate((prev) => prev || getTodayString());
+    }
+  };
+
+  const liveGarageStayDays = useMemo(
+    () =>
+      !mainStayInGarage && mainHadStayInGarage
+        ? calculateGarageStayDays(mainDate, mainRepairCompletedDate)
+        : null,
+    [mainStayInGarage, mainHadStayInGarage, mainDate, mainRepairCompletedDate]
+  );
 
   const handleSaveMain = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -547,6 +604,21 @@ export function VehiclesPage() {
     if (!mainDate || !mainPurpose.trim()) {
       toast.error('請填寫日期與目的');
       return;
+    }
+
+    const isCompletingStay = !mainStayInGarage && mainHadStayInGarage;
+    let computedStayDays: number | undefined;
+    if (isCompletingStay) {
+      if (!mainRepairCompletedDate) {
+        toast.error('取消留廠檢修（完修出廠）時，請填寫完修出廠日期');
+        return;
+      }
+      const days = calculateGarageStayDays(mainDate, mainRepairCompletedDate);
+      if (days === null || days < 0) {
+        toast.error('完修出廠日期不可早於保養進廠日期，請重新確認');
+        return;
+      }
+      computedStayDays = days;
     }
 
     const nextItems = [...mainItems];
@@ -563,32 +635,57 @@ export function VehiclesPage() {
       0
     );
 
-    const isNew = !editingMainId;
-    await saveMaintenanceLog(
-      selectedVehicle.id,
-      {
-        id: isNew ? Date.now().toString() : editingMainId,
-        date: mainDate,
-        purpose: mainPurpose.trim(),
-        garage: mainGarage,
-        stayInGarage: mainStayInGarage,
-        changedParts: validItems.length > 0 ? '是' : '否',
-        items: validItems,
-        totalCost,
-        preMileage: mainMileage,
-        suggestion: mainSuggestion,
-      },
-      isNew
-    );
+    const inputMil = Number(mainMileage || 0);
+    const prevTotalMil = Number(selectedVehicle.totalMileage || 0);
+    const updatedTotalMileage =
+      Number.isFinite(inputMil) && inputMil > prevTotalMil;
 
-    toast.success(
-      mainStayInGarage
-        ? `${isNew ? '保養單已新增' : '保養單已修改'}，車輛狀態已變更為「維修中」（暫停派車）`
-        : isNew
-          ? '保養單紀錄已新增'
-          : '保養單修改成功'
+    const isNew = !editingMainId;
+    const logPayload: MaintenanceLog = {
+      id: isNew ? Date.now().toString() : editingMainId,
+      date: mainDate,
+      purpose: mainPurpose.trim(),
+      garage: mainGarage,
+      stayInGarage: mainStayInGarage,
+      hadStayInGarage: mainStayInGarage || mainHadStayInGarage,
+      changedParts: validItems.length > 0 ? '是' : '否',
+      items: validItems,
+      totalCost,
+      preMileage: mainMileage,
+      suggestion: mainSuggestion,
+      ...(isCompletingStay && mainRepairCompletedDate
+        ? {
+            repairCompletedDate: mainRepairCompletedDate,
+            garageStayDays: computedStayDays,
+          }
+        : {}),
+    };
+
+    await saveMaintenanceLog(selectedVehicle.id, logPayload, isNew);
+
+    const milSuffix = updatedTotalMileage
+      ? `（總里程已自動更新為 ${inputMil.toLocaleString()} km）`
+      : '';
+
+    if (mainStayInGarage) {
+      toast.success(
+        `${isNew ? '保養單已新增' : '保養單已修改'}，車輛狀態已變更為「維修中」（暫停派車）${milSuffix}`
+      );
+    } else if (isCompletingStay && computedStayDays !== undefined) {
+      toast.success(
+        `已紀錄完修出廠（${mainRepairCompletedDate}，共留廠 ${computedStayDays} 天），車輛已恢復正常派車${milSuffix}`
+      );
+    } else {
+      toast.success(
+        `${isNew ? '保養單紀錄已新增' : '保養單修改成功'}${milSuffix}`
+      );
+    }
+
+    resetMainForm(
+      String(
+        Math.max(inputMil, prevTotalMil) || selectedVehicle.totalMileage || ''
+      )
     );
-    resetMainForm();
   };
 
   const handleExport = async (type: 'fuel' | 'main') => {
@@ -628,8 +725,8 @@ export function VehiclesPage() {
           <div className="absolute inset-x-0 top-0 h-1 bg-sky-500" aria-hidden="true" />
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <span className="occ-line-badge h-6 w-8 bg-sky-600 text-[10px] text-white dark:bg-sky-500 dark:text-slate-950">
-                L5
+              <span className="occ-line-badge h-6 w-8 bg-amber-800 text-[10px] text-white dark:bg-amber-700 dark:text-white">
+                L6
               </span>
               <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-500/25 bg-sky-500/10 text-sky-600 dark:text-sky-400">
                 <Car className="h-4 w-4" aria-hidden="true" />
@@ -1229,6 +1326,16 @@ export function VehiclesPage() {
                                   {Number(log.preMileage).toLocaleString()} km
                                 </span>
                               )}
+                              {log.stayInGarage ? (
+                                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                  維修中（留廠）
+                                </span>
+                              ) : log.repairCompletedDate ? (
+                                <span className="font-mono-num rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                  完修 {log.repairCompletedDate}（留廠{' '}
+                                  {log.garageStayDays ?? 1} 天）
+                                </span>
+                              ) : null}
                             </div>
                             {(itemsPreview || log.suggestion) && (
                               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1804,7 +1911,9 @@ export function VehiclesPage() {
                     <input
                       type="checkbox"
                       checked={mainStayInGarage}
-                      onChange={(e) => setMainStayInGarage(e.target.checked)}
+                      onChange={(e) =>
+                        handleToggleStayInGarage(e.target.checked)
+                      }
                       className="h-4 w-4 rounded border-slate-300 accent-amber-600 cursor-pointer"
                     />
                     <span>留廠檢修</span>
@@ -1812,12 +1921,65 @@ export function VehiclesPage() {
                   <p className="mt-1 text-[11px] font-medium text-amber-700 dark:text-amber-400">
                     {mainStayInGarage
                       ? '勾選後車輛將改為「維修中」並鎖定不可派車'
-                      : '完修出廠後取消勾選即可恢復正常派車'}
+                      : mainHadStayInGarage
+                        ? '已取消留廠，請確認下方完修出廠日期'
+                        : '完修出廠後取消勾選將自動記錄完修日期與留廠天數'}
                   </p>
                 </div>
+
+                {/* 取消留廠檢修（完修出廠）時顯示完修日期與自動計算留廠總日數 */}
+                {!mainStayInGarage && mainHadStayInGarage && (
+                  <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-emerald-400/70 bg-emerald-50/70 p-3.5 dark:border-emerald-500/40 dark:bg-emerald-950/25">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                      <div className="flex-1 sm:max-w-xs">
+                        <label
+                          htmlFor="main-repair-completed-date"
+                          className="mb-1 block text-xs font-bold text-emerald-900 dark:text-emerald-200"
+                        >
+                          完修出廠日期（點擊選取）{' '}
+                          <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          id="main-repair-completed-date"
+                          type="date"
+                          required
+                          value={mainRepairCompletedDate}
+                          onClick={openNativeDatePicker}
+                          onChange={(e) =>
+                            setMainRepairCompletedDate(e.target.value)
+                          }
+                          className={`font-mono-num cursor-pointer ${inputClass(false)}`}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {liveGarageStayDays === -1 ? (
+                          <span className="rounded-lg border border-rose-400 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-300">
+                            完修日期不可早於保養進廠日期（{mainDate}）
+                          </span>
+                        ) : liveGarageStayDays !== null ? (
+                          <span className="font-mono-num inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/70 bg-white px-3.5 py-2 text-xs font-bold text-emerald-800 shadow-2xs dark:border-emerald-500/40 dark:bg-slate-900 dark:text-emerald-300">
+                            <span>
+                              本次留廠檢修總日數（{mainDate} ～{' '}
+                              {mainRepairCompletedDate}）：
+                            </span>
+                            <strong className="text-base text-emerald-600 dark:text-emerald-400">
+                              共 {liveGarageStayDays} 天
+                            </strong>
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                            請填寫保養日期與完修出廠日期以自動計算留廠總日數
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-400">
-                    保養時里程
+                    保養時里程（大於總里程將自動更新）
                   </label>
                   <input
                     type="number"
@@ -2027,7 +2189,7 @@ export function VehiclesPage() {
                 {editingMainId && (
                   <button
                     type="button"
-                    onClick={resetMainForm}
+                    onClick={() => resetMainForm()}
                     className="rounded-xl border border-slate-300 bg-white px-5 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
                   >
                     取消
@@ -2312,15 +2474,24 @@ export function VehiclesPage() {
                           {l.garage || '-'}
                         </td>
                         <td data-label="留廠檢修" className="px-3 py-3 text-center">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold ${
-                              l.stayInGarage
-                                ? 'border border-amber-400/70 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300'
-                                : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-                            }`}
-                          >
-                            {l.stayInGarage ? '維修中' : '否'}
-                          </span>
+                          {l.stayInGarage ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/70 bg-amber-50 px-2 py-0.5 text-xs font-bold text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
+                              維修中
+                            </span>
+                          ) : l.repairCompletedDate ? (
+                            <div className="inline-flex flex-col items-center gap-0.5">
+                              <span className="font-mono-num rounded-md border border-emerald-400/60 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                完修 {l.repairCompletedDate}
+                              </span>
+                              <span className="font-mono-num text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                留廠 {l.garageStayDays ?? 1} 天
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                              否
+                            </span>
+                          )}
                         </td>
                         <td
                           data-label="內容明細"

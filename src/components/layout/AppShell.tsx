@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   BarChart3,
+  Boxes,
   Building2,
   CalendarClock,
   Car,
@@ -88,8 +89,20 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-pink-500',
   },
   {
-    to: '/dispatches',
+    to: '/materials',
     lineCode: 'L4',
+    label: '物料管理',
+    shortLabel: '物料',
+    subtitle: '物料主檔維護、PCS／KG 雙計量管理、預設容器與庫存查詢',
+    icon: Boxes,
+    badgeBg: 'bg-lime-600 text-white dark:bg-lime-500 dark:text-slate-950',
+    activeRing:
+      'bg-lime-50/90 text-lime-950 ring-1 ring-lime-500/35 dark:bg-lime-500/15 dark:text-lime-200 dark:ring-lime-400/35',
+    barColor: 'bg-lime-500',
+  },
+  {
+    to: '/dispatches',
+    lineCode: 'L5',
     label: '派車單管理',
     shortLabel: '管理',
     subtitle: '全域派車紀錄查詢、日期區間篩選與抵達時間校時',
@@ -101,7 +114,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/vehicles',
-    lineCode: 'L5',
+    lineCode: 'L6',
     label: '車輛資料',
     shortLabel: '車輛',
     subtitle: '車隊編組檔案、留廠維修管制、加油與保養紀錄管理',
@@ -113,19 +126,19 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/statistics',
-    lineCode: 'L6',
+    lineCode: 'L7',
     label: '統計作業',
     shortLabel: '統計',
     subtitle: '油料能耗、維保項目與沿線站點廠商多維度營運分析',
     icon: BarChart3,
-    badgeBg: 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950',
+    badgeBg: 'bg-emerald-700 text-white dark:bg-emerald-600 dark:text-white',
     activeRing:
-      'bg-emerald-50/90 text-emerald-900 ring-1 ring-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200 dark:ring-emerald-400/35',
-    barColor: 'bg-emerald-500',
+      'bg-emerald-50/90 text-emerald-900 ring-1 ring-emerald-600/30 dark:bg-emerald-600/15 dark:text-emerald-200 dark:ring-emerald-400/35',
+    barColor: 'bg-emerald-600',
   },
   {
     to: '/drivers',
-    lineCode: 'L7',
+    lineCode: 'L8',
     label: '司機人事',
     shortLabel: '司機',
     subtitle: '部門司機員編制、請假行事曆與執照健康管理',
@@ -137,7 +150,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/vendors',
-    lineCode: 'L8',
+    lineCode: 'L9',
     label: '廠商管理',
     shortLabel: '廠商',
     subtitle: '沿線站點配合廠商窗口、統編與郵遞區號地址建檔',
@@ -269,14 +282,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         }`}
       >
         {/* Top MRT Multi-Line Accent Strip */}
-        <div className="grid h-1 w-full grid-cols-9 shrink-0" aria-hidden="true">
+        <div className="grid h-1 w-full grid-cols-10 shrink-0" aria-hidden="true">
           <div className="bg-cyan-500" />
           <div className="bg-yellow-500" />
           <div className="bg-blue-600" />
           <div className="bg-pink-600" />
+          <div className="bg-lime-500" />
           <div className="bg-violet-600" />
           <div className="bg-amber-800" />
-          <div className="bg-emerald-500" />
+          <div className="bg-emerald-700" />
           <div className="bg-slate-600" />
           <div className="bg-orange-500" />
         </div>
@@ -402,36 +416,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
-
-        {/* Bottom OCC Telemetry Module */}
-        {!collapsed && (
-          <div className="border-t border-slate-200/90 bg-slate-50/70 p-3 dark:border-slate-800/90 dark:bg-[#060c18]">
-            <div className="occ-readout grid grid-cols-2 gap-2 rounded-xl px-2.5 py-2 text-[11px]">
-              <div>
-                <span className="block text-[10px] font-semibold text-slate-400">
-                  今日車次
-                </span>
-                <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-cyan-300">
-                  {liveTelemetry.totalToday}
-                  <span className="ml-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                    趟
-                  </span>
-                </span>
-              </div>
-              <div className="border-l border-slate-200 pl-2 dark:border-slate-700/80">
-                <span className="block text-[10px] font-semibold text-slate-400">
-                  服役編組
-                </span>
-                <span className="font-mono-num text-sm font-bold text-slate-900 dark:text-emerald-300">
-                  {liveTelemetry.activeVehicles}
-                  <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                    /{liveTelemetry.totalVehicles}
-                  </span>
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
       </aside>
 
       {/* Main Content Area */}
