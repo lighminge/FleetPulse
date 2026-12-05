@@ -725,8 +725,11 @@ export function DailyDispatchPage() {
                             {ven?.name || '未知'}
                           </span>
                           {d.materialSummary && (
-                            <span className="mt-1 inline-flex items-center rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-300 print:border-black print:bg-transparent print:text-black">
-                              託外回廠：{d.materialSummary}
+                            <span className="mt-1 inline-flex items-center rounded-md border border-pink-300 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300 print:border-black print:bg-transparent print:text-black">
+                              {d.outsourcedReturnId
+                                ? '託外回廠：'
+                                : '裝載物料：'}
+                              {d.materialSummary}
                             </span>
                           )}
                           <span className="hidden text-xs font-medium print:mt-0.5 print:block">

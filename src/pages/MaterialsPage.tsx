@@ -24,7 +24,12 @@ import type {
   MaterialUnitType,
 } from '../types/fleet';
 
-const CONTAINER_OPTIONS: MaterialContainerType[] = ['鐵桶', '塑膠箱', '紙箱'];
+const CONTAINER_OPTIONS: MaterialContainerType[] = [
+  '鐵桶',
+  '塑膠箱',
+  '紙箱',
+  '折疊籠',
+];
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100];
 
 function getContainerBadgeClass(type: MaterialContainerType): string {
@@ -33,6 +38,9 @@ function getContainerBadgeClass(type: MaterialContainerType): string {
   }
   if (type === '塑膠箱') {
     return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
+  }
+  if (type === '折疊籠') {
+    return 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300';
   }
   return 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300';
 }
@@ -143,6 +151,7 @@ export function MaterialsPage() {
       鐵桶: 0,
       塑膠箱: 0,
       紙箱: 0,
+      折疊籠: 0,
     };
 
     for (const m of filteredMaterials) {

@@ -127,7 +127,7 @@ export interface Vendor {
   notes: string;
 }
 
-export type MaterialContainerType = '鐵桶' | '塑膠箱' | '紙箱';
+export type MaterialContainerType = '鐵桶' | '塑膠箱' | '紙箱' | '折疊籠';
 export type MaterialUnitType = 'PCS' | 'KG';
 export type OutsourcedReturnStatus =
   | 'pending'
@@ -188,6 +188,10 @@ export interface Dispatch {
   returnedToFactoryAt?: string;
   outsourcedReturnId?: string;
   materialSummary?: string;
+  cargoMaterialId?: string;
+  cargoMaterialName?: string;
+  cargoContainerType?: MaterialContainerType;
+  cargoContainerQty?: number;
 }
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline';

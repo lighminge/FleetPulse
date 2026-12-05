@@ -55,7 +55,12 @@ import type {
   OutsourcedReturnStatus,
 } from '../types/fleet';
 
-const CONTAINER_OPTIONS: MaterialContainerType[] = ['鐵桶', '塑膠箱', '紙箱'];
+const CONTAINER_OPTIONS: MaterialContainerType[] = [
+  '鐵桶',
+  '塑膠箱',
+  '紙箱',
+  '折疊籠',
+];
 
 type FilterTab = 'pending' | 'dispatched' | 'returned' | 'warehoused' | 'all';
 
@@ -89,6 +94,9 @@ function getContainerBadgeStyle(type: MaterialContainerType): string {
   }
   if (type === '塑膠箱') {
     return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
+  }
+  if (type === '折疊籠') {
+    return 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300';
   }
   return 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300';
 }
@@ -361,6 +369,7 @@ export function OutsourcedReturnsPage() {
       鐵桶: 0,
       塑膠箱: 0,
       紙箱: 0,
+      折疊籠: 0,
     };
 
     for (const { item, effectiveStatus } of enrichedReturns) {
@@ -464,7 +473,20 @@ export function OutsourcedReturnsPage() {
     setEntryModalOpen(true);
   };
 
+  const handleClearSelectedMaterial = () => {
+    setEntryMaterialId('');
+    setMaterialName('');
+    setEntryUnitType('');
+  };
+
   const handleSelectMaterial = (mat: Material) => {
+    const isAlreadyPicked =
+      entryMaterialId === mat.id ||
+      (!entryMaterialId && materialName === mat.name);
+    if (isAlreadyPicked) {
+      handleClearSelectedMaterial();
+      return;
+    }
     setEntryMaterialId(mat.id);
     setMaterialName(mat.name);
     setEntryUnitType(mat.unitType);
@@ -1727,25 +1749,33 @@ export function OutsourcedReturnsPage() {
                 </div>
               )}
 
-              {/* 已選取物料確認條 */}
+              {/* 已選取物料確認條（附取消選取按鈕） */}
               {materialName ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lime-400/70 bg-lime-50/80 px-3 py-2 text-xs font-bold text-lime-900 dark:border-lime-500/40 dark:bg-lime-950/35 dark:text-lime-200">
-                  <span className="inline-flex items-center gap-1.5">
-                    <CheckCircle2 className="h-4 w-4 text-lime-600 dark:text-lime-400" />
-                    已選取物料：{materialName}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-lime-600 dark:text-lime-400" />
+                    <span>已選取物料：{materialName}</span>
                     {entryUnitType && (
                       <span className="font-mono-num rounded bg-white/80 px-1.5 py-0.5 text-[10px] text-slate-700 dark:bg-slate-900 dark:text-slate-200">
                         {entryUnitType === 'KG' ? '重量(KG)' : '個數(PCS)'}
                       </span>
                     )}
-                  </span>
-                  <span className="text-[11px] font-semibold text-lime-700 dark:text-lime-300">
-                    已自動帶入容器：{containerType}
-                  </span>
+                    <span className="text-[11px] font-semibold text-lime-700 dark:text-lime-300">
+                      · 容器：{containerType}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearSelectedMaterial}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                    取消選取
+                  </button>
                 </div>
               ) : (
                 <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                  請點選上方其中一項物料，系統將自動帶入該物料的預設容器。
+                  請點選上方其中一項物料（再次點選已選卡片或按「取消選取」可取消），系統將自動帶入預設容器。
                 </p>
               )}
             </div>

@@ -1,14 +1,17 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   CalendarClock,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Edit2,
   Filter,
+  Package,
   Plus,
+  Search,
   Trash2,
   UserX,
   X,
@@ -35,9 +38,21 @@ import {
   isVehicleDispatchable,
   isVehicleInMaintenance,
 } from '../lib/vehicleUtils';
-import type { Dispatch, Driver, DriverLeave } from '../types/fleet';
+import type {
+  Dispatch,
+  Driver,
+  DriverLeave,
+  Material,
+  MaterialContainerType,
+} from '../types/fleet';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+const CONTAINER_OPTIONS: MaterialContainerType[] = [
+  '鐵桶',
+  '塑膠箱',
+  '紙箱',
+  '折疊籠',
+];
 
 function getDriverLeavesOnDate(driver: Driver, targetDate: string): DriverLeave[] {
   if (!targetDate) return [];
@@ -65,6 +80,7 @@ export function DispatchSchedulePage() {
   const drivers = useFleetStore((s) => s.drivers);
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
+  const materials = useFleetStore((s) => s.materials);
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
   const deleteDispatch = useFleetStore((s) => s.deleteDispatch);
 
@@ -80,6 +96,32 @@ export function DispatchSchedulePage() {
   const [date, setDate] = useState(() => getTodayString());
   const [startHour, setStartHour] = useState('09');
   const [endHour, setEndHour] = useState('10');
+
+  // 裝載物料選取狀態（連動「物料管理」）
+  const [cargoKeyword, setCargoKeyword] = useState('');
+  const [cargoMaterialId, setCargoMaterialId] = useState('');
+  const [cargoMaterialName, setCargoMaterialName] = useState('');
+  const [cargoContainerType, setCargoContainerType] =
+    useState<MaterialContainerType>('塑膠箱');
+  const [cargoContainerQty, setCargoContainerQty] = useState('1');
+
+  const matchedMaterials = useMemo(() => {
+    const q = cargoKeyword.trim().toLowerCase();
+    if (!q) return materials;
+    return materials.filter((m) =>
+      [
+        m.code || '',
+        m.name,
+        m.spec || '',
+        m.defaultContainerType,
+        m.unitType,
+        m.notes || '',
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [materials, cargoKeyword]);
 
   const [searchParams] = useSearchParams();
   const [currentMonth, setCurrentMonth] = useState(() => {
@@ -185,6 +227,11 @@ export function DispatchSchedulePage() {
     setVendorId(vendors[0]?.id || '');
     setStartHour('09');
     setEndHour('10');
+    setCargoKeyword('');
+    setCargoMaterialId('');
+    setCargoMaterialName('');
+    setCargoContainerType('塑膠箱');
+    setCargoContainerQty('1');
     setModalOpen(true);
   };
 
@@ -197,7 +244,46 @@ export function DispatchSchedulePage() {
     setStartHour((d.startTime || '09:00').split(':')[0]);
     setEndHour((d.endTime || '10:00').split(':')[0]);
     setVendorId(d.vendorId);
+    setCargoKeyword('');
+    setCargoMaterialId(d.cargoMaterialId || '');
+    if (d.cargoMaterialName) {
+      setCargoMaterialName(d.cargoMaterialName);
+      setCargoContainerType(d.cargoContainerType || '塑膠箱');
+      setCargoContainerQty(String(d.cargoContainerQty || 1));
+    } else if (d.materialSummary) {
+      const [mName, rest] = d.materialSummary.split('｜');
+      setCargoMaterialName((mName || '').trim());
+      const cMatch = (rest || '').match(
+        /(鐵桶|塑膠箱|紙箱|折疊籠)\s*[×xX]\s*(\d+)/
+      );
+      setCargoContainerType(
+        (cMatch?.[1] as MaterialContainerType) || '塑膠箱'
+      );
+      setCargoContainerQty(cMatch?.[2] || '1');
+    } else {
+      setCargoMaterialName('');
+      setCargoContainerType('塑膠箱');
+      setCargoContainerQty('1');
+    }
     setModalOpen(true);
+  };
+
+  const handleClearCargoMaterial = () => {
+    setCargoMaterialId('');
+    setCargoMaterialName('');
+  };
+
+  const handleSelectCargoMaterial = (mat: Material) => {
+    const isAlreadyPicked =
+      cargoMaterialId === mat.id ||
+      (!cargoMaterialId && cargoMaterialName === mat.name);
+    if (isAlreadyPicked) {
+      handleClearCargoMaterial();
+      return;
+    }
+    setCargoMaterialId(mat.id);
+    setCargoMaterialName(mat.name);
+    setCargoContainerType(mat.defaultContainerType);
   };
 
   const liveConflict = useMemo(() => {
@@ -287,6 +373,9 @@ export function DispatchSchedulePage() {
     const isNew = !editingId;
     const existing = dispatches.find((d) => d.id === editingId);
 
+    const trimmedCargoName = cargoMaterialName.trim();
+    const parsedCargoQty = Math.max(1, Math.floor(Number(cargoContainerQty) || 1));
+
     const payload: Dispatch = {
       id: isNew ? Date.now().toString() : editingId,
       driverId,
@@ -301,6 +390,21 @@ export function DispatchSchedulePage() {
         : existing?.color || EVENT_COLORS[0],
       ...(existing?.departedAt ? { departedAt: existing.departedAt } : {}),
       ...(existing?.arrivedAt ? { arrivedAt: existing.arrivedAt } : {}),
+      ...(existing?.returnedToFactoryAt
+        ? { returnedToFactoryAt: existing.returnedToFactoryAt }
+        : {}),
+      ...(existing?.outsourcedReturnId
+        ? { outsourcedReturnId: existing.outsourcedReturnId }
+        : {}),
+      ...(trimmedCargoName
+        ? {
+            ...(cargoMaterialId ? { cargoMaterialId } : {}),
+            cargoMaterialName: trimmedCargoName,
+            cargoContainerType,
+            cargoContainerQty: parsedCargoQty,
+            materialSummary: `${trimmedCargoName}｜${cargoContainerType} × ${parsedCargoQty}`,
+          }
+        : {}),
     };
 
     // 先關閉彈窗再寫入 store，避免樂觀更新在彈窗尚未關閉前觸發自身假衝突警告
@@ -679,6 +783,11 @@ export function DispatchSchedulePage() {
                             <div className="truncate text-[10px] opacity-80 leading-tight">
                               {ven}
                             </div>
+                            {d.materialSummary && (
+                              <div className="mt-0.5 truncate rounded bg-black/25 px-1 py-0.5 text-[9px] font-semibold text-lime-200 leading-tight">
+                                {d.materialSummary}
+                              </div>
+                            )}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1023,6 +1132,157 @@ export function DispatchSchedulePage() {
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* 6. 裝載物料內容選取（選填，連動「物料管理」） */}
+            <div className="space-y-2.5 rounded-2xl border border-lime-300/70 bg-lime-50/40 p-3.5 sm:col-span-2 dark:border-lime-500/30 dark:bg-lime-950/15">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="disp-cargo-search"
+                  className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  <Package className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400" />
+                  6. 裝載物料內容（選填，連動「物料管理」）
+                </label>
+                <Link
+                  to="/materials"
+                  onClick={closeModal}
+                  className="text-[11px] font-bold text-lime-700 hover:underline dark:text-lime-400"
+                >
+                  管理物料主檔 →
+                </Link>
+              </div>
+
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  id="disp-cargo-search"
+                  type="text"
+                  value={cargoKeyword}
+                  onChange={(e) => setCargoKeyword(e.target.value)}
+                  placeholder="輸入關鍵字查詢裝載物料名稱、料號或規格..."
+                  className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-8 pl-9 text-xs text-slate-900 outline-none focus:border-lime-500 focus:ring-2 focus:ring-lime-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+                {cargoKeyword && (
+                  <button
+                    type="button"
+                    onClick={() => setCargoKeyword('')}
+                    aria-label="清除裝載物料查詢關鍵字"
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {materials.length === 0 ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  「物料管理」尚無品項，可先至左側「物料管理」建立物料資料。
+                </p>
+              ) : matchedMaterials.length === 0 ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  找不到符合「{cargoKeyword}」的物料。
+                </p>
+              ) : (
+                <div className="grid max-h-36 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 custom-scrollbar">
+                  {matchedMaterials.map((mat) => {
+                    const isPicked =
+                      cargoMaterialId === mat.id ||
+                      (!cargoMaterialId && cargoMaterialName === mat.name);
+                    return (
+                      <button
+                        key={mat.id}
+                        type="button"
+                        onClick={() => handleSelectCargoMaterial(mat)}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-xs transition cursor-pointer ${
+                          isPicked
+                            ? 'border-lime-500 bg-lime-100/80 ring-2 ring-lime-500/25 dark:border-lime-400 dark:bg-lime-950/55'
+                            : 'border-slate-200 bg-white hover:border-lime-400 dark:border-slate-800 dark:bg-slate-900'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-bold text-slate-900 dark:text-white">
+                            {mat.name}
+                          </div>
+                          <div className="font-mono-num text-[10px] text-slate-500 dark:text-slate-400">
+                            {mat.defaultContainerType} ·{' '}
+                            {mat.unitType === 'KG' ? '重量(KG)' : '個數(PCS)'}
+                          </div>
+                        </div>
+                        {isPicked && (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-lime-600 dark:text-lime-400" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {cargoMaterialName && (
+                <div className="space-y-2.5 rounded-xl border border-lime-400/60 bg-white/90 p-3 dark:border-lime-500/35 dark:bg-slate-900/90">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-lime-900 dark:text-lime-200">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400" />
+                      已選裝載物料：{cargoMaterialName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleClearCargoMaterial}
+                      className="inline-flex items-center gap-0.5 rounded-lg border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-100 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                      取消選取
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="disp-cargo-container"
+                        className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                      >
+                        物料容器
+                      </label>
+                      <select
+                        id="disp-cargo-container"
+                        value={cargoContainerType}
+                        onChange={(e) =>
+                          setCargoContainerType(
+                            e.target.value as MaterialContainerType
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      >
+                        {CONTAINER_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="disp-cargo-qty"
+                        className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                      >
+                        容器數量
+                      </label>
+                      <input
+                        id="disp-cargo-qty"
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={cargoContainerQty}
+                        onChange={(e) => setCargoContainerQty(e.target.value)}
+                        className="font-mono-num w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-lime-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* 編輯模式允許調整派車日期 */}

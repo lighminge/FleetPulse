@@ -11,6 +11,7 @@ import {
   Clock,
   Edit3,
   Filter,
+  Home,
   MapPinCheck,
   Navigation,
   RotateCcw,
@@ -200,6 +201,9 @@ export function DispatchManagementPage() {
   const [arrivalParts, setArrivalParts] = useState<ArrivalParts>(() =>
     parseArrivalParts(initialEditDispatch?.arrivedAt)
   );
+  const [returnFactoryParts, setReturnFactoryParts] = useState<ArrivalParts>(
+    () => parseArrivalParts(initialEditDispatch?.returnedToFactoryAt)
+  );
 
   // 刪除確認
   const [deleteTarget, setDeleteTarget] = useState<Dispatch | null>(null);
@@ -329,12 +333,13 @@ export function DispatchManagementPage() {
     }
     if (departureParts.year) set.add(departureParts.year);
     if (arrivalParts.year) set.add(arrivalParts.year);
+    if (returnFactoryParts.year) set.add(returnFactoryParts.year);
     if (editDate) {
       const y = editDate.slice(0, 4);
       if (/^\d{4}$/.test(y)) set.add(y);
     }
     return Array.from(set).sort();
-  }, [departureParts.year, arrivalParts.year, editDate]);
+  }, [departureParts.year, arrivalParts.year, returnFactoryParts.year, editDate]);
 
   const departureDayOptions = useMemo(() => {
     const maxDay = getDaysInMonth(departureParts.year, departureParts.month);
@@ -349,6 +354,16 @@ export function DispatchManagementPage() {
       String(i + 1).padStart(2, '0')
     );
   }, [arrivalParts.year, arrivalParts.month]);
+
+  const returnFactoryDayOptions = useMemo(() => {
+    const maxDay = getDaysInMonth(
+      returnFactoryParts.year,
+      returnFactoryParts.month
+    );
+    return Array.from({ length: maxDay }, (_, i) =>
+      String(i + 1).padStart(2, '0')
+    );
+  }, [returnFactoryParts.year, returnFactoryParts.month]);
 
   const updateDeparturePart = (key: keyof ArrivalParts, value: string) => {
     setModalError(null);
@@ -379,6 +394,20 @@ export function DispatchManagementPage() {
     });
   };
 
+  const updateReturnFactoryPart = (key: keyof ArrivalParts, value: string) => {
+    setModalError(null);
+    setReturnFactoryParts((prev) => {
+      const next = { ...prev, [key]: value };
+      if ((key === 'year' || key === 'month') && next.day) {
+        const maxDay = getDaysInMonth(next.year, next.month);
+        if (parseInt(next.day, 10) > maxDay) {
+          next.day = String(maxDay).padStart(2, '0');
+        }
+      }
+      return next;
+    });
+  };
+
   const hasAnyDeparturePart = Boolean(
     departureParts.year ||
       departureParts.month ||
@@ -397,6 +426,15 @@ export function DispatchManagementPage() {
       arrivalParts.minute
   );
 
+  const hasAnyReturnFactoryPart = Boolean(
+    returnFactoryParts.year ||
+      returnFactoryParts.month ||
+      returnFactoryParts.day ||
+      returnFactoryParts.period ||
+      returnFactoryParts.hour12 ||
+      returnFactoryParts.minute
+  );
+
   const openEditModal = (d: Dispatch) => {
     setEditingDispatch(d);
     setModalError(null);
@@ -408,6 +446,7 @@ export function DispatchManagementPage() {
     setEditEndHour((d.endTime || '10:00').split(':')[0]);
     setDepartureParts(parseArrivalParts(d.departedAt));
     setArrivalParts(parseArrivalParts(d.arrivedAt));
+    setReturnFactoryParts(parseArrivalParts(d.returnedToFactoryAt));
     setModalOpen(true);
   };
 
@@ -476,6 +515,14 @@ export function DispatchManagementPage() {
       return;
     }
 
+    const builtReturnFactory = buildArrivalString(returnFactoryParts);
+    if (builtReturnFactory === null) {
+      setModalError(
+        '請完整選取回到廠區時間的「年、月、日、上下午、時、分」，或點擊「清除時間」。'
+      );
+      return;
+    }
+
     const conflict = hasDispatchConflict(dispatches, {
       date: editDate,
       vehicleId: editVehicleId,
@@ -500,6 +547,7 @@ export function DispatchManagementPage() {
       hours: editDurationHours.toFixed(1),
       departedAt: builtDeparture,
       arrivedAt: builtArrival,
+      returnedToFactoryAt: builtReturnFactory,
     };
 
     closeModal();
@@ -555,6 +603,9 @@ export function DispatchManagementPage() {
   const arrivalSelectClass =
     'font-mono-num w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 cursor-pointer';
 
+  const returnFactorySelectClass =
+    'font-mono-num w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-lime-500 focus:ring-2 focus:ring-lime-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 cursor-pointer';
+
   return (
     <div className="space-y-5">
       {/* 查詢條件與日期區間篩選區塊 */}
@@ -563,7 +614,7 @@ export function DispatchManagementPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <span className="occ-line-badge h-6 w-8 bg-violet-600 text-[10px] text-white dark:bg-violet-500">
-              L3
+              L5
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-violet-500/25 bg-violet-500/10 text-violet-600 dark:text-violet-400">
               <ClipboardList className="h-4 w-4" aria-hidden="true" />
@@ -1050,6 +1101,19 @@ export function DispatchManagementPage() {
                                 aria-hidden="true"
                               />
                               抵：尚未抵達
+                            </span>
+                          )}
+
+                          {d.returnedToFactoryAt && (
+                            <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-lime-400/70 bg-lime-50 px-2 py-0.5 text-xs font-bold text-lime-800 dark:border-lime-500/40 dark:bg-lime-500/15 dark:text-lime-300">
+                              <Home
+                                className="h-3 w-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="font-sans text-[11px] opacity-80">
+                                回
+                              </span>
+                              {d.returnedToFactoryAt}
                             </span>
                           )}
                         </div>
@@ -1690,6 +1754,186 @@ export function DispatchManagementPage() {
                   </span>
                 </div>
               )}
+            </div>
+
+            {/* 回到廠區時間：年、月、日 + 上下午 + 時、分 多欄位選取 */}
+            <div className="rounded-2xl border border-lime-300/80 bg-lime-50/45 p-3.5 sm:col-span-2 dark:border-lime-500/35 dark:bg-lime-950/20">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-lime-800 dark:text-lime-300">
+                  <Home className="h-4 w-4" aria-hidden="true" />
+                  回到廠區時間（可修改回廠完成時間）
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalError(null);
+                      setReturnFactoryParts(
+                        parseArrivalParts(formatClockString(new Date()))
+                      );
+                    }}
+                    className="rounded-lg border border-lime-400/70 bg-white px-2.5 py-1 text-[11px] font-bold text-lime-800 transition hover:bg-lime-100 dark:border-lime-500/40 dark:bg-slate-900 dark:text-lime-300 dark:hover:bg-lime-950/50 cursor-pointer"
+                  >
+                    設為現在
+                  </button>
+                  {hasAnyReturnFactoryPart && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalError(null);
+                        setReturnFactoryParts({ ...EMPTY_ARRIVAL_PARTS });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      清除時間
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                <div>
+                  <label
+                    htmlFor="dm-return-year"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    年
+                  </label>
+                  <select
+                    id="dm-return-year"
+                    value={returnFactoryParts.year}
+                    onChange={(e) =>
+                      updateReturnFactoryPart('year', e.target.value)
+                    }
+                    className={returnFactorySelectClass}
+                  >
+                    <option value="">--</option>
+                    {arrivalYearOptions.map((y) => (
+                      <option key={y} value={y}>
+                        {y} 年
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-return-month"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    月
+                  </label>
+                  <select
+                    id="dm-return-month"
+                    value={returnFactoryParts.month}
+                    onChange={(e) =>
+                      updateReturnFactoryPart('month', e.target.value)
+                    }
+                    className={returnFactorySelectClass}
+                  >
+                    <option value="">--</option>
+                    {MONTH_OPTIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {parseInt(m, 10)} 月
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-return-day"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    日
+                  </label>
+                  <select
+                    id="dm-return-day"
+                    value={returnFactoryParts.day}
+                    onChange={(e) =>
+                      updateReturnFactoryPart('day', e.target.value)
+                    }
+                    className={returnFactorySelectClass}
+                  >
+                    <option value="">--</option>
+                    {returnFactoryDayOptions.map((d) => (
+                      <option key={d} value={d}>
+                        {parseInt(d, 10)} 日
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-return-period"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    上下午
+                  </label>
+                  <select
+                    id="dm-return-period"
+                    value={returnFactoryParts.period}
+                    onChange={(e) =>
+                      updateReturnFactoryPart('period', e.target.value)
+                    }
+                    className={returnFactorySelectClass}
+                  >
+                    <option value="">--</option>
+                    <option value="AM">上午</option>
+                    <option value="PM">下午</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-return-hour"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    時
+                  </label>
+                  <select
+                    id="dm-return-hour"
+                    value={returnFactoryParts.hour12}
+                    onChange={(e) =>
+                      updateReturnFactoryPart('hour12', e.target.value)
+                    }
+                    className={returnFactorySelectClass}
+                  >
+                    <option value="">--</option>
+                    {HOUR_12_OPTIONS.map((h) => (
+                      <option key={h} value={h}>
+                        {h} 時
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="dm-return-minute"
+                    className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400"
+                  >
+                    分
+                  </label>
+                  <select
+                    id="dm-return-minute"
+                    value={returnFactoryParts.minute}
+                    onChange={(e) =>
+                      updateReturnFactoryPart('minute', e.target.value)
+                    }
+                    className={returnFactorySelectClass}
+                  >
+                    <option value="">--</option>
+                    {MINUTE_OPTIONS.map((min) => (
+                      <option key={min} value={min}>
+                        {min} 分
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
 

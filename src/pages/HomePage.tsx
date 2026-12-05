@@ -764,10 +764,10 @@ export function HomePage() {
                         </div>
                       </div>
 
-                      {/* Right Schematic Rail Bar（預留上方空間給浮貼印章，並採兩行呈現廠商地區、司機與時段） */}
-                      <div className="relative h-[72px] flex-1">
+                      {/* Right Schematic Rail Bar（預留上下空間給浮貼印章：上方發／抵印章、下方已完成印章） */}
+                      <div className="relative h-[88px] flex-1">
                         <div
-                          className="absolute inset-x-0 top-[64%] h-0.5 -translate-y-1/2 bg-slate-700/80"
+                          className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-slate-700/80"
                           aria-hidden="true"
                         />
 
@@ -779,7 +779,7 @@ export function HomePage() {
                             <span
                               key={h}
                               style={{ left: `${leftPct}%` }}
-                              className="absolute top-4 bottom-0.5 w-px bg-slate-800/90"
+                              className="absolute top-4 bottom-4 w-px bg-slate-800/90"
                               aria-hidden="true"
                             />
                           );
@@ -890,12 +890,10 @@ export function HomePage() {
                                 left: `${leftPct}%`,
                                 width: `${Math.min(100 - leftPct, widthPct)}%`,
                               }}
-                              className="occ-mimic-block group absolute top-5 bottom-0.5 z-10 overflow-visible hover:z-40 focus-visible:z-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
+                              className="occ-mimic-block group absolute top-5 bottom-5 z-10 overflow-visible hover:z-40 focus-visible:z-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
                             >
-                              {/* 上方浮貼印章列：同一 flex 容器確保發車、抵達與已完成永遠保留間距、絕不互相重疊 */}
-                              {(d.departedAt ||
-                                d.arrivedAt ||
-                                d.returnedToFactoryAt) && (
+                              {/* 上方浮貼印章列：發車與抵達時間 */}
+                              {(d.departedAt || d.arrivedAt) && (
                                 <div
                                   className={`pointer-events-none absolute -top-4.5 z-30 flex items-center gap-1 whitespace-nowrap ${
                                     anchorRight ? 'right-0 justify-end' : 'left-0'
@@ -920,33 +918,38 @@ export function HomePage() {
                                     spreadStamps && <span />
                                   )}
 
-                                  <div className="flex items-center gap-1">
-                                    {d.arrivedAt && (
-                                      <span
-                                        aria-label={`抵達時間 ${arrivedShort}`}
-                                        className="font-mono-num inline-flex items-center gap-0.5 rounded border border-emerald-300/90 bg-emerald-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold text-emerald-200 shadow-md shadow-emerald-950/80"
-                                      >
-                                        <MapPinCheck
-                                          className="h-2.5 w-2.5 shrink-0 text-emerald-400"
-                                          aria-hidden="true"
-                                        />
-                                        抵 {arrivedShort}
-                                      </span>
-                                    )}
+                                  {d.arrivedAt && (
+                                    <span
+                                      aria-label={`抵達時間 ${arrivedShort}`}
+                                      className="font-mono-num inline-flex items-center gap-0.5 rounded border border-emerald-300/90 bg-emerald-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold text-emerald-200 shadow-md shadow-emerald-950/80"
+                                    >
+                                      <MapPinCheck
+                                        className="h-2.5 w-2.5 shrink-0 text-emerald-400"
+                                        aria-hidden="true"
+                                      />
+                                      抵 {arrivedShort}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
 
-                                    {d.returnedToFactoryAt && (
-                                      <span
-                                        aria-label={`已完成 回廠時間 ${returnedShort}`}
-                                        className="font-mono-num inline-flex items-center gap-0.5 rounded border border-lime-300 bg-lime-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold text-lime-200 shadow-md shadow-lime-950/80"
-                                      >
-                                        <CheckCircle2
-                                          className="h-2.5 w-2.5 shrink-0 text-lime-400"
-                                          aria-hidden="true"
-                                        />
-                                        已完成
-                                      </span>
-                                    )}
-                                  </div>
+                              {/* 下方浮貼印章列：司機點選回到廠區後顯示「已完成」印章 */}
+                              {d.returnedToFactoryAt && (
+                                <div
+                                  className={`pointer-events-none absolute -bottom-4.5 z-30 flex items-center gap-1 whitespace-nowrap ${
+                                    anchorRight ? 'right-0 justify-end' : 'left-0'
+                                  }`}
+                                >
+                                  <span
+                                    aria-label={`已完成 回廠時間 ${returnedShort}`}
+                                    className="font-mono-num inline-flex items-center gap-0.5 rounded border border-lime-300 bg-lime-950/95 px-1.5 py-0.5 text-[9px] leading-none font-bold text-lime-200 shadow-md shadow-lime-950/80"
+                                  >
+                                    <CheckCircle2
+                                      className="h-2.5 w-2.5 shrink-0 text-lime-400"
+                                      aria-hidden="true"
+                                    />
+                                    已完成 {returnedShort}
+                                  </span>
                                 </div>
                               )}
 
@@ -1257,8 +1260,9 @@ export function HomePage() {
                           </span>
                         </span>
                         {d.materialSummary && (
-                          <span className="inline-flex items-center rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
-                            託外回廠：{d.materialSummary}
+                          <span className="inline-flex items-center rounded-md border border-pink-500/30 bg-pink-500/10 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:text-pink-300">
+                            {d.outsourcedReturnId ? '託外回廠：' : '裝載物料：'}
+                            {d.materialSummary}
                           </span>
                         )}
                       </div>
