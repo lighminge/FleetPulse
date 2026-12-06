@@ -164,6 +164,7 @@ export function OutsourcedReturnsPage() {
 
   // 關鍵字查詢廠商
   const [vendorSearchKeyword, setVendorSearchKeyword] = useState('');
+  const listSectionRef = useRef<HTMLElement>(null);
 
   // 點選廠商卡片後的「跳出登打物料視窗」狀態
   const entryDialogRef = useRef<HTMLDialogElement>(null);
@@ -580,6 +581,16 @@ export function OutsourcedReturnsPage() {
       next.set('tab', tab);
       setSearchParams(next, { replace: true });
     }
+  };
+
+  const handleStageCardClick = (tab: FilterTab) => {
+    handleTabSwitch(tab);
+    requestAnimationFrame(() => {
+      listSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
   };
 
   // --- 點選廠商卡片後跳出登打物料視窗 ---
@@ -1284,7 +1295,7 @@ export function OutsourcedReturnsPage() {
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <button
           type="button"
-          onClick={() => handleTabSwitch('pending')}
+          onClick={() => handleStageCardClick('pending')}
           className={`occ-panel relative overflow-hidden rounded-2xl p-4 text-left transition hover:shadow-md cursor-pointer ${
             activeTab === 'pending' ? 'ring-2 ring-amber-500/40' : ''
           }`}
@@ -1318,7 +1329,7 @@ export function OutsourcedReturnsPage() {
 
         <button
           type="button"
-          onClick={() => handleTabSwitch('dispatched')}
+          onClick={() => handleStageCardClick('dispatched')}
           className={`occ-panel relative overflow-hidden rounded-2xl p-4 text-left transition hover:shadow-md cursor-pointer ${
             activeTab === 'dispatched' ? 'ring-2 ring-blue-500/40' : ''
           }`}
@@ -1352,7 +1363,7 @@ export function OutsourcedReturnsPage() {
 
         <button
           type="button"
-          onClick={() => handleTabSwitch('returned')}
+          onClick={() => handleStageCardClick('returned')}
           className={`occ-panel relative overflow-hidden rounded-2xl p-4 text-left transition hover:shadow-md cursor-pointer ${
             activeTab === 'returned' ? 'ring-2 ring-pink-500/50' : ''
           }`}
@@ -1386,7 +1397,7 @@ export function OutsourcedReturnsPage() {
 
         <button
           type="button"
-          onClick={() => handleTabSwitch('warehoused')}
+          onClick={() => handleStageCardClick('warehoused')}
           className={`occ-panel relative overflow-hidden rounded-2xl p-4 text-left transition hover:shadow-md cursor-pointer ${
             activeTab === 'warehoused' ? 'ring-2 ring-emerald-500/40' : ''
           }`}
@@ -1549,7 +1560,10 @@ export function OutsourcedReturnsPage() {
       </section>
 
       {/* 3. 託外物料回廠與倉管入庫作業清單 */}
-      <section className="occ-panel overflow-hidden rounded-2xl">
+      <section
+        ref={listSectionRef}
+        className="occ-panel scroll-mt-4 overflow-hidden rounded-2xl"
+      >
         <div className="flex flex-col justify-between gap-3 border-b border-slate-200 px-5 py-4 lg:flex-row lg:items-center dark:border-slate-800">
           {/* 狀態篩選 Tabs */}
           <div className="flex flex-wrap items-center gap-1.5">

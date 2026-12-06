@@ -15,6 +15,8 @@ import {
   MapPin,
   MapPinCheck,
   Navigation,
+  Package,
+  PackageCheck,
   Plus,
   Radio,
   Timer,
@@ -34,12 +36,12 @@ import {
   shiftDateString,
 } from '../lib/dateUtils';
 import { getVendorRegionLabel } from '../lib/taiwanPostal';
-import { getDispatchSplitCargo } from '../lib/cargoUtils';
 import {
-  isVehicleDispatchable,
-  isVehicleInMaintenance,
-} from '../lib/vehicleUtils';
-import type { Dispatch } from '../types/fleet';
+  CONTAINER_TYPE_LIST,
+  getDispatchSplitCargo,
+  summarizeCargoItems,
+} from '../lib/cargoUtils';
+import type { CargoItem, Dispatch } from '../types/fleet';
 
 type ChartScope = 'week' | 'month';
 
@@ -165,37 +167,46 @@ export function HomePage() {
   const currentMonth = getCurrentMonthString();
 
   const kpi = useMemo(() => {
-    const todayDispatches = dispatches
-      .filter((d) => d.date === todayStr)
+    // 與「車隊即時運行軌道模擬盤」選取日期（mimicDate）同步連動
+    const selectedDayDispatches = dispatches
+      .filter((d) => d.date === mimicDate)
       .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
 
+    let finishedCount = 0;
     let activeCount = 0;
     let upcomingCount = 0;
-    let completedCount = 0;
-    let todayTotalHours = 0;
-    let todayDepartedCount = 0;
-    let todayArrivedCount = 0;
-    const todayVehicleIds = new Set<string>();
-    const todayDriverIds = new Set<string>();
+    let endedCount = 0;
 
-    for (const d of todayDispatches) {
-      const status = getDispatchLiveStatus(d.date, d.startTime, d.endTime, now);
-      if (status === 'active') activeCount++;
-      else if (status === 'upcoming') upcomingCount++;
-      else if (status === 'completed') completedCount++;
-      todayTotalHours += Number(d.hours) || 0;
-      if (d.departedAt) todayDepartedCount++;
-      if (d.arrivedAt) todayArrivedCount++;
-      if (d.vehicleId) todayVehicleIds.add(d.vehicleId);
-      if (d.driverId) todayDriverIds.add(d.driverId);
+    let outboundTripCount = 0;
+    let returnTripCount = 0;
+    let returnedDoneTripCount = 0;
+    const outboundAllItems: CargoItem[] = [];
+    const returnAllItems: CargoItem[] = [];
+
+    for (const d of selectedDayDispatches) {
+      if (d.returnedToFactoryAt) {
+        finishedCount++;
+      } else {
+        const status = getDispatchLiveStatus(d.date, d.startTime, d.endTime, now);
+        if (status === 'active') activeCount++;
+        else if (status === 'upcoming') upcomingCount++;
+        else endedCount++;
+      }
+
+      const split = getDispatchSplitCargo(d);
+      if (split.hasOutbound) {
+        outboundTripCount++;
+        outboundAllItems.push(...split.outboundItems);
+      }
+      if (split.hasReturn) {
+        returnTripCount++;
+        returnAllItems.push(...split.returnItems);
+        if (d.returnedToFactoryAt) returnedDoneTripCount++;
+      }
     }
 
-    const activeVehicles = vehicles.filter((v) => isVehicleDispatchable(v));
-    const maintenanceVehiclesCount = vehicles.filter((v) =>
-      isVehicleInMaintenance(v)
-    ).length;
-    const truckCount = activeVehicles.filter((v) => v.type === '貨車').length;
-    const carCount = activeVehicles.filter((v) => v.type === '小客車').length;
+    const outboundSummary = summarizeCargoItems(outboundAllItems);
+    const returnSummary = summarizeCargoItems(returnAllItems);
 
     let monthFuelCost = 0;
     let monthFuelCount = 0;
@@ -217,38 +228,23 @@ export function HomePage() {
       }
     }
 
-    const fleetAvailabilityPct =
-      vehicles.length > 0
-        ? Math.round((activeVehicles.length / vehicles.length) * 100)
-        : 0;
-    const arrivalRatePct =
-      todayDispatches.length > 0
-        ? Math.round((todayArrivedCount / todayDispatches.length) * 100)
-        : 0;
-
     return {
-      todayDispatches,
+      selectedDayDispatches,
+      finishedCount,
       activeCount,
       upcomingCount,
-      completedCount,
-      todayTotalHours,
-      todayDepartedCount,
-      todayArrivedCount,
-      todayVehicleCount: todayVehicleIds.size,
-      todayDriverCount: todayDriverIds.size,
-      activeVehiclesCount: activeVehicles.length,
-      maintenanceVehiclesCount,
-      totalVehiclesCount: vehicles.length,
-      fleetAvailabilityPct,
-      arrivalRatePct,
-      truckCount,
-      carCount,
+      endedCount,
+      outboundTripCount,
+      outboundSummary,
+      returnTripCount,
+      returnedDoneTripCount,
+      returnSummary,
       monthFuelCost,
       monthFuelCount,
       monthMainCost,
       monthMainCount,
     };
-  }, [vehicles, dispatches, todayStr, currentMonth, now]);
+  }, [vehicles, dispatches, mimicDate, currentMonth, now]);
 
   // 依車輛分組指定日期（mimicDate）車次，渲染 OCC 軌道模擬盤 (Mimic Track Lanes)
   const mimicData = useMemo(() => {
@@ -1422,10 +1418,10 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* 3. 四大營運 KPI 儀表箱 */}
+      {/* 3. 五大營運 KPI 儀表箱（派車任務、送出物料、回廠物料與軌道模擬盤日期同步） */}
       <section aria-label="營運指標總覽">
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Activity
               className="h-4 w-4 text-cyan-600 dark:text-cyan-400"
               aria-hidden="true"
@@ -1433,15 +1429,18 @@ export function HomePage() {
             <h2 className="text-sm font-bold tracking-wide text-slate-800 dark:text-slate-100">
               行控營運關鍵指標
             </h2>
-            <span className="font-mono-num rounded-md border border-slate-300/80 bg-white/80 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-cyan-300">
-              TELEMETRY · {currentMonth}
+            <span className="font-mono-num rounded-md border border-cyan-400/50 bg-cyan-50 px-2 py-0.5 text-[11px] font-bold text-cyan-800 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-300">
+              {mimicData.isToday ? '今日' : '檢視日'} · {mimicDate}
+            </span>
+            <span className="font-mono-num rounded-md border border-slate-300/80 bg-white/80 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
+              月支出 · {currentMonth}
             </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {/* KPI 1 */}
-          <div className="occ-panel relative overflow-hidden rounded-2xl p-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          {/* KPI 1：今日／指定日派車任務（含已完成，與軌道模擬盤日期同步） */}
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
             <div
               className="absolute inset-x-0 top-0 h-1 bg-cyan-500"
               aria-hidden="true"
@@ -1452,7 +1451,7 @@ export function HomePage() {
                   KPI-01 · DISPATCH
                 </span>
                 <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  今日派車任務
+                  {mimicData.isToday ? '今日派車任務' : `${mimicDate.slice(5)} 派車任務`}
                 </span>
               </div>
               <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400">
@@ -1461,13 +1460,17 @@ export function HomePage() {
             </div>
             <div className="mt-3 flex items-baseline gap-2">
               <span className="font-mono-num text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-                {kpi.todayDispatches.length}
+                {kpi.selectedDayDispatches.length}
               </span>
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 趟次
               </span>
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+              <span className="inline-flex items-center gap-1 rounded-md border border-lime-500/35 bg-lime-500/15 px-2 py-0.5 text-lime-800 dark:text-lime-300">
+                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                已完成 {kpi.finishedCount}
+              </span>
               <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 行駛中 {kpi.activeCount}
@@ -1476,83 +1479,117 @@ export function HomePage() {
                 待發 {kpi.upcomingCount}
               </span>
               <span className="rounded-md border border-slate-300/70 bg-slate-100 px-2 py-0.5 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-                結束 {kpi.completedCount}
+                結束 {kpi.endedCount}
               </span>
             </div>
           </div>
 
-          {/* KPI 2 */}
-          <div className="occ-panel relative overflow-hidden rounded-2xl p-5">
+          {/* KPI 2：今日送出物料（取代服役可用編組，與軌道模擬盤日期同步） */}
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
             <div
-              className="absolute inset-x-0 top-0 h-1 bg-sky-500"
+              className="absolute inset-x-0 top-0 h-1 bg-orange-500"
               aria-hidden="true"
             />
             <div className="flex items-center justify-between">
               <div>
-                <span className="font-mono-num block text-[10px] font-bold tracking-widest text-sky-700 uppercase dark:text-sky-400">
-                  KPI-02 · FLEET READY
+                <span className="font-mono-num block text-[10px] font-bold tracking-widest text-orange-700 uppercase dark:text-orange-400">
+                  KPI-02 · OUTBOUND
                 </span>
                 <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  服役可用編組
+                  {mimicData.isToday ? '今日送出物料' : `${mimicDate.slice(5)} 送出物料`}
                 </span>
               </div>
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-sky-500/25 bg-sky-500/10 text-sky-600 dark:text-sky-400">
-                <Car className="h-4 w-4" aria-hidden="true" />
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-orange-500/25 bg-orange-500/10 text-orange-600 dark:text-orange-400">
+                <Package className="h-4 w-4" aria-hidden="true" />
               </span>
             </div>
-            <div className="mt-3 flex items-baseline justify-between">
-              <div className="flex items-baseline gap-2">
-                <span className="font-mono-num text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  {kpi.activeVehiclesCount}
+            <div className="mt-3 flex items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-mono-num text-3xl font-bold tracking-tight text-orange-600 dark:text-orange-400">
+                  {kpi.outboundSummary.totalQty}
                 </span>
-                <span className="font-mono-num text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  / {kpi.totalVehiclesCount} 輛
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  件容器
                 </span>
               </div>
-              <span className="font-mono-num text-xs font-bold text-sky-700 dark:text-sky-400">
-                {kpi.fleetAvailabilityPct}%
+              <span className="font-mono-num text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                {kpi.outboundSummary.itemCount} 項 / {kpi.outboundTripCount} 趟
               </span>
             </div>
-            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-              <div
-                className="h-full rounded-full bg-sky-500 transition-[width] duration-300"
-                style={{ width: `${kpi.fleetAvailabilityPct}%` }}
-              />
-            </div>
-            <div className="mt-2.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <span>
-                貨車{' '}
-                <strong className="font-mono-num text-slate-800 dark:text-slate-200">
-                  {kpi.truckCount}
-                </strong>
-              </span>
-              <span className="text-slate-300 dark:text-slate-700">|</span>
-              <span>
-                小客車{' '}
-                <strong className="font-mono-num text-slate-800 dark:text-slate-200">
-                  {kpi.carCount}
-                </strong>
-              </span>
-              <span className="text-slate-300 dark:text-slate-700">|</span>
-              <span>
-                司機{' '}
-                <strong className="font-mono-num text-slate-800 dark:text-slate-200">
-                  {drivers.length}
-                </strong>
-              </span>
-              {kpi.maintenanceVehiclesCount > 0 && (
-                <>
-                  <span className="text-slate-300 dark:text-slate-700">|</span>
-                  <span className="font-bold text-amber-600 dark:text-amber-400">
-                    維修中 {kpi.maintenanceVehiclesCount}
+            <div className="mt-3 flex flex-wrap gap-1 text-[10px] font-bold">
+              {kpi.outboundSummary.totalQty === 0 ? (
+                <span className="text-[11px] font-normal text-slate-400">
+                  當日尚無送出物料紀錄
+                </span>
+              ) : (
+                CONTAINER_TYPE_LIST.filter(
+                  (c) => kpi.outboundSummary.byContainer[c] > 0
+                ).map((c) => (
+                  <span
+                    key={c}
+                    className="font-mono-num rounded-md border border-orange-400/40 bg-orange-50 px-1.5 py-0.5 text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
+                  >
+                    {c} × {kpi.outboundSummary.byContainer[c]}
                   </span>
-                </>
+                ))
               )}
             </div>
           </div>
 
-          {/* KPI 3 */}
-          <div className="occ-panel relative overflow-hidden rounded-2xl p-5">
+          {/* KPI 3：今日回廠物料（置於今日送出物料右方，與軌道模擬盤日期同步） */}
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
+            <div
+              className="absolute inset-x-0 top-0 h-1 bg-pink-600"
+              aria-hidden="true"
+            />
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="font-mono-num block text-[10px] font-bold tracking-widest text-pink-700 uppercase dark:text-pink-400">
+                  KPI-03 · RETURN
+                </span>
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  {mimicData.isToday ? '今日回廠物料' : `${mimicDate.slice(5)} 回廠物料`}
+                </span>
+              </div>
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-pink-500/25 bg-pink-500/10 text-pink-600 dark:text-pink-400">
+                <PackageCheck className="h-4 w-4" aria-hidden="true" />
+              </span>
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-mono-num text-3xl font-bold tracking-tight text-pink-600 dark:text-pink-400">
+                  {kpi.returnSummary.totalQty}
+                </span>
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  件容器
+                </span>
+              </div>
+              <span className="font-mono-num text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                {kpi.returnSummary.itemCount} 項 · 已回 {kpi.returnedDoneTripCount}/{kpi.returnTripCount} 趟
+              </span>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-1 text-[10px] font-bold">
+              {kpi.returnSummary.totalQty === 0 ? (
+                <span className="text-[11px] font-normal text-slate-400">
+                  當日尚無回廠物料紀錄
+                </span>
+              ) : (
+                CONTAINER_TYPE_LIST.filter(
+                  (c) => kpi.returnSummary.byContainer[c] > 0
+                ).map((c) => (
+                  <span
+                    key={c}
+                    className="font-mono-num rounded-md border border-pink-400/40 bg-pink-50 px-1.5 py-0.5 text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
+                  >
+                    {c} × {kpi.returnSummary.byContainer[c]}
+                  </span>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* KPI 4：本月加油支出 */}
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
             <div
               className="absolute inset-x-0 top-0 h-1 bg-emerald-500"
               aria-hidden="true"
@@ -1560,7 +1597,7 @@ export function HomePage() {
             <div className="flex items-center justify-between">
               <div>
                 <span className="font-mono-num block text-[10px] font-bold tracking-widest text-emerald-700 uppercase dark:text-emerald-400">
-                  KPI-03 · ENERGY
+                  KPI-04 · ENERGY
                 </span>
                 <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
                   本月加油支出
@@ -1587,8 +1624,8 @@ export function HomePage() {
             </p>
           </div>
 
-          {/* KPI 4 */}
-          <div className="occ-panel relative overflow-hidden rounded-2xl p-5">
+          {/* KPI 5：本月維保支出 */}
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
             <div
               className="absolute inset-x-0 top-0 h-1 bg-amber-500"
               aria-hidden="true"
@@ -1596,7 +1633,7 @@ export function HomePage() {
             <div className="flex items-center justify-between">
               <div>
                 <span className="font-mono-num block text-[10px] font-bold tracking-widest text-amber-700 uppercase dark:text-amber-400">
-                  KPI-04 · MAINTENANCE
+                  KPI-05 · MAINTENANCE
                 </span>
                 <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
                   本月維保支出

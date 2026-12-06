@@ -1,15 +1,18 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   BarChart3,
   Building2,
   CalendarRange,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Droplets,
   Filter,
+  Package,
   Search,
   Table2,
   TrendingUp,
@@ -18,10 +21,18 @@ import {
 } from 'lucide-react';
 import { useFleetStore } from '../store/useFleetStore';
 import { getCurrentMonthString } from '../lib/dateUtils';
-import type { MaintenanceItem } from '../types/fleet';
+import {
+  CONTAINER_TYPE_LIST,
+  getDispatchSplitCargo,
+} from '../lib/cargoUtils';
+import type {
+  MaintenanceItem,
+  MaterialContainerType,
+} from '../types/fleet';
 
-type StatMode = 'fuel' | 'maintenance' | 'vendor';
+type StatMode = 'fuel' | 'maintenance' | 'vendor' | 'material';
 type ViewMode = 'list' | 'chart';
+type MaterialDirectionFilter = 'all' | 'outbound' | 'return';
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 50, 100] as const;
 
@@ -90,12 +101,29 @@ interface VendorStatRow {
   topVehiclePlate: string;
 }
 
+interface MaterialFlowRow {
+  id: string;
+  dispatchId: string;
+  date: string;
+  timeRange: string;
+  direction: 'outbound' | 'return';
+  materialName: string;
+  containerType: MaterialContainerType;
+  containerQty: number;
+  vendorId: string;
+  vendorName: string;
+  driverName: string;
+  plate: string;
+  isReturnedDone: boolean;
+}
+
 export function StatisticsPage() {
   const vehicles = useFleetStore((s) => s.vehicles);
+  const drivers = useFleetStore((s) => s.drivers);
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
 
-  // 核心模式切換：加油支出 / 保養支出 / 目的地(廠商)
+  // 核心模式切換：加油支出 / 保養支出 / 目的地(廠商) / 物料送出回廠
   const [statMode, setStatMode] = useState<StatMode>('fuel');
   // 顯示模式切換：清單 / 圖表
   const [viewMode, setViewMode] = useState<ViewMode>('list');
@@ -104,6 +132,8 @@ export function StatisticsPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [filterVehicleId, setFilterVehicleId] = useState('');
+  const [filterDirection, setFilterDirection] =
+    useState<MaterialDirectionFilter>('all');
   const [itemKeyword, setItemKeyword] = useState('');
 
   // 分頁狀態（10 的倍數下拉）
@@ -438,13 +468,237 @@ export function StatisticsPage() {
     isInvalidDateRange,
   ]);
 
+  // ==================== 4. 物料送出與回廠統計資料 ====================
+  const materialStatData = useMemo(() => {
+    const emptyContainers = (): Record<MaterialContainerType, number> => ({
+      鐵桶: 0,
+      塑膠箱: 0,
+      紙箱: 0,
+      折疊籠: 0,
+    });
+
+    if (isInvalidDateRange) {
+      return {
+        rows: [] as MaterialFlowRow[],
+        outboundTotalQty: 0,
+        outboundRowCount: 0,
+        outboundTripCount: 0,
+        outboundByContainer: emptyContainers(),
+        returnTotalQty: 0,
+        returnRowCount: 0,
+        returnTripCount: 0,
+        returnDoneQty: 0,
+        returnByContainer: emptyContainers(),
+        distinctMaterialCount: 0,
+        distinctVendorCount: 0,
+        materialRanking: [] as Array<{
+          materialName: string;
+          outboundQty: number;
+          returnQty: number;
+          totalQty: number;
+        }>,
+        vendorRanking: [] as Array<{
+          vendorId: string;
+          vendorName: string;
+          outboundQty: number;
+          returnQty: number;
+          totalQty: number;
+        }>,
+        monthlyTrend: [] as Array<{
+          month: string;
+          outboundQty: number;
+          returnQty: number;
+        }>,
+      };
+    }
+
+    const q = itemKeyword.trim().toLowerCase();
+    const rows: MaterialFlowRow[] = [];
+
+    for (const d of dispatches) {
+      if (startDate && d.date < startDate) continue;
+      if (endDate && d.date > endDate) continue;
+      if (filterVehicleId && d.vehicleId !== filterVehicleId) continue;
+
+      const split = getDispatchSplitCargo(d);
+      if (!split.hasAny) continue;
+
+      const venName =
+        vendors.find((v) => v.id === d.vendorId)?.name || '未知廠商';
+      const drvName =
+        drivers.find((x) => x.id === d.driverId)?.name || '未知司機';
+      const plate =
+        vehicles.find((v) => v.id === d.vehicleId)?.plate || '未知車輛';
+      const timeRange = `${d.startTime || ''}-${d.endTime || ''}`;
+      const isReturnedDone = Boolean(d.returnedToFactoryAt);
+
+      const pushItems = (
+        direction: 'outbound' | 'return',
+        items: typeof split.outboundItems
+      ) => {
+        if (filterDirection !== 'all' && filterDirection !== direction) return;
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          if (q) {
+            const hay = [
+              it.materialName,
+              it.containerType,
+              venName,
+              drvName,
+              plate,
+              direction === 'outbound' ? '送出' : '回廠',
+            ]
+              .join(' ')
+              .toLowerCase();
+            if (!hay.includes(q)) continue;
+          }
+          rows.push({
+            id: `${d.id}-${direction}-${it.id}-${i}`,
+            dispatchId: d.id,
+            date: d.date || '',
+            timeRange,
+            direction,
+            materialName: it.materialName,
+            containerType: it.containerType,
+            containerQty: Math.max(1, Number(it.containerQty) || 1),
+            vendorId: d.vendorId || 'unknown',
+            vendorName: venName,
+            driverName: drvName,
+            plate,
+            isReturnedDone,
+          });
+        }
+      };
+
+      pushItems('outbound', split.outboundItems);
+      pushItems('return', split.returnItems);
+    }
+
+    rows.sort((a, b) => {
+      const dCmp = b.date.localeCompare(a.date);
+      if (dCmp !== 0) return dCmp;
+      return a.timeRange.localeCompare(b.timeRange);
+    });
+
+    let outboundTotalQty = 0;
+    let outboundRowCount = 0;
+    const outboundTripSet = new Set<string>();
+    const outboundByContainer = emptyContainers();
+
+    let returnTotalQty = 0;
+    let returnRowCount = 0;
+    let returnDoneQty = 0;
+    const returnTripSet = new Set<string>();
+    const returnByContainer = emptyContainers();
+
+    const byMaterial = new Map<
+      string,
+      { materialName: string; outboundQty: number; returnQty: number }
+    >();
+    const byVendor = new Map<
+      string,
+      { vendorId: string; vendorName: string; outboundQty: number; returnQty: number }
+    >();
+    const byMonth = new Map<
+      string,
+      { outboundQty: number; returnQty: number }
+    >();
+
+    for (const r of rows) {
+      if (r.direction === 'outbound') {
+        outboundTotalQty += r.containerQty;
+        outboundRowCount += 1;
+        outboundTripSet.add(r.dispatchId);
+        if (r.containerType in outboundByContainer) {
+          outboundByContainer[r.containerType] += r.containerQty;
+        }
+      } else {
+        returnTotalQty += r.containerQty;
+        returnRowCount += 1;
+        returnTripSet.add(r.dispatchId);
+        if (r.isReturnedDone) returnDoneQty += r.containerQty;
+        if (r.containerType in returnByContainer) {
+          returnByContainer[r.containerType] += r.containerQty;
+        }
+      }
+
+      const mEntry = byMaterial.get(r.materialName) ?? {
+        materialName: r.materialName,
+        outboundQty: 0,
+        returnQty: 0,
+      };
+      if (r.direction === 'outbound') mEntry.outboundQty += r.containerQty;
+      else mEntry.returnQty += r.containerQty;
+      byMaterial.set(r.materialName, mEntry);
+
+      const vEntry = byVendor.get(r.vendorId) ?? {
+        vendorId: r.vendorId,
+        vendorName: r.vendorName,
+        outboundQty: 0,
+        returnQty: 0,
+      };
+      if (r.direction === 'outbound') vEntry.outboundQty += r.containerQty;
+      else vEntry.returnQty += r.containerQty;
+      byVendor.set(r.vendorId, vEntry);
+
+      const mKey = (r.date || '').slice(0, 7) || '未填日期';
+      const moEntry = byMonth.get(mKey) ?? { outboundQty: 0, returnQty: 0 };
+      if (r.direction === 'outbound') moEntry.outboundQty += r.containerQty;
+      else moEntry.returnQty += r.containerQty;
+      byMonth.set(mKey, moEntry);
+    }
+
+    const materialRanking = Array.from(byMaterial.values())
+      .map((x) => ({ ...x, totalQty: x.outboundQty + x.returnQty }))
+      .sort((a, b) => b.totalQty - a.totalQty);
+
+    const vendorRanking = Array.from(byVendor.values())
+      .map((x) => ({ ...x, totalQty: x.outboundQty + x.returnQty }))
+      .sort((a, b) => b.totalQty - a.totalQty);
+
+    const monthlyTrend = Array.from(byMonth.entries())
+      .map(([month, data]) => ({ month, ...data }))
+      .sort((a, b) => a.month.localeCompare(b.month));
+
+    return {
+      rows,
+      outboundTotalQty,
+      outboundRowCount,
+      outboundTripCount: outboundTripSet.size,
+      outboundByContainer,
+      returnTotalQty,
+      returnRowCount,
+      returnTripCount: returnTripSet.size,
+      returnDoneQty,
+      returnByContainer,
+      distinctMaterialCount: byMaterial.size,
+      distinctVendorCount: byVendor.size,
+      materialRanking,
+      vendorRanking,
+      monthlyTrend,
+    };
+  }, [
+    dispatches,
+    vendors,
+    drivers,
+    vehicles,
+    startDate,
+    endDate,
+    filterVehicleId,
+    filterDirection,
+    itemKeyword,
+    isInvalidDateRange,
+  ]);
+
   // ==================== 分頁計算 ====================
   const activeTotalCount =
     statMode === 'fuel'
       ? fuelRows.length
       : statMode === 'maintenance'
         ? maintenanceRows.length
-        : vendorStatData.rows.length;
+        : statMode === 'vendor'
+          ? vendorStatData.rows.length
+          : materialStatData.rows.length;
 
   const totalPages = Math.max(1, Math.ceil(activeTotalCount / pageSize));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
@@ -456,10 +710,15 @@ export function StatisticsPage() {
     startIdx,
     startIdx + pageSize
   );
+  const pagedMaterialRows = materialStatData.rows.slice(
+    startIdx,
+    startIdx + pageSize
+  );
 
   const handleModeChange = (next: StatMode) => {
     setStatMode(next);
     setItemKeyword('');
+    setFilterDirection('all');
     setCurrentPage(1);
   };
 
@@ -481,12 +740,17 @@ export function StatisticsPage() {
     setStartDate('');
     setEndDate('');
     setFilterVehicleId('');
+    setFilterDirection('all');
     setItemKeyword('');
     setCurrentPage(1);
   };
 
   const hasFilters = Boolean(
-    startDate || endDate || filterVehicleId || itemKeyword
+    startDate ||
+      endDate ||
+      filterVehicleId ||
+      itemKeyword ||
+      filterDirection !== 'all'
   );
 
   return (
@@ -501,7 +765,7 @@ export function StatisticsPage() {
           <div
             role="tablist"
             aria-label="統計作業類別"
-            className="grid flex-1 grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:flex-initial dark:border-slate-700 dark:bg-slate-950"
+            className="grid flex-1 grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:grid-cols-4 sm:flex-initial dark:border-slate-700 dark:bg-slate-950"
           >
           {[
             {
@@ -524,6 +788,13 @@ export function StatisticsPage() {
               icon: Building2,
               activeClass:
                 'bg-white text-orange-700 shadow-xs dark:bg-slate-800 dark:text-orange-400',
+            },
+            {
+              key: 'material' as const,
+              label: '物料送出／回廠',
+              icon: ArrowLeftRight,
+              activeClass:
+                'bg-white text-pink-700 shadow-xs dark:bg-slate-800 dark:text-pink-400',
             },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -690,6 +961,34 @@ export function StatisticsPage() {
             </select>
           </div>
 
+          {statMode === 'material' && (
+            <div>
+              <label
+                htmlFor="stat-filter-direction"
+                className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                <ArrowLeftRight
+                  className="h-3.5 w-3.5 text-pink-500"
+                  aria-hidden="true"
+                />
+                物料流向
+              </label>
+              <select
+                id="stat-filter-direction"
+                value={filterDirection}
+                onChange={(e) => {
+                  setFilterDirection(e.target.value as MaterialDirectionFilter);
+                  setCurrentPage(1);
+                }}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              >
+                <option value="all">全部流向（送出＋回廠）</option>
+                <option value="outbound">僅顯示：送出物料</option>
+                <option value="return">僅顯示：回廠物料</option>
+              </select>
+            </div>
+          )}
+
           {statMode !== 'fuel' && (
             <div>
               <label
@@ -702,7 +1001,9 @@ export function StatisticsPage() {
                 />
                 {statMode === 'maintenance'
                   ? '搜尋保養項目 / 目的 / 車廠'
-                  : '搜尋目的地廠商 / 性質'}
+                  : statMode === 'vendor'
+                    ? '搜尋目的地廠商 / 性質'
+                    : '搜尋物料名稱 / 廠商 / 司機 / 容器'}
               </label>
               <input
                 id="stat-keyword"
@@ -715,7 +1016,9 @@ export function StatisticsPage() {
                 placeholder={
                   statMode === 'maintenance'
                     ? '例如：機油、輪胎、定保...'
-                    : '輸入廠商名稱或加工性質...'
+                    : statMode === 'vendor'
+                      ? '輸入廠商名稱或加工性質...'
+                      : '輸入物料名稱、廠商、司機或容器...'
                 }
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
@@ -913,6 +1216,119 @@ export function StatisticsPage() {
                 / {vendorStatData.totalTrips} 趟
               </span>
             </div>
+          </div>
+        </section>
+      )}
+
+      {statMode === 'material' && (
+        <section
+          aria-label="物料送出與回廠統計摘要"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        >
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-orange-500" aria-hidden="true" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                送出物料總數量
+              </span>
+              <span className="font-mono-num text-[11px] font-semibold text-orange-700 dark:text-orange-300">
+                {materialStatData.outboundRowCount} 項 / {materialStatData.outboundTripCount} 趟
+              </span>
+            </div>
+            <div className="mt-2 flex items-baseline gap-1.5">
+              <span className="font-mono-num text-2xl font-bold text-orange-600 dark:text-orange-400">
+                {materialStatData.outboundTotalQty.toLocaleString()}
+              </span>
+              <span className="text-xs font-semibold text-slate-400">件容器</span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1 text-[10px] font-bold">
+              {CONTAINER_TYPE_LIST.filter(
+                (c) => materialStatData.outboundByContainer[c] > 0
+              ).map((c) => (
+                <span
+                  key={c}
+                  className="font-mono-num rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
+                >
+                  {c} {materialStatData.outboundByContainer[c]}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-pink-600" aria-hidden="true" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                回廠物料總數量
+              </span>
+              <span className="font-mono-num text-[11px] font-semibold text-pink-700 dark:text-pink-300">
+                {materialStatData.returnRowCount} 項 / {materialStatData.returnTripCount} 趟
+              </span>
+            </div>
+            <div className="mt-2 flex items-baseline gap-1.5">
+              <span className="font-mono-num text-2xl font-bold text-pink-600 dark:text-pink-400">
+                {materialStatData.returnTotalQty.toLocaleString()}
+              </span>
+              <span className="text-xs font-semibold text-slate-400">件容器</span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1 text-[10px] font-bold">
+              {CONTAINER_TYPE_LIST.filter(
+                (c) => materialStatData.returnByContainer[c] > 0
+              ).map((c) => (
+                <span
+                  key={c}
+                  className="font-mono-num rounded border border-pink-300 bg-pink-50 px-1.5 py-0.5 text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
+                >
+                  {c} {materialStatData.returnByContainer[c]}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-emerald-500" aria-hidden="true" />
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+              已完成回廠容器量
+            </span>
+            <div className="mt-2 flex items-baseline gap-1.5">
+              <span className="font-mono-num text-2xl font-bold text-emerald-700 dark:text-emerald-400">
+                {materialStatData.returnDoneQty.toLocaleString()}
+              </span>
+              <span className="font-mono-num text-xs font-semibold text-slate-400">
+                / {materialStatData.returnTotalQty.toLocaleString()} 件
+              </span>
+            </div>
+            <p className="font-mono-num mt-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              回廠達成率：
+              {materialStatData.returnTotalQty > 0
+                ? `${Math.round(
+                    (materialStatData.returnDoneQty /
+                      materialStatData.returnTotalQty) *
+                      100
+                  )}%`
+                : '0%'}
+            </p>
+          </div>
+
+          <div className="occ-panel relative overflow-hidden rounded-2xl p-4">
+            <div className="absolute inset-x-0 top-0 h-1 bg-indigo-500" aria-hidden="true" />
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">
+              涵蓋物料種類與廠商
+            </span>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="font-mono-num text-2xl font-bold text-indigo-700 dark:text-indigo-400">
+                {materialStatData.distinctMaterialCount}
+              </span>
+              <span className="text-xs font-semibold text-slate-400">種物料</span>
+              <span className="text-slate-300 dark:text-slate-700">·</span>
+              <span className="font-mono-num text-xl font-bold text-slate-800 dark:text-white">
+                {materialStatData.distinctVendorCount}
+              </span>
+              <span className="text-xs font-semibold text-slate-400">家廠商</span>
+            </div>
+            <p className="font-mono-num mt-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              明細共 {materialStatData.rows.length} 筆往來紀錄
+            </p>
           </div>
         </section>
       )}
@@ -1358,6 +1774,134 @@ export function StatisticsPage() {
               </div>
             </section>
           )}
+
+          {/* 1D. 物料送出／回廠明細清單 */}
+          {statMode === 'material' && (
+            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="fleet-table-wrapper custom-scrollbar">
+                <table className="fleet-table fleet-table-responsive text-left text-sm">
+                  <thead>
+                    <tr className="text-slate-500 dark:text-slate-400">
+                      <th className="w-12 px-4 py-3 text-center">序號</th>
+                      <th className="px-4 py-3">日期／時段</th>
+                      <th className="px-4 py-3">流向</th>
+                      <th className="px-4 py-3">物料名稱</th>
+                      <th className="px-4 py-3">物料容器</th>
+                      <th className="px-4 py-3 text-right">數量</th>
+                      <th className="px-4 py-3">廠商</th>
+                      <th className="px-4 py-3">司機／車輛</th>
+                      <th className="px-4 py-3 text-center">回廠狀態</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {pagedMaterialRows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={9}
+                          data-no-label="true"
+                          className="py-14 text-center text-sm text-slate-400"
+                        >
+                          查無符合條件的物料送出／回廠統計紀錄
+                        </td>
+                      </tr>
+                    ) : (
+                      pagedMaterialRows.map((r, idx) => (
+                        <tr
+                          key={r.id}
+                          className="transition hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
+                        >
+                          <td
+                            data-label="序號"
+                            className="font-mono-num px-4 py-3 text-center text-xs font-semibold text-slate-400"
+                          >
+                            {startIdx + idx + 1}
+                          </td>
+                          <td
+                            data-label="日期／時段"
+                            className="font-mono-num px-4 py-3 whitespace-nowrap"
+                          >
+                            <div className="font-bold text-slate-900 dark:text-white">
+                              {r.date}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {r.timeRange}
+                            </div>
+                          </td>
+                          <td data-label="流向" className="px-4 py-3 whitespace-nowrap">
+                            {r.direction === 'outbound' ? (
+                              <span className="inline-flex items-center rounded-md bg-orange-500 px-2 py-0.5 text-xs font-extrabold text-white">
+                                送出
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center rounded-md bg-pink-600 px-2 py-0.5 text-xs font-extrabold text-white">
+                                回廠
+                              </span>
+                            )}
+                          </td>
+                          <td
+                            data-label="物料名稱"
+                            className="px-4 py-3 font-bold text-slate-900 dark:text-white"
+                          >
+                            {r.materialName}
+                          </td>
+                          <td
+                            data-label="物料容器"
+                            className="px-4 py-3 whitespace-nowrap"
+                          >
+                            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                              {r.containerType}
+                            </span>
+                          </td>
+                          <td
+                            data-label="數量"
+                            className={`font-mono-num px-4 py-3 text-right whitespace-nowrap font-extrabold ${
+                              r.direction === 'outbound'
+                                ? 'text-orange-600 dark:text-orange-400'
+                                : 'text-pink-600 dark:text-pink-400'
+                            }`}
+                          >
+                            {r.containerQty}
+                          </td>
+                          <td
+                            data-label="廠商"
+                            className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-200"
+                          >
+                            {r.vendorName}
+                          </td>
+                          <td
+                            data-label="司機／車輛"
+                            className="px-4 py-3 whitespace-nowrap text-xs"
+                          >
+                            <div className="font-semibold text-teal-700 dark:text-teal-400">
+                              {r.driverName}
+                            </div>
+                            <div className="font-mono-num text-[11px] font-bold text-sky-700 dark:text-sky-400">
+                              {r.plate}
+                            </div>
+                          </td>
+                          <td
+                            data-label="回廠狀態"
+                            className="px-4 py-3 text-center whitespace-nowrap"
+                          >
+                            {r.isReturnedDone ? (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-lime-500/40 bg-lime-500/15 px-2 py-0.5 text-[11px] font-bold text-lime-800 dark:text-lime-300">
+                                <CheckCircle2 className="h-3 w-3" />
+                                已完成
+                              </span>
+                            ) : (
+                              <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                                進行中／已排程
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -1756,6 +2300,275 @@ export function StatisticsPage() {
                   </div>
                 )}
               </section>
+            </div>
+          )}
+
+          {/* 2D. 物料送出／回廠多維度雙向統計圖表 */}
+          {statMode === 'material' && (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              {/* 各物料送出 vs 回廠數量排行 */}
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                    <Package
+                      className="h-4 w-4 text-orange-600 dark:text-orange-400"
+                      aria-hidden="true"
+                    />
+                    各物料送出／回廠數量排行（前 15 項）
+                  </h3>
+                  <div className="flex items-center gap-2 text-[11px] font-bold">
+                    <span className="inline-flex items-center gap-1 text-orange-600 dark:text-orange-400">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-orange-500" />
+                      送出
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-pink-600 dark:text-pink-400">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-pink-600" />
+                      回廠
+                    </span>
+                  </div>
+                </div>
+                {materialStatData.materialRanking.length === 0 ? (
+                  <p className="py-10 text-center text-sm text-slate-400">
+                    尚無物料送出／回廠統計資料
+                  </p>
+                ) : (
+                  <div className="space-y-3.5">
+                    {materialStatData.materialRanking
+                      .slice(0, 15)
+                      .map((item) => {
+                        const maxVal = Math.max(
+                          1,
+                          ...materialStatData.materialRanking.map((x) =>
+                            Math.max(x.outboundQty, x.returnQty)
+                          )
+                        );
+                        const outPct =
+                          item.outboundQty > 0
+                            ? Math.max(4, (item.outboundQty / maxVal) * 100)
+                            : 0;
+                        const retPct =
+                          item.returnQty > 0
+                            ? Math.max(4, (item.returnQty / maxVal) * 100)
+                            : 0;
+                        return (
+                          <div key={item.materialName} className="space-y-1">
+                            <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                              <span className="truncate font-bold text-slate-800 dark:text-slate-100">
+                                {item.materialName}
+                              </span>
+                              <span className="font-mono-num shrink-0 text-slate-600 dark:text-slate-300">
+                                <strong className="text-orange-600 dark:text-orange-400">
+                                  送 {item.outboundQty}
+                                </strong>{' '}
+                                /{' '}
+                                <strong className="text-pink-600 dark:text-pink-400">
+                                  回 {item.returnQty}
+                                </strong>
+                              </span>
+                            </div>
+                            <div className="space-y-1">
+                              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-400 transition-all duration-500"
+                                  style={{ width: `${outPct}%` }}
+                                />
+                              </div>
+                              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-pink-600 to-rose-400 transition-all duration-500"
+                                  style={{ width: `${retPct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </section>
+
+              <div className="space-y-5">
+                {/* 各容器類型送出 vs 回廠統計 */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                  <h3 className="mb-4 flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                    <BarChart3
+                      className="h-4 w-4 text-pink-600 dark:text-pink-400"
+                      aria-hidden="true"
+                    />
+                    各容器類型送出與回廠對比
+                  </h3>
+                  <div className="space-y-3">
+                    {CONTAINER_TYPE_LIST.map((container) => {
+                      const outQ = materialStatData.outboundByContainer[container];
+                      const retQ = materialStatData.returnByContainer[container];
+                      const maxC = Math.max(
+                        1,
+                        ...CONTAINER_TYPE_LIST.flatMap((c) => [
+                          materialStatData.outboundByContainer[c],
+                          materialStatData.returnByContainer[c],
+                        ])
+                      );
+                      return (
+                        <div key={container} className="space-y-1">
+                          <div className="flex items-baseline justify-between text-xs">
+                            <span className="font-bold text-slate-800 dark:text-slate-100">
+                              {container}
+                            </span>
+                            <span className="font-mono-num text-slate-600 dark:text-slate-300">
+                              <strong className="text-orange-600 dark:text-orange-400">
+                                送出 {outQ}
+                              </strong>{' '}
+                              ·{' '}
+                              <strong className="text-pink-600 dark:text-pink-400">
+                                回廠 {retQ}
+                              </strong>
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div className="h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                              <div
+                                className="h-full rounded-full bg-orange-500 transition-all duration-500"
+                                style={{
+                                  width: `${outQ > 0 ? Math.max(6, (outQ / maxC) * 100) : 0}%`,
+                                }}
+                              />
+                            </div>
+                            <div className="h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                              <div
+                                className="h-full rounded-full bg-pink-600 transition-all duration-500"
+                                style={{
+                                  width: `${retQ > 0 ? Math.max(6, (retQ / maxC) * 100) : 0}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* 各廠商送出 vs 回廠物料數量排行 */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                  <h3 className="mb-4 flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                    <Building2
+                      className="h-4 w-4 text-orange-600 dark:text-orange-400"
+                      aria-hidden="true"
+                    />
+                    各廠商物料送出／回廠排行（前 8 家）
+                  </h3>
+                  {materialStatData.vendorRanking.length === 0 ? (
+                    <p className="py-6 text-center text-sm text-slate-400">
+                      尚無廠商物料往來資料
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {materialStatData.vendorRanking.slice(0, 8).map((v) => {
+                        const maxTotal = Math.max(
+                          1,
+                          materialStatData.vendorRanking[0].totalQty
+                        );
+                        const outW = (v.outboundQty / maxTotal) * 100;
+                        const retW = (v.returnQty / maxTotal) * 100;
+                        return (
+                          <div key={v.vendorId} className="space-y-1">
+                            <div className="flex items-baseline justify-between gap-2 text-xs">
+                              <span className="truncate font-bold text-slate-800 dark:text-slate-100">
+                                {v.vendorName}
+                              </span>
+                              <span className="font-mono-num shrink-0 text-[11px]">
+                                <strong className="text-orange-600 dark:text-orange-400">
+                                  送 {v.outboundQty}
+                                </strong>{' '}
+                                /{' '}
+                                <strong className="text-pink-600 dark:text-pink-400">
+                                  回 {v.returnQty}
+                                </strong>
+                              </span>
+                            </div>
+                            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                              <div
+                                className="h-full bg-orange-500 transition-all duration-500"
+                                style={{ width: `${outW}%` }}
+                              />
+                              <div
+                                className="h-full bg-pink-600 transition-all duration-500"
+                                style={{ width: `${retW}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* 每月物料送出 vs 回廠趨勢 */}
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                  <h3 className="mb-4 flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                    <TrendingUp
+                      className="h-4 w-4 text-indigo-600 dark:text-indigo-400"
+                      aria-hidden="true"
+                    />
+                    每月送出與回廠物料數量趨勢
+                  </h3>
+                  {materialStatData.monthlyTrend.length === 0 ? (
+                    <p className="py-6 text-center text-sm text-slate-400">
+                      尚無月份趨勢資料
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto pb-2 custom-scrollbar">
+                      <div className="flex min-w-[300px] items-end gap-3 pt-4">
+                        {materialStatData.monthlyTrend.map((m) => {
+                          const maxM = Math.max(
+                            1,
+                            ...materialStatData.monthlyTrend.flatMap((x) => [
+                              x.outboundQty,
+                              x.returnQty,
+                            ])
+                          );
+                          const outH =
+                            m.outboundQty > 0
+                              ? Math.max(8, (m.outboundQty / maxM) * 100)
+                              : 0;
+                          const retH =
+                            m.returnQty > 0
+                              ? Math.max(8, (m.returnQty / maxM) * 100)
+                              : 0;
+                          return (
+                            <div
+                              key={m.month}
+                              className="flex min-w-[70px] flex-1 flex-col items-center gap-1.5"
+                            >
+                              <div className="font-mono-num text-center text-[10px] leading-tight">
+                                <div className="font-bold text-orange-600 dark:text-orange-400">
+                                  送 {m.outboundQty}
+                                </div>
+                                <div className="font-bold text-pink-600 dark:text-pink-400">
+                                  回 {m.returnQty}
+                                </div>
+                              </div>
+                              <div className="flex h-32 w-full items-end justify-center gap-1.5 rounded-xl bg-slate-50 px-2 pb-1 dark:bg-slate-950/60">
+                                <div
+                                  className="w-4 rounded-t-md bg-gradient-to-t from-orange-600 to-amber-400 transition-all duration-500"
+                                  style={{ height: `${outH}%` }}
+                                />
+                                <div
+                                  className="w-4 rounded-t-md bg-gradient-to-t from-pink-600 to-rose-400 transition-all duration-500"
+                                  style={{ height: `${retH}%` }}
+                                />
+                              </div>
+                              <span className="font-mono-num text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                {m.month}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </div>
             </div>
           )}
         </div>
