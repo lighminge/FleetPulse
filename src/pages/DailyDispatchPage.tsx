@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Timer,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -39,8 +40,33 @@ import {
   resolveDispatchAccent,
   shiftDateString,
 } from '../lib/dateUtils';
-import { getDispatchSplitCargo } from '../lib/cargoUtils';
-import type { Dispatch } from '../types/fleet';
+import {
+  getDispatchSplitCargo,
+  summarizeCargoItems,
+} from '../lib/cargoUtils';
+import type { CargoItem, Dispatch } from '../types/fleet';
+
+const LAST_DRIVER_STORAGE_KEY = 'fleetpulse_daily_selected_driver_v1';
+
+function loadSavedDailyDriverId(): string {
+  try {
+    return localStorage.getItem(LAST_DRIVER_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveDailyDriverId(id: string): void {
+  try {
+    if (id) {
+      localStorage.setItem(LAST_DRIVER_STORAGE_KEY, id);
+    } else {
+      localStorage.removeItem(LAST_DRIVER_STORAGE_KEY);
+    }
+  } catch {
+    // 靜默略過儲存空間受限情況
+  }
+}
 
 function formatEventTime(timestamp?: string, dispatchDate?: string): string {
   if (!timestamp) return '';
@@ -72,7 +98,59 @@ export function DailyDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [returnFactoryOpen, setReturnFactoryOpen] = useState(false);
   const urlDate = searchParams.get('date');
+  const urlTab = searchParams.get('tab');
+  const urlDriverId = searchParams.get('driver');
   const highlightedId = searchParams.get('highlight') || '';
+
+  // 檢視分頁：全部派車單（時間軸） / 司機專屬檢視（依司機，記憶上次點選的司機）
+  const [viewTab, setViewTab] = useState<'all' | 'driver'>(() =>
+    urlTab === 'driver' ? 'driver' : 'all'
+  );
+  const [selectedDriverId, setSelectedDriverId] = useState<string>(() => {
+    if (urlDriverId !== null) return urlDriverId;
+    return loadSavedDailyDriverId();
+  });
+
+  // 有效司機 ID（若記憶的司機已不存在則自動回落為全部司機）
+  const effectiveDriverId = useMemo(() => {
+    if (!selectedDriverId) return '';
+    return drivers.some((d) => d.id === selectedDriverId)
+      ? selectedDriverId
+      : '';
+  }, [selectedDriverId, drivers]);
+
+  const selectedDriverObj = useMemo(
+    () =>
+      effectiveDriverId
+        ? drivers.find((d) => d.id === effectiveDriverId) ?? null
+        : null,
+    [drivers, effectiveDriverId]
+  );
+
+  const handleSwitchViewTab = (nextTab: 'all' | 'driver') => {
+    setViewTab(nextTab);
+    if (searchParams.has('tab') || searchParams.has('driver')) {
+      const next = new URLSearchParams(searchParams);
+      if (nextTab === 'driver') {
+        next.set('tab', 'driver');
+      } else {
+        next.delete('tab');
+        next.delete('driver');
+      }
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const handleSelectDriverFilter = (drvId: string) => {
+    setSelectedDriverId(drvId);
+    saveDailyDriverId(drvId);
+    if (searchParams.has('driver')) {
+      const next = new URLSearchParams(searchParams);
+      if (drvId) next.set('driver', drvId);
+      else next.delete('driver');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   const fuelModalRef = useRef<HTMLDialogElement>(null);
   const fuelModalTitleId = useId();
@@ -379,19 +457,93 @@ export function DailyDispatchPage() {
     toast.success(`已同步儲存 ${selectedVehicle.plate} 加油紀錄至車輛資料庫！`);
   };
 
+  // 依司機分組的當日派車統計（供「司機專屬檢視」分頁使用）
+  const driverTripCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const d of dayDispatches) {
+      map.set(d.driverId, (map.get(d.driverId) || 0) + 1);
+    }
+    return map;
+  }, [dayDispatches]);
+
+  const driverLeaveOnDateSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of drivers) {
+      if ((d.leaveLogs || []).some((l) => l.date === targetDate)) {
+        set.add(d.id);
+      }
+    }
+    return set;
+  }, [drivers, targetDate]);
+
+  const visibleDispatches = useMemo(() => {
+    if (viewTab === 'driver' && effectiveDriverId) {
+      return dayDispatches.filter((d) => d.driverId === effectiveDriverId);
+    }
+    return dayDispatches;
+  }, [dayDispatches, viewTab, effectiveDriverId]);
+
+  const groupedByDriverOnDate = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        driverId: string;
+        driverName: string;
+        department: string;
+        trips: Dispatch[];
+        finishedCount: number;
+        totalHours: number;
+        outboundItems: CargoItem[];
+        returnItems: CargoItem[];
+      }
+    >();
+    for (const d of visibleDispatches) {
+      const drv = drivers.find((x) => x.id === d.driverId);
+      const key = d.driverId || 'unassigned';
+      const entry = map.get(key) ?? {
+        driverId: key,
+        driverName: drv?.name || '未指派司機',
+        department: drv?.department || '',
+        trips: [],
+        finishedCount: 0,
+        totalHours: 0,
+        outboundItems: [],
+        returnItems: [],
+      };
+      entry.trips.push(d);
+      if (d.returnedToFactoryAt) entry.finishedCount += 1;
+      entry.totalHours += Number(d.hours) || 0;
+      const split = getDispatchSplitCargo(d);
+      if (split.hasOutbound) entry.outboundItems.push(...split.outboundItems);
+      if (split.hasReturn) entry.returnItems.push(...split.returnItems);
+      map.set(key, entry);
+    }
+    return Array.from(map.values()).map((g) => ({
+      ...g,
+      outboundSummary: summarizeCargoItems(g.outboundItems),
+      returnSummary: summarizeCargoItems(g.returnItems),
+    }));
+  }, [visibleDispatches, drivers]);
+
   const totalDayHours = useMemo(
-    () => dayDispatches.reduce((sum, d) => sum + (Number(d.hours) || 0), 0),
-    [dayDispatches]
+    () => visibleDispatches.reduce((sum, d) => sum + (Number(d.hours) || 0), 0),
+    [visibleDispatches]
   );
 
   const departedCount = useMemo(
-    () => dayDispatches.filter((d) => Boolean(d.departedAt)).length,
-    [dayDispatches]
+    () => visibleDispatches.filter((d) => Boolean(d.departedAt)).length,
+    [visibleDispatches]
   );
 
   const arrivedCount = useMemo(
-    () => dayDispatches.filter((d) => Boolean(d.arrivedAt)).length,
-    [dayDispatches]
+    () => visibleDispatches.filter((d) => Boolean(d.arrivedAt)).length,
+    [visibleDispatches]
+  );
+
+  const returnedCount = useMemo(
+    () =>
+      visibleDispatches.filter((d) => Boolean(d.returnedToFactoryAt)).length,
+    [visibleDispatches]
   );
 
   // 檢查當日各車輛是否已有加油紀錄（僅供介面標示）
@@ -481,9 +633,143 @@ export function DailyDispatchPage() {
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-amber-700 active:scale-[0.99] cursor-pointer"
           >
             <Printer className="h-4 w-4" aria-hidden="true" />
-            列印派車單
+            {viewTab === 'driver' && selectedDriverObj
+              ? `列印 ${selectedDriverObj.name} 派車單`
+              : '列印派車單'}
           </button>
         </div>
+      </section>
+
+      {/* 1B. 檢視模式分頁：全部派車單（時間軸） / 司機專屬檢視（依司機） */}
+      <section className="no-print occ-panel space-y-3 rounded-2xl p-3.5 sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="單日派車單檢視方式"
+            className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-bold dark:border-slate-700 dark:bg-slate-950"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewTab === 'all'}
+              onClick={() => handleSwitchViewTab('all')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition cursor-pointer ${
+                viewTab === 'all'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white/80 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+              全部派車單（時間軸）
+              <span
+                className={`font-mono-num rounded px-1.5 py-px text-[10px] ${
+                  viewTab === 'all'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {dayDispatches.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewTab === 'driver'}
+              onClick={() => handleSwitchViewTab('driver')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 transition cursor-pointer ${
+                viewTab === 'driver'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-white/80 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              司機專屬檢視（依司機）
+            </button>
+          </div>
+
+          {viewTab === 'driver' && selectedDriverObj && (
+            <button
+              type="button"
+              onClick={() => handleSelectDriverFilter('')}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              顯示全部司機
+            </button>
+          )}
+        </div>
+
+        {/* 司機大按鈕選取列（僅於「司機專屬檢視」分頁顯示，會自動記憶上次點選的司機） */}
+        {viewTab === 'driver' && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/80 pt-3 dark:border-slate-800">
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+              點選司機姓名：
+            </span>
+            <button
+              type="button"
+              onClick={() => handleSelectDriverFilter('')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                effectiveDriverId === ''
+                  ? 'border-teal-600 bg-teal-600 text-white shadow-xs'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-teal-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+            >
+              <span>全部司機</span>
+              <span
+                className={`font-mono-num rounded-md px-1.5 py-px text-[10px] ${
+                  effectiveDriverId === ''
+                    ? 'bg-white/25 text-white'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {dayDispatches.length} 趟
+              </span>
+            </button>
+            {drivers.map((drv) => {
+              const count = driverTripCountMap.get(drv.id) || 0;
+              const isSelected = effectiveDriverId === drv.id;
+              const isOnLeave = driverLeaveOnDateSet.has(drv.id);
+              return (
+                <button
+                  key={drv.id}
+                  type="button"
+                  onClick={() => handleSelectDriverFilter(drv.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                    isSelected
+                      ? 'border-teal-600 bg-teal-600 text-white shadow-xs'
+                      : count > 0
+                        ? 'border-teal-300/80 bg-teal-50/80 text-teal-900 hover:bg-teal-100 dark:border-teal-500/40 dark:bg-teal-950/35 dark:text-teal-200'
+                        : 'border-slate-200 bg-slate-50 text-slate-400 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
+                  }`}
+                >
+                  <span>{drv.name}</span>
+                  {isOnLeave && (
+                    <span
+                      className={`rounded px-1 py-px text-[9px] font-extrabold ${
+                        isSelected
+                          ? 'bg-rose-400 text-slate-950'
+                          : 'bg-rose-100 text-rose-700 dark:bg-rose-500/25 dark:text-rose-300'
+                      }`}
+                    >
+                      休
+                    </span>
+                  )}
+                  <span
+                    className={`font-mono-num rounded-md px-1.5 py-px text-[10px] ${
+                      isSelected
+                        ? 'bg-white/25 text-white'
+                        : count > 0
+                          ? 'bg-teal-600 text-white'
+                          : 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-500'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* 從行控軌道模擬盤點選跳轉的焦點提示橫幅 */}
@@ -522,9 +808,18 @@ export function DailyDispatchPage() {
             </span>
             <h2 className="font-mono-num text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-white print:text-black">
               {targetDate} 派車明細表
+              {viewTab === 'driver' && selectedDriverObj && (
+                <span className="ml-2 font-sans text-base font-extrabold text-teal-700 dark:text-teal-400 print:text-black">
+                  — 司機：{selectedDriverObj.name}
+                </span>
+              )}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 print:text-black">
-              FleetPulse 企業派車管理系統 — 共 {dayDispatches.length} 筆任務，已發車{' '}
+              FleetPulse 企業派車管理系統 — 共 {visibleDispatches.length} 筆任務，已完成{' '}
+              <span className="font-mono-num font-bold text-lime-700 dark:text-lime-400 print:text-black">
+                {returnedCount}
+              </span>{' '}
+              筆，已發車{' '}
               <span className="font-mono-num font-bold text-blue-600 dark:text-blue-400 print:text-black">
                 {departedCount}
               </span>{' '}
@@ -544,61 +839,56 @@ export function DailyDispatchPage() {
           </div>
         </div>
 
-        {dayDispatches.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 py-14 text-center text-sm font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400 print:border-black print:text-black">
-            當日無派車排程
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {dayDispatches.map((d) => {
-              const drv = drivers.find((x) => x.id === d.driverId);
-              const veh = vehicles.find((x) => x.id === d.vehicleId);
-              const ven = vendors.find((x) => x.id === d.vendorId);
-              const status = getDispatchLiveStatus(
-                d.date,
-                d.startTime,
-                d.endTime
-              );
-              const accent = resolveDispatchAccent(d.color);
-              const hasFuelToday = veh
-                ? fueledVehicleIdsOnDate.has(veh.id)
-                : false;
-              const departedDisplay = formatEventTime(d.departedAt, d.date);
-              const arrivalDisplay = formatEventTime(d.arrivedAt, d.date);
-              const actualDuration = calculateActualDuration(
-                d.departedAt,
-                d.arrivedAt,
-                d.date
-              );
-              const isHighlighted = Boolean(
-                highlightedId && d.id === highlightedId
-              );
+        {(() => {
+          const renderDispatchCard = (d: Dispatch) => {
+            const drv = drivers.find((x) => x.id === d.driverId);
+            const veh = vehicles.find((x) => x.id === d.vehicleId);
+            const ven = vendors.find((x) => x.id === d.vendorId);
+            const status = getDispatchLiveStatus(
+              d.date,
+              d.startTime,
+              d.endTime
+            );
+            const accent = resolveDispatchAccent(d.color);
+            const hasFuelToday = veh
+              ? fueledVehicleIdsOnDate.has(veh.id)
+              : false;
+            const departedDisplay = formatEventTime(d.departedAt, d.date);
+            const arrivalDisplay = formatEventTime(d.arrivedAt, d.date);
+            const actualDuration = calculateActualDuration(
+              d.departedAt,
+              d.arrivedAt,
+              d.date
+            );
+            const isHighlighted = Boolean(
+              highlightedId && d.id === highlightedId
+            );
 
-              let cardHighlight =
-                'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/80';
-              if (isHighlighted) {
-                cardHighlight =
-                  'occ-highlight-card border-cyan-500 bg-cyan-50/85 ring-4 ring-cyan-400/45 dark:border-cyan-400 dark:bg-cyan-950/55 dark:ring-cyan-400/35';
-              } else if (d.arrivedAt) {
-                cardHighlight =
-                  'border-emerald-300/90 bg-emerald-50/25 dark:border-emerald-500/40 dark:bg-emerald-950/15';
-              } else if (d.departedAt || status === 'active') {
-                cardHighlight =
-                  'border-blue-500/70 bg-blue-50/35 ring-1 ring-blue-500/20 dark:border-blue-500/60 dark:bg-blue-950/20';
-              } else if (status === 'upcoming') {
-                cardHighlight =
-                  'border-amber-400/70 bg-amber-50/30 dark:border-amber-500/40 dark:bg-amber-950/15';
-              } else if (status === 'completed') {
-                cardHighlight =
-                  'border-slate-200 bg-slate-50/70 opacity-85 hover:opacity-100 dark:border-slate-800 dark:bg-slate-900/40';
-              }
+            let cardHighlight =
+              'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/80';
+            if (isHighlighted) {
+              cardHighlight =
+                'occ-highlight-card border-cyan-500 bg-cyan-50/85 ring-4 ring-cyan-400/45 dark:border-cyan-400 dark:bg-cyan-950/55 dark:ring-cyan-400/35';
+            } else if (d.arrivedAt) {
+              cardHighlight =
+                'border-emerald-300/90 bg-emerald-50/25 dark:border-emerald-500/40 dark:bg-emerald-950/15';
+            } else if (d.departedAt || status === 'active') {
+              cardHighlight =
+                'border-blue-500/70 bg-blue-50/35 ring-1 ring-blue-500/20 dark:border-blue-500/60 dark:bg-blue-950/20';
+            } else if (status === 'upcoming') {
+              cardHighlight =
+                'border-amber-400/70 bg-amber-50/30 dark:border-amber-500/40 dark:bg-amber-950/15';
+            } else if (status === 'completed') {
+              cardHighlight =
+                'border-slate-200 bg-slate-50/70 opacity-85 hover:opacity-100 dark:border-slate-800 dark:bg-slate-900/40';
+            }
 
-              return (
-                <article
-                  key={d.id}
-                  ref={isHighlighted ? highlightedCardRef : undefined}
-                  className={`print-card flex flex-col overflow-hidden rounded-2xl border-2 transition ${cardHighlight}`}
-                >
+            return (
+              <article
+                key={d.id}
+                ref={isHighlighted ? highlightedCardRef : undefined}
+                className={`print-card flex flex-col overflow-hidden rounded-2xl border-2 transition ${cardHighlight}`}
+              >
                   {/* 剛才點選的派車單顯眼頂部橫條（不列印） */}
                   {isHighlighted && (
                     <div className="no-print flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-cyan-600 via-sky-600 to-blue-600 px-4 py-1.5 text-xs font-bold text-white">
@@ -896,9 +1186,73 @@ export function DailyDispatchPage() {
                   </div>
                 </article>
               );
-            })}
-          </div>
-        )}
+            };
+
+            if (visibleDispatches.length === 0) {
+              return (
+                <div className="rounded-xl border border-dashed border-slate-300 py-14 text-center text-sm font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400 print:border-black print:text-black">
+                  {viewTab === 'driver' && selectedDriverObj
+                    ? `司機「${selectedDriverObj.name}」於 ${targetDate} 無派車排程`
+                    : '當日無派車排程'}
+                </div>
+              );
+            }
+
+            if (viewTab === 'all') {
+              return (
+                <div className="space-y-4">
+                  {visibleDispatches.map((d) => renderDispatchCard(d))}
+                </div>
+              );
+            }
+
+            /* 司機專屬檢視分頁：依司機清晰分組並附個人當日任務摘要條 */
+            return (
+              <div className="space-y-6">
+                {groupedByDriverOnDate.map((group) => (
+                  <div key={group.driverId} className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-300/80 bg-teal-50/80 px-4 py-2.5 dark:border-teal-500/40 dark:bg-teal-950/35 print:border-black print:bg-transparent">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-base font-extrabold text-teal-900 dark:text-teal-200 print:text-black">
+                          <User className="h-4 w-4 text-teal-600 dark:text-teal-400 print:hidden" />
+                          {group.driverName}
+                        </span>
+                        {group.department && (
+                          <span className="rounded bg-white/80 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-900 dark:text-slate-300 print:border print:border-black print:text-black">
+                            {group.department}
+                          </span>
+                        )}
+                        <span className="font-mono-num rounded-md bg-teal-600 px-2 py-0.5 text-xs font-bold text-white print:border print:border-black print:bg-transparent print:text-black">
+                          共 {group.trips.length} 趟 · 已完成{' '}
+                          {group.finishedCount} 趟
+                        </span>
+                      </div>
+
+                      <div className="font-mono-num flex flex-wrap items-center gap-2 text-xs font-bold">
+                        <span className="text-slate-600 dark:text-slate-300 print:text-black">
+                          預計 {group.totalHours.toFixed(1)}h
+                        </span>
+                        {group.outboundSummary.totalQty > 0 && (
+                          <span className="rounded-md border border-orange-300 bg-orange-50 px-2 py-0.5 text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300 print:border-black print:bg-transparent print:text-black">
+                            送出 {group.outboundSummary.totalQty} 件
+                          </span>
+                        )}
+                        {group.returnSummary.totalQty > 0 && (
+                          <span className="rounded-md border border-pink-300 bg-pink-50 px-2 py-0.5 text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300 print:border-black print:bg-transparent print:text-black">
+                            回廠 {group.returnSummary.totalQty} 件
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      {group.trips.map((d) => renderDispatchCard(d))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
 
         {/* 列印專屬簽核欄 */}
         <div className="print-only mt-10 hidden border-t border-black pt-6">

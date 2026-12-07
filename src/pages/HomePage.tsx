@@ -149,6 +149,13 @@ export function HomePage() {
 
   // 軌道模擬盤檢視日期（預設今日，可切換前後日期檢視預排或歷史行程）
   const [mimicDate, setMimicDate] = useState(() => getTodayString());
+  // 軌道模擬盤分軌方式：依車輛 / 依司機
+  const [mimicGroupBy, setMimicGroupBy] = useState<'vehicle' | 'driver'>(
+    'vehicle'
+  );
+  // 行控營運關鍵指標檢視模式：營運總覽（車輛） / 司機視角（當日派車）
+  const [kpiViewMode, setKpiViewMode] = useState<'fleet' | 'driver'>('fleet');
+  const [kpiSelectedDriverId, setKpiSelectedDriverId] = useState('');
 
   // 最下方派車狀況統計圖表狀態（預設本週）
   const [chartScope, setChartScope] = useState<ChartScope>('week');
@@ -246,7 +253,59 @@ export function HomePage() {
     };
   }, [vehicles, dispatches, mimicDate, currentMonth, now]);
 
-  // 依車輛分組指定日期（mimicDate）車次，渲染 OCC 軌道模擬盤 (Mimic Track Lanes)
+  // 依司機分組指定日期（mimicDate）當日派車任務（供「行控營運關鍵指標 → 司機視角」呈現）
+  const driverDailyGroups = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      {
+        driverId: string;
+        driverName: string;
+        department: string;
+        trips: Dispatch[];
+        finishedCount: number;
+        totalHours: number;
+        outboundItems: CargoItem[];
+        returnItems: CargoItem[];
+      }
+    >();
+
+    for (const d of kpi.selectedDayDispatches) {
+      const drvObj = drivers.find((x) => x.id === d.driverId);
+      const key = d.driverId || 'unassigned';
+      const entry = groupsMap.get(key) ?? {
+        driverId: key,
+        driverName: drvObj?.name || '未指派司機',
+        department: drvObj?.department || '',
+        trips: [],
+        finishedCount: 0,
+        totalHours: 0,
+        outboundItems: [],
+        returnItems: [],
+      };
+      entry.trips.push(d);
+      if (d.returnedToFactoryAt) entry.finishedCount += 1;
+      entry.totalHours += Number(d.hours) || 0;
+      const split = getDispatchSplitCargo(d);
+      if (split.hasOutbound) entry.outboundItems.push(...split.outboundItems);
+      if (split.hasReturn) entry.returnItems.push(...split.returnItems);
+      groupsMap.set(key, entry);
+    }
+
+    return Array.from(groupsMap.values())
+      .map((g) => ({
+        ...g,
+        outboundSummary: summarizeCargoItems(g.outboundItems),
+        returnSummary: summarizeCargoItems(g.returnItems),
+      }))
+      .sort((a, b) => b.trips.length - a.trips.length);
+  }, [kpi.selectedDayDispatches, drivers]);
+
+  const visibleDriverDailyGroups = useMemo(() => {
+    if (!kpiSelectedDriverId) return driverDailyGroups;
+    return driverDailyGroups.filter((g) => g.driverId === kpiSelectedDriverId);
+  }, [driverDailyGroups, kpiSelectedDriverId]);
+
+  // 依車輛或依司機分組指定日期（mimicDate）車次，渲染 OCC 軌道模擬盤 (Mimic Track Lanes)
   const mimicData = useMemo(() => {
     const dayDispatches = dispatches
       .filter((d) => d.date === mimicDate)
@@ -254,7 +313,12 @@ export function HomePage() {
 
     const lanesMap = new Map<
       string,
-      { vehicleId: string; plate: string; brand: string; trips: Dispatch[] }
+      {
+        laneKey: string;
+        primaryLabel: string;
+        secondaryLabel: string;
+        trips: Dispatch[];
+      }
     >();
 
     // 預設核心派車營運區段為 08:00 - 17:00（9 小時高解析顯示，遇超時排程則自動擴展）
@@ -279,17 +343,42 @@ export function HomePage() {
       if (d.vehicleId) vehicleIds.add(d.vehicleId);
       if (d.driverId) driverIds.add(d.driverId);
 
-      const veh = vehicles.find((v) => v.id === d.vehicleId);
-      const key = d.vehicleId || `unassigned-${d.id}`;
-      const existing = lanesMap.get(key) ?? {
-        vehicleId: key,
-        plate: veh?.plate || '未指派車輛',
-        brand: veh?.brand || '',
-        trips: [],
-      };
-      existing.trips.push(d);
-      lanesMap.set(key, existing);
+      if (mimicGroupBy === 'driver') {
+        const drv = drivers.find((x) => x.id === d.driverId);
+        const key = d.driverId || `unassigned-drv-${d.id}`;
+        const existing = lanesMap.get(key) ?? {
+          laneKey: key,
+          primaryLabel: drv?.name || '未指派司機',
+          secondaryLabel: drv?.department || '',
+          trips: [],
+        };
+        existing.trips.push(d);
+        lanesMap.set(key, existing);
+      } else {
+        const veh = vehicles.find((v) => v.id === d.vehicleId);
+        const key = d.vehicleId || `unassigned-${d.id}`;
+        const existing = lanesMap.get(key) ?? {
+          laneKey: key,
+          primaryLabel: veh?.plate || '未指派車輛',
+          secondaryLabel: veh?.brand || '',
+          trips: [],
+        };
+        existing.trips.push(d);
+        lanesMap.set(key, existing);
+      }
     }
+
+    const lanes = Array.from(lanesMap.values()).map((lane) => {
+      if (mimicGroupBy !== 'driver') return lane;
+      const laneHours = lane.trips.reduce(
+        (sum, t) => sum + (Number(t.hours) || 0),
+        0
+      );
+      return {
+        ...lane,
+        secondaryLabel: `${lane.trips.length} 趟 · ${laneHours.toFixed(1)}h`,
+      };
+    });
 
     const startWindow = Math.max(0, Math.min(8, Math.floor(minHour)));
     const endWindow = Math.min(24, Math.max(17, Math.ceil(maxHour)));
@@ -324,7 +413,7 @@ export function HomePage() {
 
     return {
       dispatches: dayDispatches,
-      lanes: Array.from(lanesMap.values()),
+      lanes,
       totalTrips: dayDispatches.length,
       totalHours,
       vehicleCount: vehicleIds.size,
@@ -342,7 +431,7 @@ export function HomePage() {
       nowPercent,
       nowLabel,
     };
-  }, [dispatches, mimicDate, todayStr, vehicles, now]);
+  }, [dispatches, mimicDate, mimicGroupBy, todayStr, vehicles, drivers, now]);
 
   // 週／月派車狀況統計圖表計算
   const dispatchChart = useMemo(() => {
@@ -548,8 +637,43 @@ export function HomePage() {
               </div>
             </div>
 
-            {/* 切換檢視日期控制列 + 快速動作 */}
+            {/* 切換檢視日期控制列 + 依車輛/依司機切換 + 快速動作 */}
             <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="tablist"
+                aria-label="軌道模擬盤分軌模式"
+                className="inline-flex items-center rounded-xl border border-cyan-500/30 bg-slate-900/90 p-0.5 text-[11px] font-bold"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mimicGroupBy === 'vehicle'}
+                  onClick={() => setMimicGroupBy('vehicle')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                    mimicGroupBy === 'vehicle'
+                      ? 'bg-cyan-500 text-slate-950 shadow-xs'
+                      : 'text-cyan-200/80 hover:text-white'
+                  }`}
+                >
+                  <Car className="h-3.5 w-3.5" aria-hidden="true" />
+                  依車輛
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mimicGroupBy === 'driver'}
+                  onClick={() => setMimicGroupBy('driver')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition cursor-pointer ${
+                    mimicGroupBy === 'driver'
+                      ? 'bg-teal-400 text-slate-950 shadow-xs'
+                      : 'text-cyan-200/80 hover:text-white'
+                  }`}
+                >
+                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                  依司機
+                </button>
+              </div>
+
               <div className="flex items-center gap-1 rounded-xl border border-cyan-500/30 bg-slate-900/85 p-1">
                 <button
                   type="button"
@@ -660,7 +784,9 @@ export function HomePage() {
                 <span className="text-white">廠商</span>
                 <span className="text-sky-300">(縣市/鄉鎮區)</span>
                 <span className="text-slate-500">-</span>
-                <span className="text-amber-300">司機</span>
+                <span className="text-amber-300">
+                  {mimicGroupBy === 'driver' ? '車牌' : '司機'}
+                </span>
                 <span className="text-slate-600">·</span>
                 <span className="font-mono-num text-emerald-300">排程時間</span>
               </span>
@@ -728,7 +854,9 @@ export function HomePage() {
                 {/* Time Axis Header */}
                 <div className="mb-2 flex items-center">
                   <div className="font-mono-num w-32 shrink-0 text-[10px] font-bold tracking-widest text-cyan-300/80 uppercase">
-                    TRACK / PLATE
+                    {mimicGroupBy === 'driver'
+                      ? 'DRIVER / TRIPS'
+                      : 'TRACK / PLATE'}
                   </div>
                   <div className="relative h-6 flex-1">
                     {mimicData.ticks.map((h) => {
@@ -769,21 +897,28 @@ export function HomePage() {
                     );
                     return (
                     <div
-                      key={lane.vehicleId}
+                      key={lane.laneKey}
                       className="flex items-center rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2.5"
                     >
-                      {/* Left Track / Vehicle ID */}
+                      {/* Left Track / Vehicle or Driver ID */}
                       <div className="flex w-32 shrink-0 items-center gap-2 pr-2.5 pt-2">
-                        <span className="occ-line-badge bg-cyan-500/20 px-1.5 py-1 text-[10px] text-cyan-300 ring-1 ring-cyan-400/35">
-                          T{String(laneIdx + 1).padStart(2, '0')}
+                        <span
+                          className={`occ-line-badge px-1.5 py-1 text-[10px] ring-1 ${
+                            mimicGroupBy === 'driver'
+                              ? 'bg-teal-500/20 text-teal-300 ring-teal-400/40'
+                              : 'bg-cyan-500/20 text-cyan-300 ring-cyan-400/35'
+                          }`}
+                        >
+                          {mimicGroupBy === 'driver' ? 'D' : 'T'}
+                          {String(laneIdx + 1).padStart(2, '0')}
                         </span>
                         <div className="min-w-0">
                           <div className="occ-plate-tag truncate text-xs font-bold text-white">
-                            {lane.plate}
+                            {lane.primaryLabel}
                           </div>
-                          {lane.brand && (
+                          {lane.secondaryLabel && (
                             <div className="truncate text-[10px] text-slate-400">
-                              {lane.brand}
+                              {lane.secondaryLabel}
                             </div>
                           )}
                         </div>
@@ -843,6 +978,11 @@ export function HomePage() {
                           const drv =
                             drivers.find((x) => x.id === d.driverId)?.name ||
                             '未知司機';
+                          const vehPlate =
+                            vehicles.find((x) => x.id === d.vehicleId)?.plate ||
+                            '未知車輛';
+                          const rightLabel =
+                            mimicGroupBy === 'driver' ? vehPlate : drv;
                           const venObj = vendors.find(
                             (x) => x.id === d.vendorId
                           );
@@ -900,14 +1040,21 @@ export function HomePage() {
                             statusLabel = '即將發車';
                           }
 
-                          const targetUrl = `/daily?date=${encodeURIComponent(
-                            d.date
-                          )}&highlight=${encodeURIComponent(d.id)}`;
+                          const targetUrl =
+                            mimicGroupBy === 'driver' && d.driverId
+                              ? `/daily?date=${encodeURIComponent(
+                                  d.date
+                                )}&tab=driver&driver=${encodeURIComponent(
+                                  d.driverId
+                                )}&highlight=${encodeURIComponent(d.id)}`
+                              : `/daily?date=${encodeURIComponent(
+                                  d.date
+                                )}&highlight=${encodeURIComponent(d.id)}`;
                           const anchorRight = leftPct + widthPct > 84;
                           const spreadStamps = widthPct >= 20;
                           const line1Text = `${venName}${
                             regionLabel ? `(${regionLabel})` : ''
-                          }-${drv}`;
+                          }-${rightLabel}`;
                           const line2Text = `${d.startTime} - ${d.endTime}`;
                           const splitCargo = getDispatchSplitCargo(d);
                           const cargoTooltipParts: string[] = [];
@@ -1022,7 +1169,7 @@ export function HomePage() {
                                       )}
                                       <span className="text-slate-400">-</span>
                                       <span className="font-bold text-amber-300">
-                                        {drv}
+                                        {rightLabel}
                                       </span>
                                     </MimicMarqueeLabel>
                                   </div>
@@ -1418,9 +1565,9 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* 3. 五大營運 KPI 儀表箱（派車任務、送出物料、回廠物料與軌道模擬盤日期同步） */}
+      {/* 3. 行控營運關鍵指標（支援「車輛營運總覽」↔「司機視角」切換，並與軌道模擬盤日期同步） */}
       <section aria-label="營運指標總覽">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <Activity
               className="h-4 w-4 text-cyan-600 dark:text-cyan-400"
@@ -1432,12 +1579,51 @@ export function HomePage() {
             <span className="font-mono-num rounded-md border border-cyan-400/50 bg-cyan-50 px-2 py-0.5 text-[11px] font-bold text-cyan-800 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-300">
               {mimicData.isToday ? '今日' : '檢視日'} · {mimicDate}
             </span>
-            <span className="font-mono-num rounded-md border border-slate-300/80 bg-white/80 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
-              月支出 · {currentMonth}
-            </span>
+            {kpiViewMode === 'fleet' && (
+              <span className="font-mono-num rounded-md border border-slate-300/80 bg-white/80 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
+                月支出 · {currentMonth}
+              </span>
+            )}
+          </div>
+
+          {/* 切換按鈕：營運總覽（車輛） / 司機視角（當日派車） */}
+          <div
+            role="tablist"
+            aria-label="行控營運關鍵指標檢視模式"
+            className="inline-flex rounded-xl border border-slate-200 bg-white/90 p-1 text-xs font-bold shadow-2xs dark:border-slate-700 dark:bg-slate-900"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={kpiViewMode === 'fleet'}
+              onClick={() => setKpiViewMode('fleet')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition cursor-pointer ${
+                kpiViewMode === 'fleet'
+                  ? 'bg-cyan-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Car className="h-3.5 w-3.5" aria-hidden="true" />
+              營運總覽（車輛）
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={kpiViewMode === 'driver'}
+              onClick={() => setKpiViewMode('driver')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition cursor-pointer ${
+                kpiViewMode === 'driver'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              司機視角（當日派車）
+            </button>
           </div>
         </div>
 
+        {kpiViewMode === 'fleet' ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {/* KPI 1：今日／指定日派車任務（含已完成，與軌道模擬盤日期同步） */}
           <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
@@ -1660,6 +1846,251 @@ export function HomePage() {
             </p>
           </div>
         </div>
+        ) : (
+        /* 司機視角：快速點選司機 + 一目了然當日派車任務卡 */
+        <div className="space-y-4">
+          {/* 司機快速選取大按鈕列 */}
+          <div className="occ-panel flex flex-wrap items-center gap-2 rounded-2xl p-3.5">
+            <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300">
+              <Users className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+              點選司機快速檢視：
+            </span>
+            <button
+              type="button"
+              onClick={() => setKpiSelectedDriverId('')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                kpiSelectedDriverId === ''
+                  ? 'border-teal-600 bg-teal-600 text-white shadow-xs'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-teal-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+              }`}
+            >
+              <span>全部司機</span>
+              <span
+                className={`font-mono-num rounded-md px-1.5 py-px text-[10px] ${
+                  kpiSelectedDriverId === ''
+                    ? 'bg-white/25 text-white'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {kpi.selectedDayDispatches.length} 趟
+              </span>
+            </button>
+            {drivers.map((drv) => {
+              const drvGroup = driverDailyGroups.find(
+                (g) => g.driverId === drv.id
+              );
+              const tripCount = drvGroup?.trips.length || 0;
+              const active = kpiSelectedDriverId === drv.id;
+              return (
+                <button
+                  key={drv.id}
+                  type="button"
+                  onClick={() => setKpiSelectedDriverId(drv.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                    active
+                      ? 'border-teal-600 bg-teal-600 text-white shadow-xs'
+                      : tripCount > 0
+                        ? 'border-teal-300/80 bg-teal-50/80 text-teal-900 hover:bg-teal-100 dark:border-teal-500/40 dark:bg-teal-950/35 dark:text-teal-200'
+                        : 'border-slate-200 bg-slate-50 text-slate-400 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
+                  }`}
+                >
+                  <span>{drv.name}</span>
+                  <span
+                    className={`font-mono-num rounded-md px-1.5 py-px text-[10px] ${
+                      active
+                        ? 'bg-white/25 text-white'
+                        : tripCount > 0
+                          ? 'bg-teal-600 text-white'
+                          : 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-500'
+                    }`}
+                  >
+                    {tripCount}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {visibleDriverDailyGroups.length === 0 ? (
+            <div className="occ-panel rounded-2xl py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+              {kpiSelectedDriverId
+                ? `「${
+                    drivers.find((d) => d.id === kpiSelectedDriverId)?.name ||
+                    '此司機'
+                  }」於 ${mimicDate} 無派車任務`
+                : `${mimicDate} 目前尚未安排任何司機派車任務`}
+            </div>
+          ) : (
+            <div
+              className={`grid grid-cols-1 gap-4 ${
+                visibleDriverDailyGroups.length > 1 ? 'lg:grid-cols-2' : ''
+              }`}
+            >
+              {visibleDriverDailyGroups.map((group, gIdx) => (
+                <div
+                  key={group.driverId}
+                  className="occ-panel relative overflow-hidden rounded-2xl"
+                >
+                  <div
+                    className="h-1 w-full bg-gradient-to-r from-teal-500 via-cyan-500 to-emerald-500"
+                    aria-hidden="true"
+                  />
+                  {/* 司機卡片標頭 */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="flex items-center gap-2.5">
+                      <span className="occ-line-badge h-8 w-9 bg-teal-600 text-xs text-white">
+                        D{String(gIdx + 1).padStart(2, '0')}
+                      </span>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-base font-extrabold text-slate-900 dark:text-white">
+                            {group.driverName}
+                          </span>
+                          {group.department && (
+                            <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                              {group.department}
+                            </span>
+                          )}
+                          <span className="font-mono-num rounded-md bg-lime-100 px-2 py-0.5 text-[11px] font-bold text-lime-800 dark:bg-lime-500/20 dark:text-lime-300">
+                            已完成 {group.finishedCount} / {group.trips.length} 趟
+                          </span>
+                        </div>
+                        <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span>總工時 {group.totalHours.toFixed(1)}h</span>
+                          {group.outboundSummary.totalQty > 0 && (
+                            <span className="font-bold text-orange-600 dark:text-orange-400">
+                              · 送出 {group.outboundSummary.totalQty} 件
+                            </span>
+                          )}
+                          {group.returnSummary.totalQty > 0 && (
+                            <span className="font-bold text-pink-600 dark:text-pink-400">
+                              · 回廠 {group.returnSummary.totalQty} 件
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <Link
+                      to={`/daily?date=${encodeURIComponent(
+                        mimicDate
+                      )}&tab=driver&driver=${encodeURIComponent(
+                        group.driverId
+                      )}`}
+                      className="inline-flex items-center gap-1 rounded-xl border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 transition hover:bg-teal-600 hover:text-white dark:border-teal-500/40 dark:bg-teal-500/15 dark:text-teal-300 dark:hover:bg-teal-600 dark:hover:text-white"
+                    >
+                      前往單日派車單
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  </div>
+
+                  {/* 該司機當日每趟明細 */}
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800/90">
+                    {group.trips.map((d, tIdx) => {
+                      const veh = vehicles.find((v) => v.id === d.vehicleId);
+                      const ven = vendors.find((v) => v.id === d.vendorId);
+                      const regionLabel = getVendorRegionLabel(ven);
+                      const split = getDispatchSplitCargo(d);
+                      const status = getDispatchLiveStatus(
+                        d.date,
+                        d.startTime,
+                        d.endTime,
+                        now
+                      );
+                      return (
+                        <Link
+                          key={d.id}
+                          to={`/daily?date=${encodeURIComponent(
+                            d.date
+                          )}&tab=driver&driver=${encodeURIComponent(
+                            group.driverId
+                          )}&highlight=${encodeURIComponent(d.id)}`}
+                          className="flex flex-col gap-2 px-4 py-3 transition hover:bg-teal-50/45 dark:hover:bg-teal-950/25"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-num inline-flex h-5 w-6 items-center justify-center rounded bg-slate-200/80 text-[10px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                {String(tIdx + 1).padStart(2, '0')}
+                              </span>
+                              <span className="font-mono-num rounded-lg bg-slate-900 px-2.5 py-0.5 text-xs font-bold text-cyan-300">
+                                {d.startTime} - {d.endTime}
+                              </span>
+                              <span className="occ-plate-tag inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-bold text-sky-700 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-300">
+                                <Car className="h-3 w-3" aria-hidden="true" />
+                                {veh?.plate || '未知車輛'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                              {d.returnedToFactoryAt ? (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-lime-500/40 bg-lime-500/15 px-2 py-0.5 text-lime-800 dark:text-lime-300">
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  已完成 {formatShortTime(d.returnedToFactoryAt)}
+                                </span>
+                              ) : d.arrivedAt ? (
+                                <span className="rounded-md border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-cyan-800 dark:text-cyan-300">
+                                  已抵達 {formatShortTime(d.arrivedAt)}
+                                </span>
+                              ) : d.departedAt ? (
+                                <span className="rounded-md border border-blue-500/35 bg-blue-500/10 px-2 py-0.5 text-blue-700 dark:text-blue-300">
+                                  已發車 {formatShortTime(d.departedAt)}
+                                </span>
+                              ) : status === 'active' ? (
+                                <span className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
+                                  行駛中
+                                </span>
+                              ) : status === 'upcoming' ? (
+                                <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-800 dark:text-amber-300">
+                                  待發車
+                                </span>
+                              ) : (
+                                <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                                  已結束
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="inline-flex items-center gap-1 font-bold text-slate-900 dark:text-white">
+                              <MapPin
+                                className="h-3.5 w-3.5 text-orange-500"
+                                aria-hidden="true"
+                              />
+                              {ven?.name || '未知廠商'}
+                              {regionLabel && (
+                                <span className="font-semibold text-sky-600 dark:text-sky-400">
+                                  ({regionLabel})
+                                </span>
+                              )}
+                            </span>
+                            {split.hasOutbound && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-orange-400/40 bg-orange-50 px-2 py-0.5 text-[11px] font-bold text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300">
+                                <span className="rounded bg-orange-500 px-1 py-px text-[9px] text-white">
+                                  送出
+                                </span>
+                                {split.outboundText}
+                              </span>
+                            )}
+                            {split.hasReturn && (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-pink-400/40 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300">
+                                <span className="rounded bg-pink-600 px-1 py-px text-[9px] text-white">
+                                  回廠
+                                </span>
+                                {split.returnText}
+                              </span>
+                            )}
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        )}
       </section>
 
       {/* 4. 本週／當月派車狀況統計圖表區塊（取代核心管理模組） */}
