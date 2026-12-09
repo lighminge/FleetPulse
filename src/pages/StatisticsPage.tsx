@@ -21,10 +21,7 @@ import {
 } from 'lucide-react';
 import { useFleetStore } from '../store/useFleetStore';
 import { getCurrentMonthString } from '../lib/dateUtils';
-import {
-  CONTAINER_TYPE_LIST,
-  getDispatchSplitCargo,
-} from '../lib/cargoUtils';
+import { getDispatchSplitCargo } from '../lib/cargoUtils';
 import type {
   MaintenanceItem,
   MaterialContainerType,
@@ -122,6 +119,7 @@ export function StatisticsPage() {
   const drivers = useFleetStore((s) => s.drivers);
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
+  const containerTypes = useFleetStore((s) => s.containerTypes);
 
   // 核心模式切換：加油支出 / 保養支出 / 目的地(廠商) / 物料送出回廠
   const [statMode, setStatMode] = useState<StatMode>('fuel');
@@ -470,16 +468,16 @@ export function StatisticsPage() {
 
   // ==================== 4. 物料送出與回廠統計資料 ====================
   const materialStatData = useMemo(() => {
-    const emptyContainers = (): Record<MaterialContainerType, number> => ({
-      鐵桶: 0,
-      塑膠箱: 0,
-      紙箱: 0,
-      折疊籠: 0,
-    });
+    const emptyContainers = (): Record<string, number> => {
+      const rec: Record<string, number> = {};
+      for (const c of containerTypes) rec[c] = 0;
+      return rec;
+    };
 
     if (isInvalidDateRange) {
       return {
         rows: [] as MaterialFlowRow[],
+        allContainerKeys: [...containerTypes],
         outboundTotalQty: 0,
         outboundRowCount: 0,
         outboundTripCount: 0,
@@ -609,17 +607,17 @@ export function StatisticsPage() {
         outboundTotalQty += r.containerQty;
         outboundRowCount += 1;
         outboundTripSet.add(r.dispatchId);
-        if (r.containerType in outboundByContainer) {
-          outboundByContainer[r.containerType] += r.containerQty;
-        }
+        const cKey = r.containerType || '其他';
+        outboundByContainer[cKey] =
+          (outboundByContainer[cKey] || 0) + r.containerQty;
       } else {
         returnTotalQty += r.containerQty;
         returnRowCount += 1;
         returnTripSet.add(r.dispatchId);
         if (r.isReturnedDone) returnDoneQty += r.containerQty;
-        if (r.containerType in returnByContainer) {
-          returnByContainer[r.containerType] += r.containerQty;
-        }
+        const cKey = r.containerType || '其他';
+        returnByContainer[cKey] =
+          (returnByContainer[cKey] || 0) + r.containerQty;
       }
 
       const mEntry = byMaterial.get(r.materialName) ?? {
@@ -660,8 +658,17 @@ export function StatisticsPage() {
       .map(([month, data]) => ({ month, ...data }))
       .sort((a, b) => a.month.localeCompare(b.month));
 
+    const allContainerKeys = Array.from(
+      new Set([
+        ...containerTypes,
+        ...Object.keys(outboundByContainer),
+        ...Object.keys(returnByContainer),
+      ])
+    );
+
     return {
       rows,
+      allContainerKeys,
       outboundTotalQty,
       outboundRowCount,
       outboundTripCount: outboundTripSet.size,
@@ -682,6 +689,7 @@ export function StatisticsPage() {
     vendors,
     drivers,
     vehicles,
+    containerTypes,
     startDate,
     endDate,
     filterVehicleId,
@@ -1242,16 +1250,16 @@ export function StatisticsPage() {
               <span className="text-xs font-semibold text-slate-400">件容器</span>
             </div>
             <div className="mt-2 flex flex-wrap gap-1 text-[10px] font-bold">
-              {CONTAINER_TYPE_LIST.filter(
-                (c) => materialStatData.outboundByContainer[c] > 0
-              ).map((c) => (
-                <span
-                  key={c}
-                  className="font-mono-num rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
-                >
-                  {c} {materialStatData.outboundByContainer[c]}
-                </span>
-              ))}
+              {Object.entries(materialStatData.outboundByContainer)
+                .filter(([, qty]) => qty > 0)
+                .map(([c, qty]) => (
+                  <span
+                    key={c}
+                    className="font-mono-num rounded border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
+                  >
+                    {c} {qty}
+                  </span>
+                ))}
             </div>
           </div>
 
@@ -1272,16 +1280,16 @@ export function StatisticsPage() {
               <span className="text-xs font-semibold text-slate-400">件容器</span>
             </div>
             <div className="mt-2 flex flex-wrap gap-1 text-[10px] font-bold">
-              {CONTAINER_TYPE_LIST.filter(
-                (c) => materialStatData.returnByContainer[c] > 0
-              ).map((c) => (
-                <span
-                  key={c}
-                  className="font-mono-num rounded border border-pink-300 bg-pink-50 px-1.5 py-0.5 text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
-                >
-                  {c} {materialStatData.returnByContainer[c]}
-                </span>
-              ))}
+              {Object.entries(materialStatData.returnByContainer)
+                .filter(([, qty]) => qty > 0)
+                .map(([c, qty]) => (
+                  <span
+                    key={c}
+                    className="font-mono-num rounded border border-pink-300 bg-pink-50 px-1.5 py-0.5 text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
+                  >
+                    {c} {qty}
+                  </span>
+                ))}
             </div>
           </div>
 
@@ -2398,14 +2406,16 @@ export function StatisticsPage() {
                     各容器類型送出與回廠對比
                   </h3>
                   <div className="space-y-3">
-                    {CONTAINER_TYPE_LIST.map((container) => {
-                      const outQ = materialStatData.outboundByContainer[container];
-                      const retQ = materialStatData.returnByContainer[container];
+                    {materialStatData.allContainerKeys.map((container) => {
+                      const outQ =
+                        materialStatData.outboundByContainer[container] || 0;
+                      const retQ =
+                        materialStatData.returnByContainer[container] || 0;
                       const maxC = Math.max(
                         1,
-                        ...CONTAINER_TYPE_LIST.flatMap((c) => [
-                          materialStatData.outboundByContainer[c],
-                          materialStatData.returnByContainer[c],
+                        ...materialStatData.allContainerKeys.flatMap((c) => [
+                          materialStatData.outboundByContainer[c] || 0,
+                          materialStatData.returnByContainer[c] || 0,
                         ])
                       );
                       return (

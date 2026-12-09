@@ -37,7 +37,6 @@ import {
 } from '../lib/dateUtils';
 import { getVendorRegionLabel } from '../lib/taiwanPostal';
 import {
-  CONTAINER_TYPE_LIST,
   getDispatchSplitCargo,
   summarizeCargoItems,
 } from '../lib/cargoUtils';
@@ -1708,16 +1707,16 @@ export function HomePage() {
                   當日尚無送出物料紀錄
                 </span>
               ) : (
-                CONTAINER_TYPE_LIST.filter(
-                  (c) => kpi.outboundSummary.byContainer[c] > 0
-                ).map((c) => (
-                  <span
-                    key={c}
-                    className="font-mono-num rounded-md border border-orange-400/40 bg-orange-50 px-1.5 py-0.5 text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
-                  >
-                    {c} × {kpi.outboundSummary.byContainer[c]}
-                  </span>
-                ))
+                Object.entries(kpi.outboundSummary.byContainer)
+                  .filter(([, qty]) => qty > 0)
+                  .map(([c, qty]) => (
+                    <span
+                      key={c}
+                      className="font-mono-num rounded-md border border-orange-400/40 bg-orange-50 px-1.5 py-0.5 text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
+                    >
+                      {c} × {qty}
+                    </span>
+                  ))
               )}
             </div>
           </div>
@@ -1760,16 +1759,16 @@ export function HomePage() {
                   當日尚無回廠物料紀錄
                 </span>
               ) : (
-                CONTAINER_TYPE_LIST.filter(
-                  (c) => kpi.returnSummary.byContainer[c] > 0
-                ).map((c) => (
-                  <span
-                    key={c}
-                    className="font-mono-num rounded-md border border-pink-400/40 bg-pink-50 px-1.5 py-0.5 text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
-                  >
-                    {c} × {kpi.returnSummary.byContainer[c]}
-                  </span>
-                ))
+                Object.entries(kpi.returnSummary.byContainer)
+                  .filter(([, qty]) => qty > 0)
+                  .map(([c, qty]) => (
+                    <span
+                      key={c}
+                      className="font-mono-num rounded-md border border-pink-400/40 bg-pink-50 px-1.5 py-0.5 text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
+                    >
+                      {c} × {qty}
+                    </span>
+                  ))
               )}
             </div>
           </div>

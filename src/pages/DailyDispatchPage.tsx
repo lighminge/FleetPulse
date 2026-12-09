@@ -3,10 +3,12 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Calendar,
+  CalendarOff,
   Car,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Crosshair,
   Edit3,
   Fuel,
@@ -44,7 +46,61 @@ import {
   getDispatchSplitCargo,
   summarizeCargoItems,
 } from '../lib/cargoUtils';
-import type { CargoItem, Dispatch } from '../types/fleet';
+import type { CargoItem, Dispatch, Driver, DriverLeave } from '../types/fleet';
+
+const DEFAULT_DISPATCH_START_HOUR = 8;
+const DEFAULT_DISPATCH_END_HOUR = 17;
+
+function parseTimeToDecimalHour(timeStr?: string): number | null {
+  if (!timeStr) return null;
+  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (Number.isNaN(hh) || Number.isNaN(mm)) return null;
+  return hh + mm / 60;
+}
+
+function formatHourTick(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
+
+function resolveLeaveHourSpan(
+  leave: DriverLeave,
+  windowStart: number,
+  windowEnd: number
+): { start: number; end: number; periodLabel: string } {
+  if (leave.period === '上午') {
+    return {
+      start: Math.max(windowStart, 8),
+      end: Math.min(windowEnd, 12),
+      periodLabel: '上午 08:00-12:00',
+    };
+  }
+  if (leave.period === '下午') {
+    return {
+      start: Math.max(windowStart, 13),
+      end: Math.min(windowEnd, 17),
+      periodLabel: '下午 13:00-17:00',
+    };
+  }
+  if (leave.period === '自訂時段') {
+    const s = parseTimeToDecimalHour(leave.startTime);
+    const e = parseTimeToDecimalHour(leave.endTime);
+    if (s !== null && e !== null && e > s) {
+      return {
+        start: Math.max(windowStart, s),
+        end: Math.min(windowEnd, e),
+        periodLabel: `${leave.startTime}-${leave.endTime}`,
+      };
+    }
+  }
+  return {
+    start: windowStart,
+    end: windowEnd,
+    periodLabel: leave.period || '全天',
+  };
+}
 
 const LAST_DRIVER_STORAGE_KEY = 'fleetpulse_daily_selected_driver_v1';
 
@@ -466,15 +522,181 @@ export function DailyDispatchPage() {
     return map;
   }, [dayDispatches]);
 
-  const driverLeaveOnDateSet = useMemo(() => {
-    const set = new Set<string>();
+  const driverLeaveMap = useMemo(() => {
+    const map = new Map<string, DriverLeave[]>();
     for (const d of drivers) {
-      if ((d.leaveLogs || []).some((l) => l.date === targetDate)) {
-        set.add(d.id);
+      const logs = (d.leaveLogs || []).filter((l) => l.date === targetDate);
+      if (logs.length > 0) {
+        map.set(d.id, logs);
       }
     }
-    return set;
+    return map;
   }, [drivers, targetDate]);
+
+  const driverLeaveOnDateSet = useMemo(
+    () => new Set(driverLeaveMap.keys()),
+    [driverLeaveMap]
+  );
+
+  // 當日可派時間區段（核心 08:00-17:00，若有提早或延後排程自動延展）與全體司機時間軸資料
+  const driverScheduleOverview = useMemo(() => {
+    let startHour = DEFAULT_DISPATCH_START_HOUR;
+    let endHour = DEFAULT_DISPATCH_END_HOUR;
+
+    for (const d of dayDispatches) {
+      const sh = parseTimeToDecimalHour(d.startTime);
+      const ehRaw = parseTimeToDecimalHour(d.endTime);
+      if (sh !== null && sh < startHour) {
+        startHour = Math.max(0, Math.floor(sh));
+      }
+      if (ehRaw !== null) {
+        const eh =
+          sh !== null && ehRaw <= sh
+            ? Math.min(24, sh + Math.max(1, Number(d.hours) || 1))
+            : ehRaw;
+        if (eh > endHour) {
+          endHour = Math.min(24, Math.ceil(eh));
+        }
+      }
+    }
+
+    const totalSpan = Math.max(1, endHour - startHour);
+    const ticks: number[] = [];
+    for (let h = startHour; h <= endHour; h += 1) {
+      ticks.push(h);
+    }
+
+    const tripsByDriver = new Map<string, Dispatch[]>();
+    for (const d of dayDispatches) {
+      const list = tripsByDriver.get(d.driverId) ?? [];
+      list.push(d);
+      tripsByDriver.set(d.driverId, list);
+    }
+
+    const rows: Array<{
+      driver: Driver;
+      code: string;
+      trips: Dispatch[];
+      leaves: DriverLeave[];
+      isOnLeave: boolean;
+      isFullDayLeave: boolean;
+      totalHours: number;
+      finishedCount: number;
+      leaveSegments: Array<{
+        leave: DriverLeave;
+        start: number;
+        end: number;
+        leftPct: number;
+        widthPct: number;
+        periodLabel: string;
+      }>;
+      tripBlocks: Array<{
+        dispatch: Dispatch;
+        start: number;
+        end: number;
+        leftPct: number;
+        widthPct: number;
+        overlapsLeave: boolean;
+      }>;
+    }> = drivers.map((drv, idx) => {
+      const trips = (tripsByDriver.get(drv.id) ?? []).slice().sort((a, b) =>
+        (a.startTime || '').localeCompare(b.startTime || '')
+      );
+      const leaves = driverLeaveMap.get(drv.id) ?? [];
+      const isOnLeave = leaves.length > 0;
+      const isFullDayLeave = leaves.some(
+        (l) => !l.period || l.period === '全天'
+      );
+
+      const leaveSegments = leaves.map((lv) => {
+        const resolved = resolveLeaveHourSpan(lv, startHour, endHour);
+        const clampedStart = Math.max(startHour, Math.min(endHour, resolved.start));
+        const clampedEnd = Math.max(clampedStart, Math.min(endHour, resolved.end));
+        const leftPct = ((clampedStart - startHour) / totalSpan) * 100;
+        const widthPct = Math.max(
+          8,
+          ((clampedEnd - clampedStart) / totalSpan) * 100
+        );
+        return {
+          leave: lv,
+          start: clampedStart,
+          end: clampedEnd,
+          leftPct,
+          widthPct: Math.min(100 - leftPct, widthPct),
+          periodLabel: resolved.periodLabel,
+        };
+      });
+
+      const tripBlocks = trips.map((d) => {
+        const shParsed = parseTimeToDecimalHour(d.startTime) ?? startHour;
+        const ehParsed = parseTimeToDecimalHour(d.endTime);
+        const computedEnd =
+          ehParsed !== null && ehParsed > shParsed
+            ? ehParsed
+            : shParsed + Math.max(1, Number(d.hours) || 1);
+        const clampedStart = Math.max(startHour, Math.min(endHour, shParsed));
+        const clampedEnd = Math.max(
+          clampedStart + 0.4,
+          Math.min(endHour, computedEnd)
+        );
+        const leftPct = ((clampedStart - startHour) / totalSpan) * 100;
+        const rawWidthPct = ((clampedEnd - clampedStart) / totalSpan) * 100;
+        const widthPct = Math.min(100 - leftPct, Math.max(7, rawWidthPct));
+        const overlapsLeave = leaveSegments.some(
+          (seg) => clampedStart < seg.end && clampedEnd > seg.start
+        );
+        return {
+          dispatch: d,
+          start: clampedStart,
+          end: clampedEnd,
+          leftPct,
+          widthPct,
+          overlapsLeave,
+        };
+      });
+
+      return {
+        driver: drv,
+        code: `D${String(idx + 1).padStart(2, '0')}`,
+        trips,
+        leaves,
+        isOnLeave,
+        isFullDayLeave,
+        totalHours: trips.reduce((s, d) => s + (Number(d.hours) || 0), 0),
+        finishedCount: trips.filter((d) => Boolean(d.returnedToFactoryAt)).length,
+        leaveSegments,
+        tripBlocks,
+      };
+    });
+
+    const scheduledDriverCount = rows.filter((r) => r.trips.length > 0).length;
+    const onLeaveDriverCount = rows.filter((r) => r.isOnLeave).length;
+    const idleDriverCount = rows.filter(
+      (r) => r.trips.length === 0 && !r.isOnLeave
+    ).length;
+
+    return {
+      startHour,
+      endHour,
+      startLabel: formatHourTick(startHour),
+      endLabel: formatHourTick(endHour),
+      totalSpan,
+      ticks,
+      rows,
+      scheduledDriverCount,
+      onLeaveDriverCount,
+      idleDriverCount,
+    };
+  }, [drivers, dayDispatches, driverLeaveMap]);
+
+  const handleFocusDispatchFromTimeline = (driverId: string, dispatchId: string) => {
+    handleSelectDriverFilter(driverId);
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'driver');
+    next.set('driver', driverId);
+    next.set('highlight', dispatchId);
+    setSearchParams(next, { replace: true });
+  };
 
   const visibleDispatches = useMemo(() => {
     if (viewTab === 'driver' && effectiveDriverId) {
@@ -558,7 +780,7 @@ export function DailyDispatchPage() {
   }, [vehicles, targetDate]);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="mx-auto max-w-6xl space-y-6">
       {/* 1. 日期控制與列印操作列 */}
       <section className="no-print occ-panel relative flex flex-col justify-between gap-4 overflow-hidden rounded-2xl p-4 sm:flex-row sm:items-center sm:px-5">
         <div
@@ -737,9 +959,11 @@ export function DailyDispatchPage() {
                   className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
                     isSelected
                       ? 'border-teal-600 bg-teal-600 text-white shadow-xs'
-                      : count > 0
-                        ? 'border-teal-300/80 bg-teal-50/80 text-teal-900 hover:bg-teal-100 dark:border-teal-500/40 dark:bg-teal-950/35 dark:text-teal-200'
-                        : 'border-slate-200 bg-slate-50 text-slate-400 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
+                      : isOnLeave
+                        ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 dark:border-rose-500/45 dark:bg-rose-950/35 dark:text-rose-200'
+                        : count > 0
+                          ? 'border-teal-300/80 bg-teal-50/80 text-teal-900 hover:bg-teal-100 dark:border-teal-500/40 dark:bg-teal-950/35 dark:text-teal-200'
+                          : 'border-slate-200 bg-slate-50 text-slate-400 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
                   }`}
                 >
                   <span>{drv.name}</span>
@@ -771,6 +995,423 @@ export function DailyDispatchPage() {
           </div>
         )}
       </section>
+
+      {/* 1C. 司機專屬檢視：當日可派時間區段全體司機派車與休假總覽 */}
+      {viewTab === 'driver' && (
+        <section
+          aria-label="當日可派時間區段全體司機派車總覽"
+          className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5"
+        >
+          <div
+            className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-teal-500 via-cyan-500 to-rose-500"
+            aria-hidden="true"
+          />
+
+          {/* 標題與當日司機狀態統計摘要 */}
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-md bg-teal-600 px-2 py-0.5 text-[10px] font-black tracking-wider text-white">
+                  <Clock className="h-3 w-3" aria-hidden="true" />
+                  可派時段 {driverScheduleOverview.startLabel} -{' '}
+                  {driverScheduleOverview.endLabel}
+                </span>
+                <h2 className="text-base font-extrabold text-slate-900 sm:text-lg dark:text-white">
+                  {targetDate} 全體司機派車與休假一覽
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                於當日可派時間區段一次列出全體司機派車狀況，休假司機將以醒目玫紅區塊特別標示；點選司機或派車區塊可快速定位下方明細與操作。
+              </p>
+            </div>
+
+            <div className="font-mono-num flex flex-wrap items-center gap-1.5 text-xs font-bold">
+              <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <Users className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                全體 {driverScheduleOverview.rows.length} 位
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-teal-800 dark:border-teal-500/40 dark:bg-teal-500/15 dark:text-teal-300">
+                已有派車 {driverScheduleOverview.scheduledDriverCount} 位
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
+                空檔可派 {driverScheduleOverview.idleDriverCount} 位
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 ${
+                  driverScheduleOverview.onLeaveDriverCount > 0
+                    ? 'border-rose-400 bg-rose-100 text-rose-800 dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-200'
+                    : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400'
+                }`}
+              >
+                <CalendarOff className="h-3.5 w-3.5" aria-hidden="true" />
+                休假 {driverScheduleOverview.onLeaveDriverCount} 位
+              </span>
+            </div>
+          </div>
+
+          {/* 狀態圖例 */}
+          <div className="no-print mb-3 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
+              待發／已排程
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm bg-blue-600" />
+              已發車
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm bg-cyan-600" />
+              已抵達
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm bg-emerald-600" />
+              已完成回廠
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-bold text-rose-700 dark:text-rose-300">
+              <span className="h-2.5 w-2.5 rounded-sm border border-rose-500 bg-rose-200 dark:bg-rose-500/40" />
+              休假中（特別標示）
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+              <span className="h-2.5 w-2.5 rounded-sm border border-dashed border-slate-400 bg-slate-100 dark:bg-slate-800" />
+              空檔可派
+            </span>
+          </div>
+
+          {driverScheduleOverview.rows.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-sm font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400">
+              目前尚未建立司機人事資料
+            </div>
+          ) : (
+            <div className="overflow-x-auto pb-1 custom-scrollbar">
+              <div className="min-w-[760px] space-y-2">
+                {/* 時間刻度標頭列 */}
+                <div className="flex items-end gap-3 border-b border-slate-200 pb-2 dark:border-slate-800">
+                  <div className="w-44 shrink-0 px-2 text-xs font-extrabold text-slate-600 dark:text-slate-300">
+                    司機姓名／當日狀態
+                  </div>
+                  <div className="relative h-6 flex-1">
+                    {driverScheduleOverview.ticks.map((hour, idx) => {
+                      const pct =
+                        ((hour - driverScheduleOverview.startHour) /
+                          driverScheduleOverview.totalSpan) *
+                        100;
+                      const isFirst = idx === 0;
+                      const isLast =
+                        idx === driverScheduleOverview.ticks.length - 1;
+                      return (
+                        <span
+                          key={hour}
+                          style={{ left: `${pct}%` }}
+                          className={`font-mono-num absolute bottom-0 text-[11px] font-bold text-slate-500 dark:text-slate-400 ${
+                            isFirst
+                              ? 'translate-x-0'
+                              : isLast
+                                ? '-translate-x-full'
+                                : '-translate-x-1/2'
+                          }`}
+                        >
+                          {formatHourTick(hour)}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 每位司機的單日可派時段軌道列 */}
+                {driverScheduleOverview.rows.map((row) => {
+                  const isFocused = effectiveDriverId === row.driver.id;
+                  const rowBgClass = row.isOnLeave
+                    ? 'border-rose-300 bg-rose-50/75 dark:border-rose-500/45 dark:bg-rose-950/25'
+                    : row.trips.length > 0
+                      ? 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/70'
+                      : 'border-slate-200/80 bg-slate-50/60 dark:border-slate-800/80 dark:bg-slate-900/35';
+
+                  return (
+                    <div
+                      key={row.driver.id}
+                      className={`flex items-stretch gap-3 rounded-xl border p-2 transition ${rowBgClass} ${
+                        isFocused
+                          ? 'ring-2 ring-teal-500 dark:ring-teal-400'
+                          : ''
+                      }`}
+                    >
+                      {/* 左側：司機身份與休假／趟次狀態 */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSelectDriverFilter(
+                            isFocused ? '' : row.driver.id
+                          )
+                        }
+                        title={
+                          isFocused
+                            ? '點擊取消鎖定，顯示全部司機明細'
+                            : `點擊檢視 ${row.driver.name} 的詳細派車單`
+                        }
+                        className={`flex w-44 shrink-0 flex-col justify-center rounded-lg px-2.5 py-2 text-left transition cursor-pointer ${
+                          isFocused
+                            ? 'bg-teal-600 text-white shadow-xs'
+                            : row.isOnLeave
+                              ? 'bg-rose-100/80 hover:bg-rose-100 dark:bg-rose-950/55 dark:hover:bg-rose-950/80'
+                              : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`font-mono-num shrink-0 rounded px-1.5 py-0.5 text-[10px] font-black ${
+                                isFocused
+                                  ? 'bg-white/25 text-white'
+                                  : row.isOnLeave
+                                    ? 'bg-rose-600 text-white'
+                                    : row.trips.length > 0
+                                      ? 'bg-teal-600 text-white'
+                                      : 'bg-slate-300 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              {row.code}
+                            </span>
+                            <span
+                              className={`truncate text-sm font-extrabold ${
+                                isFocused
+                                  ? 'text-white'
+                                  : row.isOnLeave
+                                    ? 'text-rose-900 dark:text-rose-100'
+                                    : 'text-slate-900 dark:text-white'
+                              }`}
+                            >
+                              {row.driver.name}
+                            </span>
+                          </div>
+                          {row.isOnLeave ? (
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                                isFocused
+                                  ? 'bg-rose-300 text-rose-950'
+                                  : 'bg-rose-600 text-white shadow-xs'
+                              }`}
+                            >
+                              <CalendarOff
+                                className="h-2.5 w-2.5"
+                                aria-hidden="true"
+                              />
+                              休假
+                            </span>
+                          ) : row.trips.length > 0 ? (
+                            <span
+                              className={`font-mono-num shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                isFocused
+                                  ? 'bg-white/25 text-white'
+                                  : 'bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-200'
+                              }`}
+                            >
+                              {row.trips.length} 趟
+                            </span>
+                          ) : (
+                            <span
+                              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                isFocused
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              }`}
+                            >
+                              空檔
+                            </span>
+                          )}
+                        </div>
+
+                        <div
+                          className={`mt-1 flex flex-wrap items-center gap-1 text-[11px] font-semibold ${
+                            isFocused
+                              ? 'text-teal-50'
+                              : row.isOnLeave
+                                ? 'text-rose-700 dark:text-rose-300'
+                                : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {row.isOnLeave ? (
+                            <span className="truncate">
+                              {row.leaves
+                                .map((l) => `${l.leaveType}·${l.period}`)
+                                .join('、')}
+                            </span>
+                          ) : row.trips.length > 0 ? (
+                            <span className="font-mono-num">
+                              預計 {row.totalHours.toFixed(1)}h · 已完{' '}
+                              {row.finishedCount}/{row.trips.length}
+                            </span>
+                          ) : (
+                            <span>{row.driver.department || '可安排派車'}</span>
+                          )}
+                        </div>
+                      </button>
+
+                      {/* 右側：08:00 - 17:00 可派時間區段軌道 */}
+                      <div className="relative min-h-[68px] flex-1 overflow-hidden rounded-lg border border-slate-200/80 bg-slate-100/70 dark:border-slate-800 dark:bg-slate-950/75">
+                        {/* 整點垂直格線 */}
+                        {driverScheduleOverview.ticks.map((hour, idx) => {
+                          if (
+                            idx === 0 ||
+                            idx === driverScheduleOverview.ticks.length - 1
+                          ) {
+                            return null;
+                          }
+                          const pct =
+                            ((hour - driverScheduleOverview.startHour) /
+                              driverScheduleOverview.totalSpan) *
+                            100;
+                          return (
+                            <div
+                              key={hour}
+                              style={{ left: `${pct}%` }}
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-y-0 w-px bg-slate-200/90 dark:bg-slate-800/90"
+                            />
+                          );
+                        })}
+
+                        {/* 休假特別顯示區塊 */}
+                        {row.leaveSegments.map((seg) => (
+                          <div
+                            key={seg.leave.id}
+                            style={{
+                              left: `${seg.leftPct}%`,
+                              width: `${seg.widthPct}%`,
+                              backgroundImage:
+                                'repeating-linear-gradient(-45deg, rgba(244,63,94,0.14), rgba(244,63,94,0.14) 8px, rgba(244,63,94,0.04) 8px, rgba(244,63,94,0.04) 16px)',
+                            }}
+                            title={`休假：${row.driver.name}｜${seg.leave.leaveType}（${seg.periodLabel}${seg.leave.hours ? `，${seg.leave.hours}小時` : ''}）${seg.leave.deputy ? `｜代理人：${seg.leave.deputy}` : ''}${seg.leave.reason ? `｜事由：${seg.leave.reason}` : ''}`}
+                            className="absolute inset-y-1 z-[1] flex items-center justify-center overflow-hidden rounded-md border-2 border-dashed border-rose-400/90 bg-rose-100/80 px-2.5 text-rose-900 dark:border-rose-500/80 dark:bg-rose-950/65 dark:text-rose-100"
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5 text-xs font-extrabold">
+                              <CalendarOff
+                                className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400"
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">
+                                休假中｜{seg.leave.leaveType}（{seg.periodLabel}
+                                {seg.leave.hours ? ` · ${seg.leave.hours}h` : ''}）
+                                {seg.leave.deputy
+                                  ? ` · 代理：${seg.leave.deputy}`
+                                  : ''}
+                                {seg.leave.reason
+                                  ? ` · ${seg.leave.reason}`
+                                  : ''}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+
+                        {/* 當日無派車且未休假：空檔可派提示 */}
+                        {row.trips.length === 0 && !row.isOnLeave && (
+                          <div className="flex h-full min-h-[68px] items-center justify-center px-3">
+                            <span className="rounded-full border border-dashed border-emerald-400/70 bg-emerald-50/75 px-3 py-1 text-xs font-semibold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-300">
+                              當日 {driverScheduleOverview.startLabel} -{' '}
+                              {driverScheduleOverview.endLabel} 空檔（可安排派車）
+                            </span>
+                          </div>
+                        )}
+
+                        {/* 派車排程區塊 */}
+                        {row.tripBlocks.map((blk) => {
+                          const d = blk.dispatch;
+                          const veh = vehicles.find((v) => v.id === d.vehicleId);
+                          const ven = vendors.find((v) => v.id === d.vendorId);
+                          const split = getDispatchSplitCargo(d);
+                          const isDone = Boolean(d.returnedToFactoryAt);
+                          const isArrived = !isDone && Boolean(d.arrivedAt);
+                          const isDeparted =
+                            !isDone && !isArrived && Boolean(d.departedAt);
+                          const blockTone = isDone
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : isArrived
+                              ? 'border-cyan-600 bg-cyan-600 text-white'
+                              : isDeparted
+                                ? 'border-blue-600 bg-blue-600 text-white'
+                                : 'border-amber-500 bg-amber-500 text-slate-950';
+                          const statusLabel = isDone
+                            ? '已完成'
+                            : isArrived
+                              ? '已抵達'
+                              : isDeparted
+                                ? '已發車'
+                                : '待發';
+
+                          return (
+                            <button
+                              key={d.id}
+                              type="button"
+                              onClick={() =>
+                                handleFocusDispatchFromTimeline(
+                                  row.driver.id,
+                                  d.id
+                                )
+                              }
+                              style={{
+                                left: `calc(${blk.leftPct}% + 2px)`,
+                                width: `calc(${blk.widthPct}% - 4px)`,
+                              }}
+                              title={`${d.startTime}-${d.endTime}｜${ven?.name || '未知廠商'}｜車牌 ${veh?.plate || '未知'}｜狀態：${statusLabel}${split.hasOutbound ? `｜送出：${split.outboundText}` : ''}${split.hasReturn ? `｜回廠：${split.returnText}` : ''}${blk.overlapsLeave ? '｜⚠️ 與休假時段重疊' : ''}`}
+                              className={`absolute inset-y-1.5 z-10 flex flex-col justify-between overflow-hidden rounded-lg border px-2 py-1 text-left shadow-sm transition hover:z-20 hover:brightness-105 focus:outline-none focus:ring-2 focus:ring-white cursor-pointer ${blockTone} ${
+                                blk.overlapsLeave
+                                  ? 'ring-2 ring-rose-500 ring-offset-1'
+                                  : ''
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1 text-[11px] font-extrabold leading-tight">
+                                <span className="truncate">
+                                  {ven?.name || '未知廠商'}
+                                </span>
+                                <span
+                                  className={`shrink-0 rounded px-1 py-px text-[9px] font-black ${
+                                    isDone || isArrived || isDeparted
+                                      ? 'bg-black/25 text-white'
+                                      : 'bg-slate-950/15 text-slate-950'
+                                  }`}
+                                >
+                                  {statusLabel}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-1 text-[10px] font-bold leading-tight opacity-95">
+                                <span className="font-mono-num truncate">
+                                  {d.startTime}-{d.endTime} ·{' '}
+                                  {veh?.plate || '未知'}
+                                </span>
+                                {(split.hasOutbound ||
+                                  split.hasReturn ||
+                                  blk.overlapsLeave) && (
+                                  <span className="flex shrink-0 items-center gap-0.5">
+                                    {blk.overlapsLeave && (
+                                      <span className="rounded bg-rose-600 px-1 py-px text-[9px] font-black text-white">
+                                        休假重疊
+                                      </span>
+                                    )}
+                                    {split.hasOutbound && (
+                                      <span className="rounded bg-orange-600 px-1 py-px text-[9px] font-black text-white">
+                                        送
+                                      </span>
+                                    )}
+                                    {split.hasReturn && (
+                                      <span className="rounded bg-pink-600 px-1 py-px text-[9px] font-black text-white">
+                                        回
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 從行控軌道模擬盤點選跳轉的焦點提示橫幅 */}
       {hasHighlightedDispatch && (
@@ -1189,6 +1830,31 @@ export function DailyDispatchPage() {
             };
 
             if (visibleDispatches.length === 0) {
+              const selectedLeaves =
+                viewTab === 'driver' && selectedDriverObj
+                  ? driverLeaveMap.get(selectedDriverObj.id) ?? []
+                  : [];
+              if (viewTab === 'driver' && selectedDriverObj && selectedLeaves.length > 0) {
+                return (
+                  <div className="rounded-xl border-2 border-dashed border-rose-300 bg-rose-50/70 px-5 py-10 text-center dark:border-rose-500/50 dark:bg-rose-950/25 print:border-black print:bg-transparent">
+                    <div className="inline-flex items-center gap-2 rounded-full bg-rose-600 px-3.5 py-1 text-xs font-black text-white print:border print:border-black print:bg-transparent print:text-black">
+                      <CalendarOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      當日休假中
+                    </div>
+                    <p className="mt-3 text-base font-extrabold text-rose-900 dark:text-rose-100 print:text-black">
+                      司機「{selectedDriverObj.name}」於 {targetDate} 休假，無派車排程
+                    </p>
+                    <p className="mt-1 text-xs font-semibold text-rose-700 dark:text-rose-300 print:text-black">
+                      {selectedLeaves
+                        .map(
+                          (l) =>
+                            `${l.leaveType}（${l.period}${l.period === '自訂時段' && l.startTime && l.endTime ? ` ${l.startTime}-${l.endTime}` : ''}${l.hours ? ` · ${l.hours}小時` : ''}）${l.deputy ? ` · 代理人：${l.deputy}` : ''}${l.reason ? ` · 事由：${l.reason}` : ''}`
+                        )
+                        .join(' ／ ')}
+                    </p>
+                  </div>
+                );
+              }
               return (
                 <div className="rounded-xl border border-dashed border-slate-300 py-14 text-center text-sm font-medium text-slate-500 dark:border-slate-700 dark:text-slate-400 print:border-black print:text-black">
                   {viewTab === 'driver' && selectedDriverObj
@@ -1226,6 +1892,18 @@ export function DailyDispatchPage() {
                           共 {group.trips.length} 趟 · 已完成{' '}
                           {group.finishedCount} 趟
                         </span>
+                        {(driverLeaveMap.get(group.driverId) ?? []).length > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-0.5 text-xs font-extrabold text-white print:border print:border-black print:bg-transparent print:text-black">
+                            <CalendarOff
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
+                            休假：
+                            {(driverLeaveMap.get(group.driverId) ?? [])
+                              .map((l) => `${l.leaveType}·${l.period}`)
+                              .join('、')}
+                          </span>
+                        )}
                       </div>
 
                       <div className="font-mono-num flex flex-wrap items-center gap-2 text-xs font-bold">

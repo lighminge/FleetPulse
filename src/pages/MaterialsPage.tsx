@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Boxes,
+  Check,
   ChevronLeft,
   ChevronRight,
   Edit3,
@@ -11,6 +12,7 @@ import {
   Save,
   Scale,
   Search,
+  Settings2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -18,32 +20,14 @@ import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { formatClockString } from '../lib/dateUtils';
+import { getContainerBadgeClass } from '../lib/cargoUtils';
 import type {
   Material,
   MaterialContainerType,
   MaterialUnitType,
 } from '../types/fleet';
 
-const CONTAINER_OPTIONS: MaterialContainerType[] = [
-  '鐵桶',
-  '塑膠箱',
-  '紙箱',
-  '折疊籠',
-];
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100];
-
-function getContainerBadgeClass(type: MaterialContainerType): string {
-  if (type === '鐵桶') {
-    return 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300';
-  }
-  if (type === '塑膠箱') {
-    return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-  }
-  if (type === '折疊籠') {
-    return 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300';
-  }
-  return 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300';
-}
 
 function getUnitLabel(unit: MaterialUnitType): string {
   return unit === 'KG' ? '重量 (KG)' : '個數 (PCS)';
@@ -59,8 +43,12 @@ function formatMaterialQty(qty: number, unit: MaterialUnitType): string {
 
 export function MaterialsPage() {
   const materials = useFleetStore((s) => s.materials);
+  const containerTypes = useFleetStore((s) => s.containerTypes);
   const saveMaterial = useFleetStore((s) => s.saveMaterial);
   const deleteMaterial = useFleetStore((s) => s.deleteMaterial);
+  const addContainerType = useFleetStore((s) => s.addContainerType);
+  const renameContainerType = useFleetStore((s) => s.renameContainerType);
+  const deleteContainerType = useFleetStore((s) => s.deleteContainerType);
 
   // 查詢、篩選與分頁狀態
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -79,14 +67,112 @@ export function MaterialsPage() {
   const [formCode, setFormCode] = useState('');
   const [formName, setFormName] = useState('');
   const [formSpec, setFormSpec] = useState('');
-  const [formContainer, setFormContainer] =
-    useState<MaterialContainerType>('塑膠箱');
+  const [formContainer, setFormContainer] = useState<MaterialContainerType>(
+    () => containerTypes[0] || '塑膠箱'
+  );
   const [formUnitType, setFormUnitType] = useState<MaterialUnitType>('PCS');
   const [formQuantity, setFormQuantity] = useState('0');
   const [formNotes, setFormNotes] = useState('');
 
+  // 管理物料容器 Dialog 狀態（新增、修改、刪除容器，可疊加於物料表單上層）
+  const containerModalRef = useRef<HTMLDialogElement>(null);
+  const containerModalTitleId = useId();
+  const [containerModalOpen, setContainerModalOpen] = useState(false);
+  const [newContainerName, setNewContainerName] = useState('');
+  const [editingContainerOld, setEditingContainerOld] = useState<string | null>(
+    null
+  );
+  const [editingContainerDraft, setEditingContainerDraft] = useState('');
+
   // 刪除確認
   const [deleteTarget, setDeleteTarget] = useState<Material | null>(null);
+
+  useEffect(() => {
+    const dialog = containerModalRef.current;
+    if (!dialog) return;
+    if (containerModalOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!containerModalOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [containerModalOpen]);
+
+  useEffect(() => {
+    const dialog = containerModalRef.current;
+    if (!dialog) return;
+    const handleCancel = (e: Event) => e.preventDefault();
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setContainerModalOpen(false);
+      setEditingContainerOld(null);
+      setEditingContainerDraft('');
+    };
+    dialog.addEventListener('cancel', handleCancel);
+    dialog.addEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('close', handleClose);
+    };
+  }, []);
+
+  // 下拉選單選項：含所有動態容器與目前編輯中舊容器（防遺漏）
+  const formContainerOptions = useMemo(() => {
+    const set = new Set<string>(containerTypes);
+    if (formContainer) set.add(formContainer);
+    return Array.from(set);
+  }, [containerTypes, formContainer]);
+
+  const handleAddContainer = async () => {
+    const name = newContainerName.trim();
+    const res = await addContainerType(name);
+    if (!res.ok) {
+      toast.error(res.error || '新增容器失敗');
+      return;
+    }
+    setNewContainerName('');
+    if (modalOpen) {
+      setFormContainer(name);
+    }
+    toast.success(`已新增物料容器「${name}」`);
+  };
+
+  const handleSaveRenameContainer = async (oldName: string) => {
+    const nextName = editingContainerDraft.trim();
+    const res = await renameContainerType(oldName, nextName);
+    if (!res.ok) {
+      toast.error(res.error || '修改容器名稱失敗');
+      return;
+    }
+    if (formContainer === oldName) {
+      setFormContainer(nextName);
+    }
+    if (filterContainer === oldName) {
+      setFilterContainer(nextName);
+    }
+    setEditingContainerOld(null);
+    setEditingContainerDraft('');
+    toast.success(`已將物料容器「${oldName}」修改為「${nextName}」`);
+  };
+
+  const handleDeleteContainer = async (name: string) => {
+    const res = await deleteContainerType(name);
+    if (!res.ok) {
+      toast.error(res.error || '刪除容器失敗');
+      return;
+    }
+    const fallback = containerTypes.find((c) => c !== name) || '塑膠箱';
+    if (formContainer === name) {
+      setFormContainer(fallback);
+    }
+    if (filterContainer === name) {
+      setFilterContainer('all');
+    }
+    if (editingContainerOld === name) {
+      setEditingContainerOld(null);
+      setEditingContainerDraft('');
+    }
+    toast.success(`已刪除物料容器「${name}」`);
+  };
 
   useEffect(() => {
     const dialog = modalRef.current;
@@ -147,12 +233,10 @@ export function MaterialsPage() {
     let pcsTotal = 0;
     let kgItems = 0;
     let kgTotal = 0;
-    const containerCounts: Record<MaterialContainerType, number> = {
-      鐵桶: 0,
-      塑膠箱: 0,
-      紙箱: 0,
-      折疊籠: 0,
-    };
+    const containerCounts: Record<string, number> = {};
+    for (const c of containerTypes) {
+      containerCounts[c] = 0;
+    }
 
     for (const m of filteredMaterials) {
       const qty = Number(m.quantity) || 0;
@@ -163,9 +247,8 @@ export function MaterialsPage() {
         pcsItems++;
         pcsTotal += qty;
       }
-      if (m.defaultContainerType in containerCounts) {
-        containerCounts[m.defaultContainerType]++;
-      }
+      const cKey = m.defaultContainerType || '其他';
+      containerCounts[cKey] = (containerCounts[cKey] || 0) + 1;
     }
 
     return {
@@ -177,7 +260,7 @@ export function MaterialsPage() {
       kgTotal,
       containerCounts,
     };
-  }, [filteredMaterials, materials.length]);
+  }, [filteredMaterials, materials.length, containerTypes]);
 
   // 分頁計算
   const totalPages = Math.max(
@@ -195,7 +278,7 @@ export function MaterialsPage() {
     setFormCode('');
     setFormName('');
     setFormSpec('');
-    setFormContainer('塑膠箱');
+    setFormContainer(containerTypes[0] || '塑膠箱');
     setFormUnitType('PCS');
     setFormQuantity('0');
     setFormNotes('');
@@ -381,14 +464,14 @@ export function MaterialsPage() {
             </span>
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5 text-xs font-bold">
-            {CONTAINER_OPTIONS.map((c) => (
+            {Object.entries(stats.containerCounts).map(([c, count]) => (
               <span
                 key={c}
                 className={`font-mono-num rounded-lg border px-2 py-0.5 ${getContainerBadgeClass(
                   c
                 )}`}
               >
-                {c} {stats.containerCounts[c]}
+                {c} {count}
               </span>
             ))}
           </div>
@@ -444,7 +527,7 @@ export function MaterialsPage() {
                 className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-lime-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
               >
                 <option value="all">全部容器</option>
-                {CONTAINER_OPTIONS.map((c) => (
+                {containerTypes.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -453,14 +536,24 @@ export function MaterialsPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-lime-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-lime-500/25 transition hover:bg-lime-700 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            新增物料
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setContainerModalOpen(true)}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm font-bold text-amber-800 shadow-2xs transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 cursor-pointer"
+            >
+              <Settings2 className="h-4 w-4" aria-hidden="true" />
+              管理物料容器
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-lime-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-lime-500/25 transition hover:bg-lime-700 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              新增物料
+            </button>
+          </div>
         </div>
 
         {/* 分頁控制列（10 的倍數下拉選單） */}
@@ -720,12 +813,22 @@ export function MaterialsPage() {
             </div>
 
             <div>
-              <label
-                htmlFor="mat-container"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                預設物料容器 <span className="text-rose-500">*</span>
-              </label>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="mat-container"
+                  className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  預設物料容器 <span className="text-rose-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setContainerModalOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300 cursor-pointer"
+                >
+                  <Settings2 className="h-3 w-3" aria-hidden="true" />
+                  新增／管理容器
+                </button>
+              </div>
               <select
                 id="mat-container"
                 value={formContainer}
@@ -734,7 +837,7 @@ export function MaterialsPage() {
                 }
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-lime-500 focus:ring-2 focus:ring-lime-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               >
-                {CONTAINER_OPTIONS.map((c) => (
+                {formContainerOptions.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -851,6 +954,198 @@ export function MaterialsPage() {
             </button>
           </div>
         </form>
+      </dialog>
+
+      {/* 管理物料容器 Dialog（可新增、修改、刪除物料容器，自動同步全站選單） */}
+      <dialog
+        ref={containerModalRef}
+        {...({ closedby: 'none' } as Record<string, string>)}
+        aria-labelledby={containerModalTitleId}
+        className="m-auto w-[calc(100%-1.5rem)] max-w-lg max-h-[calc(100dvh-2rem)] overflow-hidden rounded-2xl border border-amber-400/60 bg-white p-0 text-slate-900 shadow-2xl open:flex open:flex-col dark:border-amber-500/45 dark:bg-slate-900 dark:text-slate-100"
+      >
+        <div
+          className="h-1.5 w-full shrink-0 bg-amber-500"
+          aria-hidden="true"
+        />
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400">
+              <Settings2 className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h3 id={containerModalTitleId} className="text-base font-bold">
+                管理物料容器
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                可自由新增、修改或刪除容器種類，變更將自動同步全系統下拉選單與統計
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => containerModalRef.current?.close('')}
+            aria-label="關閉管理物料容器視窗"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 custom-scrollbar">
+          {/* 新增容器輸入列 */}
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={newContainerName}
+              onChange={(e) => setNewContainerName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleAddContainer();
+                }
+              }}
+              placeholder="輸入新容器名稱（例如：棧板、木箱、太空包）..."
+              className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            />
+            <button
+              type="button"
+              onClick={() => void handleAddContainer()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              新增容器
+            </button>
+          </div>
+
+          {/* 既有物料容器清單 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
+              <span>現有物料容器清單</span>
+              <span className="font-mono-num text-slate-400">
+                共 {containerTypes.length} 種
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {containerTypes.map((c, idx) => {
+                const isEditingThis = editingContainerOld === c;
+                const usedCount = materials.filter(
+                  (m) => m.defaultContainerType === c
+                ).length;
+
+                return (
+                  <div
+                    key={c}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/75 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-950/60"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="font-mono-num inline-flex h-5 w-6 shrink-0 items-center justify-center rounded bg-slate-200/80 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      {isEditingThis ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={editingContainerDraft}
+                          onChange={(e) =>
+                            setEditingContainerDraft(e.target.value)
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleSaveRenameContainer(c);
+                            } else if (e.key === 'Escape') {
+                              setEditingContainerOld(null);
+                              setEditingContainerDraft('');
+                            }
+                          }}
+                          className="min-w-0 flex-1 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-amber-500/60 dark:bg-slate-900 dark:text-white"
+                        />
+                      ) : (
+                        <>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-xs font-bold ${getContainerBadgeClass(
+                              c
+                            )}`}
+                          >
+                            <Package className="h-3 w-3" aria-hidden="true" />
+                            {c}
+                          </span>
+                          <span className="font-mono-num text-[11px] text-slate-400">
+                            {usedCount} 項物料使用
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isEditingThis ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveRenameContainer(c)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-emerald-700 cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            儲存
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingContainerOld(null);
+                              setEditingContainerDraft('');
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                          >
+                            取消
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingContainerOld(c);
+                              setEditingContainerDraft(c);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 transition hover:border-amber-400 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                          >
+                            <Edit3 className="h-3 w-3" aria-hidden="true" />
+                            修改
+                          </button>
+                          <button
+                            type="button"
+                            disabled={containerTypes.length <= 1}
+                            onClick={() => void handleDeleteContainer(c)}
+                            title={
+                              containerTypes.length <= 1
+                                ? '至少需保留 1 種物料容器'
+                                : `刪除容器「${c}」`
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            刪除
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 justify-end border-t border-slate-200 px-5 py-3 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => containerModalRef.current?.close('')}
+            className="rounded-xl bg-slate-900 px-5 py-2 text-xs font-bold text-white transition hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white cursor-pointer"
+          >
+            完成
+          </button>
+        </div>
       </dialog>
 
       <ConfirmDialog

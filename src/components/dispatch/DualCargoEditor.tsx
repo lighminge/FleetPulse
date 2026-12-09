@@ -10,8 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useFleetStore } from '../../store/useFleetStore';
 import {
-  CONTAINER_TYPE_LIST,
   createCargoItemId,
   formatCargoSlashLine,
   getOutsourcedReturnItems,
@@ -48,6 +48,7 @@ export function DualCargoEditor({
   onChange,
   defaultTab = 'outbound',
 }: DualCargoEditorProps) {
+  const containerTypes = useFleetStore((s) => s.containerTypes);
   const [activeDir, setActiveDir] = useState<'outbound' | 'return'>(defaultTab);
   const [outboundKeyword, setOutboundKeyword] = useState('');
   const [returnKeyword, setReturnKeyword] = useState('');
@@ -394,7 +395,12 @@ export function DualCargoEditor({
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   >
-                    {CONTAINER_TYPE_LIST.map((opt) => (
+                    {Array.from(
+                      new Set([
+                        ...containerTypes,
+                        value.draftOutbound.containerType,
+                      ])
+                    ).map((opt) => (
                       <option key={opt} value={opt}>
                         {opt}
                       </option>
@@ -484,7 +490,9 @@ export function DualCargoEditor({
                         }
                         className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                       >
-                        {CONTAINER_TYPE_LIST.map((opt) => (
+                        {Array.from(
+                          new Set([...containerTypes, it.containerType])
+                        ).map((opt) => (
                           <option key={opt} value={opt}>
                             {opt}
                           </option>
@@ -536,16 +544,16 @@ export function DualCargoEditor({
                   <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-amber-300 dark:bg-slate-800">
                     總數量 {outboundSummary.totalQty}
                   </span>
-                  {CONTAINER_TYPE_LIST.filter(
-                    (opt) => outboundSummary.byContainer[opt] > 0
-                  ).map((opt) => (
-                    <span
-                      key={opt}
-                      className="font-mono-num rounded-md border border-orange-400/50 bg-orange-50 px-2 py-0.5 font-bold text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
-                    >
-                      {opt} × {outboundSummary.byContainer[opt]}
-                    </span>
-                  ))}
+                  {Object.entries(outboundSummary.byContainer)
+                    .filter(([, qty]) => qty > 0)
+                    .map(([opt, qty]) => (
+                      <span
+                        key={opt}
+                        className="font-mono-num rounded-md border border-orange-400/50 bg-orange-50 px-2 py-0.5 font-bold text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
+                      >
+                        {opt} × {qty}
+                      </span>
+                    ))}
                 </div>
               </>
             )}
@@ -723,7 +731,12 @@ export function DualCargoEditor({
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   >
-                    {CONTAINER_TYPE_LIST.map((opt) => (
+                    {Array.from(
+                      new Set([
+                        ...containerTypes,
+                        value.draftReturn.containerType,
+                      ])
+                    ).map((opt) => (
                       <option key={opt} value={opt}>
                         {opt}
                       </option>
@@ -816,7 +829,9 @@ export function DualCargoEditor({
                           }
                           className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                         >
-                          {CONTAINER_TYPE_LIST.map((opt) => (
+                          {Array.from(
+                            new Set([...containerTypes, it.containerType])
+                          ).map((opt) => (
                             <option key={opt} value={opt}>
                               {opt}
                             </option>
@@ -872,16 +887,16 @@ export function DualCargoEditor({
                   <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-pink-300 dark:bg-slate-800">
                     總數量 {combinedReturnSummary.totalQty}
                   </span>
-                  {CONTAINER_TYPE_LIST.filter(
-                    (opt) => combinedReturnSummary.byContainer[opt] > 0
-                  ).map((opt) => (
-                    <span
-                      key={opt}
-                      className="font-mono-num rounded-md border border-pink-400/50 bg-pink-50 px-2 py-0.5 font-bold text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
-                    >
-                      {opt} × {combinedReturnSummary.byContainer[opt]}
-                    </span>
-                  ))}
+                  {Object.entries(combinedReturnSummary.byContainer)
+                    .filter(([, qty]) => qty > 0)
+                    .map(([opt, qty]) => (
+                      <span
+                        key={opt}
+                        className="font-mono-num rounded-md border border-pink-400/50 bg-pink-50 px-2 py-0.5 font-bold text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
+                      >
+                        {opt} × {qty}
+                      </span>
+                    ))}
                 </div>
               </>
             )}

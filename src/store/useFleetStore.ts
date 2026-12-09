@@ -17,18 +17,19 @@ import {
   getOutsourcedReturnItems,
   summarizeCargoItems,
 } from '../lib/cargoUtils';
-import type {
-  ConnectionStatus,
-  Dispatch,
-  Driver,
-  DriverLeave,
-  FuelLog,
-  MaintenanceLog,
-  MaintenancePreset,
-  Material,
-  OutsourcedReturn,
-  Vehicle,
-  Vendor,
+import {
+  DEFAULT_CONTAINER_TYPES,
+  type ConnectionStatus,
+  type Dispatch,
+  type Driver,
+  type DriverLeave,
+  type FuelLog,
+  type MaintenanceLog,
+  type MaintenancePreset,
+  type Material,
+  type OutsourcedReturn,
+  type Vehicle,
+  type Vendor,
 } from '../types/fleet';
 
 const CACHE_KEY = 'dispatch_system_cache_v18';
@@ -155,6 +156,7 @@ interface CachedPayload {
   outsourcedReturns?: OutsourcedReturn[];
   maintenancePresets?: MaintenancePreset[];
   materials?: Material[];
+  containerTypes?: string[];
 }
 
 function loadLocalCache(): CachedPayload {
@@ -191,6 +193,7 @@ interface FleetState {
   outsourcedReturns: OutsourcedReturn[];
   maintenancePresets: MaintenancePreset[];
   materials: Material[];
+  containerTypes: string[];
   initialized: boolean;
 
   initSync: () => void;
@@ -224,6 +227,16 @@ interface FleetState {
   deleteMaintenancePreset: (id: string) => Promise<void>;
   saveMaterial: (material: Material) => Promise<void>;
   deleteMaterial: (id: string) => Promise<void>;
+  addContainerType: (
+    name: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  renameContainerType: (
+    oldName: string,
+    newName: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteContainerType: (
+    name: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   saveFuelLog: (vehicleId: string, log: FuelLog, isNew: boolean) => Promise<void>;
   deleteFuelLog: (vehicleId: string, logId: string) => Promise<void>;
   saveMaintenanceLog: (
@@ -248,6 +261,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
       outsourcedReturns,
       maintenancePresets,
       materials,
+      containerTypes,
     } = get();
     saveLocalCache({
       vehicles,
@@ -257,6 +271,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
       outsourcedReturns,
       maintenancePresets,
       materials,
+      containerTypes,
     });
   };
 
@@ -411,6 +426,29 @@ export const useFleetStore = create<FleetState>((set, get) => {
       }
     );
     unsubscribers.push(unsubMaterials);
+
+    // 物料容器主檔：優先雲端同步；若規則未開放則維持本機持久化
+    const unsubContainers = onSnapshot(
+      doc(db, 'materialContainers', 'list'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as { items?: unknown };
+          if (Array.isArray(data.items) && data.items.length > 0) {
+            const cleaned = data.items
+              .map((x) => String(x || '').trim())
+              .filter(Boolean);
+            if (cleaned.length > 0) {
+              set({ containerTypes: cleaned });
+              persistCache();
+            }
+          }
+        }
+      },
+      (err) => {
+        console.warn('materialContainers 雲端監聽改用本機備援:', err);
+      }
+    );
+    unsubscribers.push(unsubContainers);
   };
 
   return {
@@ -427,6 +465,10 @@ export const useFleetStore = create<FleetState>((set, get) => {
         : INITIAL_MAINTENANCE_PRESETS,
     materials:
       cached.materials !== undefined ? cached.materials : INITIAL_MATERIALS,
+    containerTypes:
+      Array.isArray(cached.containerTypes) && cached.containerTypes.length > 0
+        ? cached.containerTypes
+        : [...DEFAULT_CONTAINER_TYPES],
     initialized: false,
 
     initSync: () => {
@@ -873,6 +915,84 @@ export const useFleetStore = create<FleetState>((set, get) => {
       } catch (e) {
         console.warn('materials 雲端刪除僅套用本機:', e);
       }
+    },
+
+    addContainerType: async (rawName) => {
+      const name = rawName.trim();
+      if (!name) return { ok: false, error: '請輸入物料容器名稱' };
+      const current = get().containerTypes;
+      if (current.includes(name)) {
+        return { ok: false, error: `容器「${name}」已存在` };
+      }
+      const nextList = [...current, name];
+      set({ containerTypes: nextList });
+      persistCache();
+      if (get().connectionStatus !== 'offline') {
+        try {
+          await setDoc(doc(db, 'materialContainers', 'list'), {
+            items: nextList,
+          });
+        } catch (e) {
+          console.warn('materialContainers 雲端寫入改存本機:', e);
+        }
+      }
+      return { ok: true };
+    },
+
+    renameContainerType: async (oldName, rawNewName) => {
+      const newName = rawNewName.trim();
+      if (!newName) return { ok: false, error: '請輸入新的物料容器名稱' };
+      const current = get().containerTypes;
+      if (oldName === newName) return { ok: true };
+      if (current.includes(newName)) {
+        return { ok: false, error: `容器「${newName}」已存在` };
+      }
+      const nextList = current.map((c) => (c === oldName ? newName : c));
+      set({ containerTypes: nextList });
+      persistCache();
+
+      if (get().connectionStatus !== 'offline') {
+        try {
+          await setDoc(doc(db, 'materialContainers', 'list'), {
+            items: nextList,
+          });
+        } catch (e) {
+          console.warn('materialContainers 雲端更新改存本機:', e);
+        }
+      }
+
+      // 同步更新使用舊容器名稱的物料主檔
+      const affectedMaterials = get().materials.filter(
+        (m) => m.defaultContainerType === oldName
+      );
+      for (const mat of affectedMaterials) {
+        await get().saveMaterial({
+          ...mat,
+          defaultContainerType: newName,
+        });
+      }
+
+      return { ok: true };
+    },
+
+    deleteContainerType: async (name) => {
+      const current = get().containerTypes;
+      if (current.length <= 1) {
+        return { ok: false, error: '系統至少需保留 1 種物料容器，無法全部刪除' };
+      }
+      const nextList = current.filter((c) => c !== name);
+      set({ containerTypes: nextList });
+      persistCache();
+      if (get().connectionStatus !== 'offline') {
+        try {
+          await setDoc(doc(db, 'materialContainers', 'list'), {
+            items: nextList,
+          });
+        } catch (e) {
+          console.warn('materialContainers 雲端刪除改存本機:', e);
+        }
+      }
+      return { ok: true };
     },
 
     saveFuelLog: async (vehicleId, log, isNew) => {

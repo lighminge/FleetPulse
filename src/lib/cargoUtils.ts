@@ -1,16 +1,46 @@
-import type {
-  CargoItem,
-  Dispatch,
-  MaterialContainerType,
-  OutsourcedReturn,
+import {
+  DEFAULT_CONTAINER_TYPES,
+  type CargoItem,
+  type Dispatch,
+  type MaterialContainerType,
+  type OutsourcedReturn,
 } from '../types/fleet';
 
 export const CONTAINER_TYPE_LIST: MaterialContainerType[] = [
-  '鐵桶',
-  '塑膠箱',
-  '紙箱',
-  '折疊籠',
+  ...DEFAULT_CONTAINER_TYPES,
 ];
+
+const CUSTOM_CONTAINER_BADGE_STYLES = [
+  'border-cyan-500/35 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300',
+  'border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300',
+  'border-teal-500/35 bg-teal-500/10 text-teal-700 dark:text-teal-300',
+  'border-fuchsia-500/35 bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300',
+  'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+  'border-lime-500/35 bg-lime-500/10 text-lime-800 dark:text-lime-300',
+];
+
+/** 依容器名稱回傳辨識色系徽章樣式（支援使用者自訂新增之容器名稱） */
+export function getContainerBadgeClass(type: string): string {
+  if (type === '鐵桶') {
+    return 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300';
+  }
+  if (type === '塑膠箱') {
+    return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
+  }
+  if (type === '折疊籠') {
+    return 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300';
+  }
+  if (type === '紙箱') {
+    return 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300';
+  }
+  let hash = 0;
+  for (let i = 0; i < type.length; i++) {
+    hash = (hash * 31 + type.charCodeAt(i)) >>> 0;
+  }
+  return CUSTOM_CONTAINER_BADGE_STYLES[
+    hash % CUSTOM_CONTAINER_BADGE_STYLES.length
+  ];
+}
 
 let cargoSeq = 0;
 
@@ -30,11 +60,7 @@ function parseSingleSummarySegment(
   const slashParts = trimmed.split('/');
   if (slashParts.length >= 3) {
     const qty = Math.max(1, parseInt(slashParts[2], 10) || 1);
-    const container = CONTAINER_TYPE_LIST.includes(
-      slashParts[1].trim() as MaterialContainerType
-    )
-      ? (slashParts[1].trim() as MaterialContainerType)
-      : '塑膠箱';
+    const container = slashParts[1].trim() || '塑膠箱';
     return {
       id: `legacy-${idx}`,
       materialName: slashParts[0].trim(),
@@ -47,13 +73,11 @@ function parseSingleSummarySegment(
   const [namePart, restPart] = trimmed.split('｜');
   const name = (namePart || '').trim();
   if (!name) return null;
-  const match = (restPart || '').match(
-    /(鐵桶|塑膠箱|紙箱|折疊籠)\s*[×xX]\s*(\d+)/
-  );
+  const match = (restPart || '').match(/([^\s×xX]+)\s*[×xX]\s*(\d+)/);
   return {
     id: `legacy-${idx}`,
     materialName: name,
-    containerType: (match?.[1] as MaterialContainerType) || '塑膠箱',
+    containerType: (match?.[1] || '塑膠箱').trim(),
     containerQty: Math.max(1, parseInt(match?.[2] || '1', 10) || 1),
   };
 }
@@ -210,25 +234,19 @@ export function formatCargoSlashLine(items: CargoItem[]): string {
 export interface CargoStatsSummary {
   itemCount: number;
   totalQty: number;
-  byContainer: Record<MaterialContainerType, number>;
+  byContainer: Record<string, number>;
 }
 
-/** 統計物料清單的總筆數、總容器數量與各容器分項數量 */
+/** 統計物料清單的總筆數、總容器數量與各容器分項數量（動態支援所有自訂容器） */
 export function summarizeCargoItems(items: CargoItem[]): CargoStatsSummary {
-  const byContainer: Record<MaterialContainerType, number> = {
-    鐵桶: 0,
-    塑膠箱: 0,
-    紙箱: 0,
-    折疊籠: 0,
-  };
+  const byContainer: Record<string, number> = {};
   let totalQty = 0;
 
   for (const it of items) {
     const qty = Math.max(0, Number(it.containerQty) || 0);
     totalQty += qty;
-    if (it.containerType in byContainer) {
-      byContainer[it.containerType] += qty;
-    }
+    const key = (it.containerType || '其他').trim() || '其他';
+    byContainer[key] = (byContainer[key] || 0) + qty;
   }
 
   return {

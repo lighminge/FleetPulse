@@ -47,6 +47,7 @@ import { getVendorRegionLabel } from '../lib/taiwanPostal';
 import {
   createCargoItemId,
   formatCargoSlashLine,
+  getContainerBadgeClass,
   getDispatchSplitCargo,
   getLinkedOutsourcedReturnIds,
   getOutsourcedReturnItems,
@@ -67,13 +68,6 @@ import type {
   OutsourcedReturn,
   OutsourcedReturnStatus,
 } from '../types/fleet';
-
-const CONTAINER_OPTIONS: MaterialContainerType[] = [
-  '鐵桶',
-  '塑膠箱',
-  '紙箱',
-  '折疊籠',
-];
 
 const RETURN_PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100];
 
@@ -104,16 +98,7 @@ function formatLeaveSummary(leaves: DriverLeave[]): string {
 }
 
 function getContainerBadgeStyle(type: MaterialContainerType): string {
-  if (type === '鐵桶') {
-    return 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300';
-  }
-  if (type === '塑膠箱') {
-    return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-  }
-  if (type === '折疊籠') {
-    return 'border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300';
-  }
-  return 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300';
+  return getContainerBadgeClass(type);
 }
 
 function hasDriverDispatchConflict(
@@ -149,6 +134,7 @@ export function OutsourcedReturnsPage() {
   const vehicles = useFleetStore((s) => s.vehicles);
   const dispatches = useFleetStore((s) => s.dispatches);
   const materials = useFleetStore((s) => s.materials);
+  const containerTypes = useFleetStore((s) => s.containerTypes);
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
   const saveOutsourcedReturn = useFleetStore((s) => s.saveOutsourcedReturn);
   const deleteOutsourcedReturn = useFleetStore((s) => s.deleteOutsourcedReturn);
@@ -396,12 +382,10 @@ export function OutsourcedReturnsPage() {
     let dispatchedCount = 0;
     let returnedCount = 0;
     let warehousedCount = 0;
-    const returnedContainers: Record<MaterialContainerType, number> = {
-      鐵桶: 0,
-      塑膠箱: 0,
-      紙箱: 0,
-      折疊籠: 0,
-    };
+    const returnedContainers: Record<string, number> = {};
+    for (const c of containerTypes) {
+      returnedContainers[c] = 0;
+    }
 
     for (const { item, effectiveStatus } of enrichedReturns) {
       if (effectiveStatus === 'pending') pendingCount++;
@@ -411,9 +395,8 @@ export function OutsourcedReturnsPage() {
         const subItems = getOutsourcedReturnItems(item);
         for (const sub of subItems) {
           const qty = Math.max(0, Number(sub.containerQty) || 0);
-          if (sub.containerType in returnedContainers) {
-            returnedContainers[sub.containerType] += qty;
-          }
+          const key = sub.containerType || '其他';
+          returnedContainers[key] = (returnedContainers[key] || 0) + qty;
         }
       } else if (effectiveStatus === 'warehoused') {
         warehousedCount++;
@@ -428,7 +411,7 @@ export function OutsourcedReturnsPage() {
       warehousedCount,
       returnedContainers,
     };
-  }, [enrichedReturns]);
+  }, [enrichedReturns, containerTypes]);
 
   const hasActiveListFilters = Boolean(
     searchQuery.trim() ||
@@ -1797,9 +1780,9 @@ export function OutsourcedReturnsPage() {
               <span className="text-slate-300 dark:text-slate-700">|</span>
               <span className="font-semibold text-slate-600 dark:text-slate-300">
                 待入庫容器合計：
-                {CONTAINER_OPTIONS.map((t) => `${t} ${stats.returnedContainers[t]}`).join(
-                  ' · '
-                )}
+                {Object.entries(stats.returnedContainers)
+                  .map(([t, qty]) => `${t} ${qty}`)
+                  .join(' · ')}
               </span>
             </div>
             <button
@@ -2410,7 +2393,9 @@ export function OutsourcedReturnsPage() {
                         }
                         className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 shadow-xs outline-none transition focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                       >
-                        {CONTAINER_OPTIONS.map((opt) => (
+                        {Array.from(
+                          new Set([...containerTypes, containerType])
+                        ).map((opt) => (
                           <option key={opt} value={opt}>
                             {opt}
                           </option>
@@ -2492,7 +2477,9 @@ export function OutsourcedReturnsPage() {
                             }
                             className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                           >
-                            {CONTAINER_OPTIONS.map((opt) => (
+                            {Array.from(
+                              new Set([...containerTypes, it.containerType])
+                            ).map((opt) => (
                               <option key={opt} value={opt}>
                                 {opt}
                               </option>
@@ -2529,18 +2516,18 @@ export function OutsourcedReturnsPage() {
                       <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-amber-300 dark:bg-slate-800">
                         總數量 {entrySummary.totalQty}
                       </span>
-                      {CONTAINER_OPTIONS.filter(
-                        (opt) => entrySummary.byContainer[opt] > 0
-                      ).map((opt) => (
-                        <span
-                          key={opt}
-                          className={`font-mono-num rounded-md border px-2 py-0.5 font-bold ${getContainerBadgeStyle(
-                            opt
-                          )}`}
-                        >
-                          {opt} × {entrySummary.byContainer[opt]}
-                        </span>
-                      ))}
+                      {Object.entries(entrySummary.byContainer)
+                        .filter(([, qty]) => qty > 0)
+                        .map(([opt, qty]) => (
+                          <span
+                            key={opt}
+                            className={`font-mono-num rounded-md border px-2 py-0.5 font-bold ${getContainerBadgeStyle(
+                              opt
+                            )}`}
+                          >
+                            {opt} × {qty}
+                          </span>
+                        ))}
                     </div>
                   </>
                 )}

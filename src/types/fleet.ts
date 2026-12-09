@@ -127,7 +127,14 @@ export interface Vendor {
   notes: string;
 }
 
-export type MaterialContainerType = '鐵桶' | '塑膠箱' | '紙箱' | '折疊籠';
+export const DEFAULT_CONTAINER_TYPES: string[] = [
+  '鐵桶',
+  '塑膠箱',
+  '紙箱',
+  '折疊籠',
+];
+
+export type MaterialContainerType = string;
 export type MaterialUnitType = 'PCS' | 'KG';
 
 export interface CargoItem {

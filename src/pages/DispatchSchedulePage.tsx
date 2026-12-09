@@ -68,12 +68,6 @@ function getCurrentClockStamp(): string {
 }
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
-const CONTAINER_OPTIONS: MaterialContainerType[] = [
-  '鐵桶',
-  '塑膠箱',
-  '紙箱',
-  '折疊籠',
-];
 
 function getDriverLeavesOnDate(driver: Driver, targetDate: string): DriverLeave[] {
   if (!targetDate) return [];
@@ -102,6 +96,7 @@ export function DispatchSchedulePage() {
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
   const materials = useFleetStore((s) => s.materials);
+  const containerTypes = useFleetStore((s) => s.containerTypes);
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
   const deleteDispatch = useFleetStore((s) => s.deleteDispatch);
@@ -1985,11 +1980,11 @@ export function DispatchSchedulePage() {
                             }
                             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                           >
-                            {CONTAINER_OPTIONS.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
+                          {containerTypes.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
                           </select>
                         </div>
                         <div>
@@ -2086,7 +2081,9 @@ export function DispatchSchedulePage() {
                                     : 'border-slate-300 bg-white text-slate-800 focus:border-orange-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
                                 }`}
                               >
-                                {CONTAINER_OPTIONS.map((opt) => (
+                                {Array.from(
+                                  new Set([...containerTypes, it.containerType])
+                                ).map((opt) => (
                                   <option key={opt} value={opt}>
                                     {opt}
                                   </option>
@@ -2151,16 +2148,16 @@ export function DispatchSchedulePage() {
                           <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-amber-300 dark:bg-slate-800">
                             總數量 {cargoSummary.totalQty}
                           </span>
-                          {CONTAINER_OPTIONS.filter(
-                            (opt) => cargoSummary.byContainer[opt] > 0
-                          ).map((opt) => (
-                            <span
-                              key={opt}
-                              className="font-mono-num rounded-md border border-orange-400/50 bg-orange-50 px-2 py-0.5 font-bold text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
-                            >
-                              {opt} × {cargoSummary.byContainer[opt]}
-                            </span>
-                          ))}
+                          {Object.entries(cargoSummary.byContainer)
+                            .filter(([, qty]) => qty > 0)
+                            .map(([opt, qty]) => (
+                              <span
+                                key={opt}
+                                className="font-mono-num rounded-md border border-orange-400/50 bg-orange-50 px-2 py-0.5 font-bold text-orange-800 dark:border-orange-500/35 dark:bg-orange-500/15 dark:text-orange-300"
+                              >
+                                {opt} × {qty}
+                              </span>
+                            ))}
                         </div>
                       </>
                     )}
@@ -2363,7 +2360,12 @@ export function DispatchSchedulePage() {
                               }
                               className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                             >
-                              {CONTAINER_OPTIONS.map((opt) => (
+                              {Array.from(
+                                new Set([
+                                  ...containerTypes,
+                                  returnContainerType,
+                                ])
+                              ).map((opt) => (
                                 <option key={opt} value={opt}>
                                   {opt}
                                 </option>
@@ -2466,7 +2468,12 @@ export function DispatchSchedulePage() {
                                         : 'border-slate-300 bg-white text-slate-800 focus:border-pink-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100'
                                     }`}
                                   >
-                                    {CONTAINER_OPTIONS.map((opt) => (
+                                    {Array.from(
+                                      new Set([
+                                        ...containerTypes,
+                                        it.containerType,
+                                      ])
+                                    ).map((opt) => (
                                       <option key={opt} value={opt}>
                                         {opt}
                                       </option>
@@ -2534,17 +2541,16 @@ export function DispatchSchedulePage() {
                             <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-pink-300 dark:bg-slate-800">
                               總數量 {combinedReturnSummary.totalQty}
                             </span>
-                            {CONTAINER_OPTIONS.filter(
-                              (opt) =>
-                                combinedReturnSummary.byContainer[opt] > 0
-                            ).map((opt) => (
-                              <span
-                                key={opt}
-                                className="font-mono-num rounded-md border border-pink-400/50 bg-pink-50 px-2 py-0.5 font-bold text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
-                              >
-                                {opt} × {combinedReturnSummary.byContainer[opt]}
-                              </span>
-                            ))}
+                            {Object.entries(combinedReturnSummary.byContainer)
+                              .filter(([, qty]) => qty > 0)
+                              .map(([opt, qty]) => (
+                                <span
+                                  key={opt}
+                                  className="font-mono-num rounded-md border border-pink-400/50 bg-pink-50 px-2 py-0.5 font-bold text-pink-800 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300"
+                                >
+                                  {opt} × {qty}
+                                </span>
+                              ))}
                           </div>
                         </>
                       )}
