@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Boxes,
   Check,
   ChevronLeft,
@@ -84,8 +85,41 @@ export function MaterialsPage() {
   );
   const [editingContainerDraft, setEditingContainerDraft] = useState('');
 
-  // 刪除確認
+  // 刪除確認（物料主檔 / 物料容器）與容器使用中警示視窗
   const [deleteTarget, setDeleteTarget] = useState<Material | null>(null);
+  const [containerDeleteConfirm, setContainerDeleteConfirm] = useState<
+    string | null
+  >(null);
+  const containerAlertRef = useRef<HTMLDialogElement>(null);
+  const containerAlertTitleId = useId();
+  const [containerDeleteAlert, setContainerDeleteAlert] = useState<{
+    containerName: string;
+    reason: 'in_use' | 'last_one';
+    usedMaterials: Material[];
+  } | null>(null);
+
+  useEffect(() => {
+    const dialog = containerAlertRef.current;
+    if (!dialog) return;
+    if (containerDeleteAlert && !dialog.open) {
+      dialog.showModal();
+    } else if (!containerDeleteAlert && dialog.open) {
+      dialog.close();
+    }
+  }, [containerDeleteAlert]);
+
+  useEffect(() => {
+    const dialog = containerAlertRef.current;
+    if (!dialog) return;
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setContainerDeleteAlert(null);
+    };
+    dialog.addEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+    };
+  }, []);
 
   useEffect(() => {
     const dialog = containerModalRef.current;
@@ -154,7 +188,33 @@ export function MaterialsPage() {
     toast.success(`已將物料容器「${oldName}」修改為「${nextName}」`);
   };
 
-  const handleDeleteContainer = async (name: string) => {
+  const handleRequestDeleteContainer = (name: string) => {
+    const usedMaterials = materials.filter(
+      (m) => m.defaultContainerType === name
+    );
+    if (usedMaterials.length > 0) {
+      setContainerDeleteAlert({
+        containerName: name,
+        reason: 'in_use',
+        usedMaterials,
+      });
+      return;
+    }
+    if (containerTypes.length <= 1) {
+      setContainerDeleteAlert({
+        containerName: name,
+        reason: 'last_one',
+        usedMaterials: [],
+      });
+      return;
+    }
+    setContainerDeleteConfirm(name);
+  };
+
+  const handleConfirmDeleteContainer = async () => {
+    const name = containerDeleteConfirm;
+    if (!name) return;
+    setContainerDeleteConfirm(null);
     const res = await deleteContainerType(name);
     if (!res.ok) {
       toast.error(res.error || '刪除容器失敗');
@@ -1115,14 +1175,19 @@ export function MaterialsPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={containerTypes.length <= 1}
-                            onClick={() => void handleDeleteContainer(c)}
+                            onClick={() => handleRequestDeleteContainer(c)}
                             title={
-                              containerTypes.length <= 1
-                                ? '至少需保留 1 種物料容器'
-                                : `刪除容器「${c}」`
+                              usedCount > 0
+                                ? `此容器目前有 ${usedCount} 項物料使用，無法刪除（點擊查看詳情）`
+                                : containerTypes.length <= 1
+                                  ? '至少需保留 1 種物料容器'
+                                  : `刪除容器「${c}」`
                             }
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white cursor-pointer"
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                              usedCount > 0
+                                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-500 hover:text-white dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500 dark:hover:text-slate-950'
+                                : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white'
+                            }`}
                           >
                             <Trash2 className="h-3 w-3" aria-hidden="true" />
                             刪除
@@ -1160,6 +1225,98 @@ export function MaterialsPage() {
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}
       />
+
+      {/* 確認刪除物料容器 Dialog（可疊加於「管理物料容器」視窗上方） */}
+      <ConfirmDialog
+        open={Boolean(containerDeleteConfirm)}
+        title="確認刪除物料容器"
+        description={
+          containerDeleteConfirm
+            ? `確定要刪除物料容器「${containerDeleteConfirm}」嗎？刪除後將自全系統容器選單移除，且無法復原。`
+            : ''
+        }
+        confirmLabel="確認刪除"
+        onConfirm={() => void handleConfirmDeleteContainer()}
+        onCancel={() => setContainerDeleteConfirm(null)}
+      />
+
+      {/* 容器使用中／無法刪除 警示視窗 */}
+      <dialog
+        ref={containerAlertRef}
+        aria-labelledby={containerAlertTitleId}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="no-print m-auto w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-2xl border border-amber-500/50 bg-white p-0 text-slate-900 shadow-2xl dark:border-amber-500/50 dark:bg-[#0b1426] dark:text-slate-100"
+      >
+        <div className="h-1.5 w-full bg-amber-500" aria-hidden="true" />
+        <div className="flex items-start gap-3.5 border-b border-slate-200 p-5 dark:border-slate-800">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/35 bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
+            <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <span className="font-mono-num text-[10px] font-bold tracking-widest text-amber-600 uppercase dark:text-amber-400">
+              CONTAINER IN USE WARNING
+            </span>
+            <h3
+              id={containerAlertTitleId}
+              className="mt-0.5 text-base font-extrabold text-slate-900 dark:text-white"
+            >
+              {containerDeleteAlert?.reason === 'last_one'
+                ? '無法刪除最後一種物料容器'
+                : `無法刪除物料容器「${containerDeleteAlert?.containerName || ''}」`}
+            </h3>
+            {containerDeleteAlert?.reason === 'last_one' ? (
+              <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                系統至少需保留 1 種物料容器供表單選取，無法刪除目前最後僅存的容器種類。
+              </p>
+            ) : (
+              <>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                  目前仍有{' '}
+                  <strong className="font-mono-num text-rose-600 dark:text-rose-400">
+                    {containerDeleteAlert?.usedMaterials.length || 0}
+                  </strong>{' '}
+                  項物料正在使用此容器，無法刪除。請先將下列物料的「預設物料容器」改為其他容器後再行刪除：
+                </p>
+                {containerDeleteAlert &&
+                  containerDeleteAlert.usedMaterials.length > 0 && (
+                    <ul className="mt-2.5 max-h-36 space-y-1 overflow-y-auto rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 text-xs font-semibold text-amber-950 custom-scrollbar dark:border-amber-500/30 dark:bg-amber-950/35 dark:text-amber-100">
+                      {containerDeleteAlert.usedMaterials
+                        .slice(0, 8)
+                        .map((mat) => (
+                          <li
+                            key={mat.id}
+                            className="flex items-center justify-between gap-2"
+                          >
+                            <span className="truncate">• {mat.name}</span>
+                            {mat.code && (
+                              <span className="font-mono-num shrink-0 text-[10px] opacity-75">
+                                {mat.code}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      {containerDeleteAlert.usedMaterials.length > 8 && (
+                        <li className="pt-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                          …以及其他{' '}
+                          {containerDeleteAlert.usedMaterials.length - 8} 項物料
+                        </li>
+                      )}
+                    </ul>
+                  )}
+              </>
+            )}
+          </div>
+        </div>
+        <div className="flex justify-end bg-slate-50 px-5 py-3.5 dark:bg-[#070e1c]">
+          <button
+            type="button"
+            onClick={() => containerAlertRef.current?.close('')}
+            className="rounded-xl bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700 cursor-pointer"
+          >
+            我知道了
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

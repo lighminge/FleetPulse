@@ -976,6 +976,15 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteContainerType: async (name) => {
+      const usedMaterials = get().materials.filter(
+        (m) => m.defaultContainerType === name
+      );
+      if (usedMaterials.length > 0) {
+        return {
+          ok: false,
+          error: `物料容器「${name}」目前有 ${usedMaterials.length} 項物料正在使用，無法刪除！`,
+        };
+      }
       const current = get().containerTypes;
       if (current.length <= 1) {
         return { ok: false, error: '系統至少需保留 1 種物料容器，無法全部刪除' };

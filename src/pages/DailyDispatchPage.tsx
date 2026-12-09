@@ -28,6 +28,7 @@ import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ReturnToFactoryModal } from '../components/dispatch/ReturnToFactoryModal';
 import { DualCargoEditor } from '../components/dispatch/DualCargoEditor';
+import { MarqueeLabel } from '../components/ui/MarqueeLabel';
 import {
   buildSyncedDispatchCargo,
   createEmptyDraft,
@@ -37,11 +38,13 @@ import {
 import {
   calculateActualDuration,
   formatClockString,
+  formatLocalDate,
   getDispatchLiveStatus,
   getTodayString,
   resolveDispatchAccent,
   shiftDateString,
 } from '../lib/dateUtils';
+import { getVendorRegionLabel } from '../lib/taiwanPostal';
 import {
   getDispatchSplitCargo,
   summarizeCargoItems,
@@ -153,6 +156,13 @@ export function DailyDispatchPage() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [returnFactoryOpen, setReturnFactoryOpen] = useState(false);
+
+  // 每 30 秒自動更新當前時間游標，供「司機專屬檢視」即時時間線與狀態燈號使用
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(timer);
+  }, []);
   const urlDate = searchParams.get('date');
   const urlTab = searchParams.get('tab');
   const urlDriverId = searchParams.get('driver');
@@ -675,6 +685,18 @@ export function DailyDispatchPage() {
       (r) => r.trips.length === 0 && !r.isOnLeave
     ).length;
 
+    const todayStr = formatLocalDate(now);
+    const isToday = targetDate === todayStr;
+    const isFuture = targetDate > todayStr;
+    const nowHour = now.getHours() + now.getMinutes() / 60;
+    const nowPercent =
+      isToday && nowHour >= startHour && nowHour <= endHour
+        ? ((nowHour - startHour) / totalSpan) * 100
+        : null;
+    const nowLabel = `${String(now.getHours()).padStart(2, '0')}:${String(
+      now.getMinutes()
+    ).padStart(2, '0')}`;
+
     return {
       startHour,
       endHour,
@@ -686,8 +708,12 @@ export function DailyDispatchPage() {
       scheduledDriverCount,
       onLeaveDriverCount,
       idleDriverCount,
+      isToday,
+      isFuture,
+      nowPercent,
+      nowLabel,
     };
-  }, [drivers, dayDispatches, driverLeaveMap]);
+  }, [drivers, dayDispatches, driverLeaveMap, targetDate, now]);
 
   const handleFocusDispatchFromTimeline = (driverId: string, dispatchId: string) => {
     handleSelectDriverFilter(driverId);
@@ -1016,12 +1042,21 @@ export function DailyDispatchPage() {
                   可派時段 {driverScheduleOverview.startLabel} -{' '}
                   {driverScheduleOverview.endLabel}
                 </span>
+                {driverScheduleOverview.isToday && (
+                  <span className="font-mono-num inline-flex items-center gap-1.5 rounded-md border border-rose-400/50 bg-rose-500/15 px-2 py-0.5 text-[10px] font-extrabold text-rose-700 dark:text-rose-300">
+                    <span
+                      className="occ-beacon h-1.5 w-1.5 rounded-full bg-rose-500"
+                      aria-hidden="true"
+                    />
+                    LIVE · {driverScheduleOverview.nowLabel}
+                  </span>
+                )}
                 <h2 className="text-base font-extrabold text-slate-900 sm:text-lg dark:text-white">
                   {targetDate} 全體司機派車與休假一覽
                 </h2>
               </div>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                於當日可派時間區段一次列出全體司機派車狀況，休假司機將以醒目玫紅區塊特別標示；點選司機或派車區塊可快速定位下方明細與操作。
+                於當日可派時間區段一次列出全體司機派車狀況，滑鼠移至派車方塊將自動循環跑馬顯示完整多行資訊；休假司機以玫紅區塊特別標示，點選即可定位下方明細。
               </p>
             </div>
 
@@ -1075,6 +1110,10 @@ export function DailyDispatchPage() {
               <span className="h-2.5 w-2.5 rounded-sm border border-dashed border-slate-400 bg-slate-100 dark:bg-slate-800" />
               空檔可派
             </span>
+            <span className="inline-flex items-center gap-1.5 font-bold text-rose-600 dark:text-rose-400">
+              <span className="h-3 w-0.5 rounded-full bg-rose-500" />
+              當下即時時間線
+            </span>
           </div>
 
           {driverScheduleOverview.rows.length === 0 ? (
@@ -1084,7 +1123,7 @@ export function DailyDispatchPage() {
           ) : (
             <div className="overflow-x-auto pb-1 custom-scrollbar">
               <div className="min-w-[760px] space-y-2">
-                {/* 時間刻度標頭列 */}
+                {/* 時間刻度標頭列 + 當下即時時間標記 */}
                 <div className="flex items-end gap-3 border-b border-slate-200 pb-2 dark:border-slate-800">
                   <div className="w-44 shrink-0 px-2 text-xs font-extrabold text-slate-600 dark:text-slate-300">
                     司機姓名／當日狀態
@@ -1114,12 +1153,25 @@ export function DailyDispatchPage() {
                         </span>
                       );
                     })}
+                    {driverScheduleOverview.nowPercent !== null && (
+                      <span
+                        style={{
+                          left: `${driverScheduleOverview.nowPercent}%`,
+                        }}
+                        className="font-mono-num absolute -top-0.5 z-30 -translate-x-1/2 rounded bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm shadow-rose-500/40"
+                      >
+                        {driverScheduleOverview.nowLabel}
+                      </span>
+                    )}
                   </div>
                 </div>
 
                 {/* 每位司機的單日可派時段軌道列 */}
                 {driverScheduleOverview.rows.map((row) => {
                   const isFocused = effectiveDriverId === row.driver.id;
+                  const rowHasCargo = row.trips.some(
+                    (t) => getDispatchSplitCargo(t).hasAny
+                  );
                   const rowBgClass = row.isOnLeave
                     ? 'border-rose-300 bg-rose-50/75 dark:border-rose-500/45 dark:bg-rose-950/25'
                     : row.trips.length > 0
@@ -1246,8 +1298,12 @@ export function DailyDispatchPage() {
                         </div>
                       </button>
 
-                      {/* 右側：08:00 - 17:00 可派時間區段軌道 */}
-                      <div className="relative min-h-[68px] flex-1 overflow-hidden rounded-lg border border-slate-200/80 bg-slate-100/70 dark:border-slate-800 dark:bg-slate-950/75">
+                      {/* 右側：08:00 - 17:00 可派時間區段軌道（支援多行跑馬燈與即時時間線） */}
+                      <div
+                        className={`relative flex-1 overflow-hidden rounded-lg border border-slate-200/80 bg-slate-100/70 dark:border-slate-800 dark:bg-slate-950/75 ${
+                          rowHasCargo ? 'h-[112px]' : 'h-[86px]'
+                        }`}
+                      >
                         {/* 整點垂直格線 */}
                         {driverScheduleOverview.ticks.map((hour, idx) => {
                           if (
@@ -1269,6 +1325,17 @@ export function DailyDispatchPage() {
                             />
                           );
                         })}
+
+                        {/* 當下即時時間垂直線（與行控儀表板軌道模擬盤同步） */}
+                        {driverScheduleOverview.nowPercent !== null && (
+                          <span
+                            style={{
+                              left: `${driverScheduleOverview.nowPercent}%`,
+                            }}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-0 z-30 w-0.5 bg-rose-500/90 shadow-sm shadow-rose-500/60"
+                          />
+                        )}
 
                         {/* 休假特別顯示區塊 */}
                         {row.leaveSegments.map((seg) => (
@@ -1304,7 +1371,7 @@ export function DailyDispatchPage() {
 
                         {/* 當日無派車且未休假：空檔可派提示 */}
                         {row.trips.length === 0 && !row.isOnLeave && (
-                          <div className="flex h-full min-h-[68px] items-center justify-center px-3">
+                          <div className="flex h-full items-center justify-center px-3">
                             <span className="rounded-full border border-dashed border-emerald-400/70 bg-emerald-50/75 px-3 py-1 text-xs font-semibold text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-300">
                               當日 {driverScheduleOverview.startLabel} -{' '}
                               {driverScheduleOverview.endLabel} 空檔（可安排派車）
@@ -1312,30 +1379,97 @@ export function DailyDispatchPage() {
                           </div>
                         )}
 
-                        {/* 派車排程區塊 */}
+                        {/* 多行循環跑馬燈派車區塊（滑鼠移入後溢位行自動無縫循環跑馬） */}
                         {row.tripBlocks.map((blk) => {
                           const d = blk.dispatch;
                           const veh = vehicles.find((v) => v.id === d.vehicleId);
                           const ven = vendors.find((v) => v.id === d.vendorId);
+                          const venName = ven?.name || '未知廠商';
+                          const regionLabel = getVendorRegionLabel(ven);
+                          const vehPlate = veh?.plate || '未知車輛';
                           const split = getDispatchSplitCargo(d);
-                          const isDone = Boolean(d.returnedToFactoryAt);
-                          const isArrived = !isDone && Boolean(d.arrivedAt);
-                          const isDeparted =
-                            !isDone && !isArrived && Boolean(d.departedAt);
-                          const blockTone = isDone
-                            ? 'border-emerald-600 bg-emerald-600 text-white'
-                            : isArrived
-                              ? 'border-cyan-600 bg-cyan-600 text-white'
-                              : isDeparted
-                                ? 'border-blue-600 bg-blue-600 text-white'
-                                : 'border-amber-500 bg-amber-500 text-slate-950';
-                          const statusLabel = isDone
-                            ? '已完成'
-                            : isArrived
-                              ? '已抵達'
-                              : isDeparted
-                                ? '已發車'
-                                : '待發';
+                          const liveStatus = getDispatchLiveStatus(
+                            d.date,
+                            d.startTime,
+                            d.endTime,
+                            now
+                          );
+
+                          const departedShort = formatEventTime(
+                            d.departedAt,
+                            d.date
+                          );
+                          const arrivedShort = formatEventTime(
+                            d.arrivedAt,
+                            d.date
+                          );
+                          const returnedShort = formatEventTime(
+                            d.returnedToFactoryAt,
+                            d.date
+                          );
+
+                          let blockStyle =
+                            'border-slate-500/80 border-l-[3px] border-l-slate-400 bg-slate-900/92 shadow-sm shadow-slate-950/50';
+                          let dotStyle = 'bg-slate-400';
+                          let statusLabel = '已結束';
+                          let statusPillClass =
+                            'bg-slate-700 text-slate-100';
+
+                          if (d.returnedToFactoryAt) {
+                            blockStyle =
+                              'border-lime-400 border-l-[3px] border-l-lime-300 bg-lime-950/92 shadow-sm shadow-lime-500/30 ring-1 ring-lime-400/40';
+                            dotStyle = 'bg-lime-300';
+                            statusLabel = `已完成 ${returnedShort}`;
+                            statusPillClass =
+                              'bg-lime-400 text-slate-950';
+                          } else if (d.arrivedAt) {
+                            blockStyle =
+                              'border-cyan-400/85 border-l-[3px] border-l-cyan-300 bg-cyan-950/92 shadow-sm shadow-cyan-500/30';
+                            dotStyle = 'bg-cyan-300';
+                            statusLabel = `已抵達 ${arrivedShort}`;
+                            statusPillClass =
+                              'bg-cyan-400 text-slate-950';
+                          } else if (d.departedAt) {
+                            blockStyle =
+                              'border-blue-400 border-l-[3px] border-l-blue-300 bg-blue-950/95 shadow-sm shadow-blue-500/35 ring-1 ring-blue-400/40';
+                            dotStyle = 'occ-beacon bg-blue-300';
+                            statusLabel = `已發車 ${departedShort}`;
+                            statusPillClass =
+                              'bg-blue-400 text-slate-950';
+                          } else if (driverScheduleOverview.isFuture) {
+                            blockStyle =
+                              'border-indigo-400/85 border-l-[3px] border-l-indigo-300 bg-indigo-950/92 shadow-sm shadow-indigo-500/30';
+                            dotStyle = 'bg-indigo-300';
+                            statusLabel = '預排行程';
+                            statusPillClass =
+                              'bg-indigo-400 text-slate-950';
+                          } else if (liveStatus === 'active') {
+                            blockStyle =
+                              'border-emerald-400/90 border-l-[3px] border-l-emerald-300 bg-emerald-950/92 shadow-sm shadow-emerald-500/35';
+                            dotStyle = 'occ-beacon bg-emerald-300';
+                            statusLabel = '行駛中';
+                            statusPillClass =
+                              'bg-emerald-400 text-slate-950';
+                          } else if (liveStatus === 'upcoming') {
+                            blockStyle =
+                              'border-amber-400/85 border-l-[3px] border-l-amber-300 bg-amber-950/92 shadow-sm shadow-amber-500/30';
+                            dotStyle = 'bg-amber-300';
+                            statusLabel = '即將發車';
+                            statusPillClass =
+                              'bg-amber-400 text-slate-950';
+                          }
+
+                          const line1MeasureKey = `${venName}(${regionLabel})-${vehPlate}`;
+                          const eventNotes: string[] = [];
+                          if (departedShort) eventNotes.push(`發 ${departedShort}`);
+                          if (arrivedShort) eventNotes.push(`抵 ${arrivedShort}`);
+                          if (returnedShort) eventNotes.push(`回 ${returnedShort}`);
+                          const line2Text = `${d.startTime} - ${d.endTime}${
+                            eventNotes.length > 0
+                              ? ` · ${eventNotes.join(' / ')}`
+                              : ` · ${d.hours}h`
+                          }`;
+                          const cargoMeasureKey = `${split.mode}:${split.outboundText}|${split.returnText}`;
 
                           return (
                             <button
@@ -1351,54 +1485,118 @@ export function DailyDispatchPage() {
                                 left: `calc(${blk.leftPct}% + 2px)`,
                                 width: `calc(${blk.widthPct}% - 4px)`,
                               }}
-                              title={`${d.startTime}-${d.endTime}｜${ven?.name || '未知廠商'}｜車牌 ${veh?.plate || '未知'}｜狀態：${statusLabel}${split.hasOutbound ? `｜送出：${split.outboundText}` : ''}${split.hasReturn ? `｜回廠：${split.returnText}` : ''}${blk.overlapsLeave ? '｜⚠️ 與休假時段重疊' : ''}`}
-                              className={`absolute inset-y-1.5 z-10 flex flex-col justify-between overflow-hidden rounded-lg border px-2 py-1 text-left shadow-sm transition hover:z-20 hover:brightness-105 focus:outline-none focus:ring-2 focus:ring-white cursor-pointer ${blockTone} ${
+                              title={`${d.startTime}-${d.endTime}｜${venName}${regionLabel ? `(${regionLabel})` : ''}｜車牌 ${vehPlate}｜狀態：${statusLabel}${split.hasOutbound ? `｜送出：${split.outboundText}` : ''}${split.hasReturn ? `｜回廠：${split.returnText}` : ''}${blk.overlapsLeave ? '｜⚠️ 與休假時段重疊' : ''}（滑鼠停留可自動跑馬，點擊定位明細）`}
+                              className={`occ-mimic-block group absolute inset-y-1.5 z-10 flex flex-col justify-center overflow-hidden rounded-lg border px-2 text-left transition hover:z-20 hover:brightness-115 focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300 cursor-pointer ${
+                                split.hasAny ? 'pt-1 pb-5' : 'pt-1 pb-4.5'
+                              } ${blockStyle} ${
                                 blk.overlapsLeave
                                   ? 'ring-2 ring-rose-500 ring-offset-1'
                                   : ''
                               }`}
                             >
-                              <div className="flex items-center justify-between gap-1 text-[11px] font-extrabold leading-tight">
-                                <span className="truncate">
-                                  {ven?.name || '未知廠商'}
+                              <div className="flex w-full min-w-0 flex-col justify-center gap-0.5 leading-tight">
+                                {/* 第 1 行：廠商名稱(縣市/鄉鎮區)-車牌號碼（溢位自動跑馬） */}
+                                <div className="flex w-full min-w-0 items-center gap-1 text-[11px]">
+                                  <span
+                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotStyle}`}
+                                    aria-hidden="true"
+                                  />
+                                  <MarqueeLabel measureKey={line1MeasureKey}>
+                                    <span className="font-extrabold text-white">
+                                      {venName}
+                                    </span>
+                                    {regionLabel && (
+                                      <span className="font-semibold text-sky-300">
+                                        ({regionLabel})
+                                      </span>
+                                    )}
+                                    <span className="text-slate-400">-</span>
+                                    <span className="font-mono-num font-bold text-amber-300">
+                                      {vehPlate}
+                                    </span>
+                                  </MarqueeLabel>
+                                </div>
+
+                                {/* 第 2 行：派車排程時段與發車／抵達／回廠時間（溢位自動跑馬） */}
+                                <div className="font-mono-num flex w-full min-w-0 items-center text-[10px] font-semibold">
+                                  <MarqueeLabel measureKey={line2Text}>
+                                    <span className="text-emerald-300">
+                                      {d.startTime} - {d.endTime}
+                                    </span>
+                                    {eventNotes.length > 0 ? (
+                                      <span className="text-sky-200">
+                                        {' '}
+                                        · {eventNotes.join(' / ')}
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-300">
+                                        {' '}
+                                        · 預計 {d.hours}h
+                                      </span>
+                                    )}
+                                  </MarqueeLabel>
+                                </div>
+
+                                {/* 第 3 行：送出／回廠物料明細（溢位自動跑馬） */}
+                                {split.hasAny && (
+                                  <div className="flex w-full min-w-0 items-center text-[10px]">
+                                    <MarqueeLabel measureKey={cargoMeasureKey}>
+                                      {split.mode === 'both' ? (
+                                        <>
+                                          <span className="font-extrabold text-orange-300">
+                                            送:
+                                          </span>
+                                          <span className="font-semibold text-orange-200">
+                                            {split.outboundText}
+                                          </span>
+                                          <span className="mx-1 text-slate-400">
+                                            ｜
+                                          </span>
+                                          <span className="font-extrabold text-pink-300">
+                                            回:
+                                          </span>
+                                          <span className="font-semibold text-pink-200">
+                                            {split.returnText}
+                                          </span>
+                                        </>
+                                      ) : split.hasReturn ? (
+                                        <span className="font-semibold text-pink-200">
+                                          {split.returnText}
+                                        </span>
+                                      ) : (
+                                        <span className="font-semibold text-orange-200">
+                                          {split.outboundText}
+                                        </span>
+                                      )}
+                                    </MarqueeLabel>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* 區塊底部狀態與送出／回廠徽章列（讓上方多行文字享有完整寬度） */}
+                              <div className="pointer-events-none absolute right-1.5 bottom-0.5 left-1.5 flex items-center justify-between gap-1 overflow-hidden">
+                                <span className="flex items-center gap-1">
+                                  {split.hasOutbound && (
+                                    <span className="inline-flex items-center rounded bg-orange-400 px-1 py-px text-[9px] leading-tight font-extrabold text-slate-950">
+                                      送出
+                                    </span>
+                                  )}
+                                  {split.hasReturn && (
+                                    <span className="inline-flex items-center rounded bg-pink-500 px-1 py-px text-[9px] leading-tight font-extrabold text-white">
+                                      回廠
+                                    </span>
+                                  )}
+                                  {blk.overlapsLeave && (
+                                    <span className="inline-flex items-center rounded bg-rose-600 px-1 py-px text-[9px] leading-tight font-extrabold text-white">
+                                      休假重疊
+                                    </span>
+                                  )}
                                 </span>
                                 <span
-                                  className={`shrink-0 rounded px-1 py-px text-[9px] font-black ${
-                                    isDone || isArrived || isDeparted
-                                      ? 'bg-black/25 text-white'
-                                      : 'bg-slate-950/15 text-slate-950'
-                                  }`}
+                                  className={`font-mono-num shrink-0 rounded px-1 py-px text-[9px] leading-tight font-black ${statusPillClass}`}
                                 >
                                   {statusLabel}
                                 </span>
-                              </div>
-
-                              <div className="flex items-center justify-between gap-1 text-[10px] font-bold leading-tight opacity-95">
-                                <span className="font-mono-num truncate">
-                                  {d.startTime}-{d.endTime} ·{' '}
-                                  {veh?.plate || '未知'}
-                                </span>
-                                {(split.hasOutbound ||
-                                  split.hasReturn ||
-                                  blk.overlapsLeave) && (
-                                  <span className="flex shrink-0 items-center gap-0.5">
-                                    {blk.overlapsLeave && (
-                                      <span className="rounded bg-rose-600 px-1 py-px text-[9px] font-black text-white">
-                                        休假重疊
-                                      </span>
-                                    )}
-                                    {split.hasOutbound && (
-                                      <span className="rounded bg-orange-600 px-1 py-px text-[9px] font-black text-white">
-                                        送
-                                      </span>
-                                    )}
-                                    {split.hasReturn && (
-                                      <span className="rounded bg-pink-600 px-1 py-px text-[9px] font-black text-white">
-                                        回
-                                      </span>
-                                    )}
-                                  </span>
-                                )}
                               </div>
                             </button>
                           );
