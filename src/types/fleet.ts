@@ -222,3 +222,59 @@ export interface Dispatch {
 }
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline';
+
+export type AppModuleKey =
+  | 'dashboard'
+  | 'daily'
+  | 'dispatch'
+  | 'outsourcedReturns'
+  | 'materials'
+  | 'dispatches'
+  | 'vehicles'
+  | 'statistics'
+  | 'drivers'
+  | 'vendors'
+  | 'system';
+
+export interface ModulePermission {
+  /** 是否可使用（瀏覽）此功能 */
+  enabled: boolean;
+  /** 是否可新增 */
+  create: boolean;
+  /** 是否可修改 */
+  edit: boolean;
+  /** 是否可刪除 */
+  delete: boolean;
+}
+
+export type AccountPermissions = Record<AppModuleKey, ModulePermission>;
+
+export interface SystemAccount {
+  id: string;
+  username: string;
+  password: string;
+  displayName: string;
+  roleTitle?: string;
+  /** 對應的司機人事 ID（空字串表示未綁定司機） */
+  driverId?: string;
+  phone?: string;
+  email?: string;
+  active: boolean;
+  /** 系統內建最高管理者（例如 admin，不可刪除、不可停用） */
+  isSystemAdmin?: boolean;
+  permissions: AccountPermissions;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AuthSession {
+  mode: 'account' | 'driver-quick';
+  accountId?: string;
+  username: string;
+  displayName: string;
+  roleTitle?: string;
+  driverId?: string;
+  isSystemAdmin?: boolean;
+  loginAt: string;
+}

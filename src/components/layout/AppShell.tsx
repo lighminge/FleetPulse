@@ -9,15 +9,21 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Eye,
   LayoutDashboard,
   Loader2,
+  LogOut,
   PackageCheck,
   Printer,
   Radio,
+  ShieldCheck,
+  Truck,
+  User,
   Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useFleetStore } from '../../store/useFleetStore';
 import {
   formatClockParts,
@@ -25,9 +31,15 @@ import {
   getTodayString,
 } from '../../lib/dateUtils';
 import { isVehicleDispatchable } from '../../lib/vehicleUtils';
+import {
+  isViewOnlyPermission,
+  resolveSessionPermissions,
+} from '../../lib/permissions';
+import type { AppModuleKey } from '../../types/fleet';
 import { ThemeToggle } from '../ui/ThemeToggle';
 
 interface NavItem {
+  moduleKey: AppModuleKey;
   to: string;
   lineCode: string;
   label: string;
@@ -41,6 +53,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   {
+    moduleKey: 'dashboard',
     to: '/',
     lineCode: 'OCC',
     label: '行控儀表板',
@@ -53,6 +66,7 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-cyan-500',
   },
   {
+    moduleKey: 'daily',
     to: '/daily',
     lineCode: 'L1',
     label: '單日派車單',
@@ -65,6 +79,7 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-yellow-500',
   },
   {
+    moduleKey: 'dispatch',
     to: '/dispatch',
     lineCode: 'L2',
     label: '派車排程',
@@ -77,6 +92,7 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-blue-500',
   },
   {
+    moduleKey: 'outsourcedReturns',
     to: '/outsourced-returns',
     lineCode: 'L3',
     label: '託外物料回廠',
@@ -89,6 +105,7 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-pink-500',
   },
   {
+    moduleKey: 'materials',
     to: '/materials',
     lineCode: 'L4',
     label: '物料管理',
@@ -101,6 +118,7 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-lime-500',
   },
   {
+    moduleKey: 'dispatches',
     to: '/dispatches',
     lineCode: 'L5',
     label: '派車單管理',
@@ -113,6 +131,7 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-violet-500',
   },
   {
+    moduleKey: 'vehicles',
     to: '/vehicles',
     lineCode: 'L6',
     label: '車輛資料',
@@ -125,6 +144,7 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-amber-700',
   },
   {
+    moduleKey: 'statistics',
     to: '/statistics',
     lineCode: 'L7',
     label: '統計作業',
@@ -137,6 +157,7 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-emerald-600',
   },
   {
+    moduleKey: 'drivers',
     to: '/drivers',
     lineCode: 'L8',
     label: '司機人事',
@@ -149,6 +170,7 @@ const NAV_ITEMS: NavItem[] = [
     barColor: 'bg-slate-600',
   },
   {
+    moduleKey: 'vendors',
     to: '/vendors',
     lineCode: 'L9',
     label: '廠商管理',
@@ -160,6 +182,19 @@ const NAV_ITEMS: NavItem[] = [
       'bg-orange-50/90 text-orange-900 ring-1 ring-orange-500/30 dark:bg-orange-500/15 dark:text-orange-200 dark:ring-orange-400/35',
     barColor: 'bg-orange-500',
   },
+  {
+    moduleKey: 'system',
+    to: '/system',
+    lineCode: 'SYS',
+    label: '系統管理',
+    shortLabel: '系統',
+    subtitle: '系統登入帳號維護、司機對應與各功能權限維護',
+    icon: ShieldCheck,
+    badgeBg: 'bg-red-700 text-white dark:bg-red-600 dark:text-white',
+    activeRing:
+      'bg-red-50/90 text-red-900 ring-1 ring-red-600/30 dark:bg-red-600/15 dark:text-red-200 dark:ring-red-400/35',
+    barColor: 'bg-red-700',
+  },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -167,9 +202,34 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(() => new Date());
   const connectionStatus = useFleetStore((s) => s.connectionStatus);
   const vehicles = useFleetStore((s) => s.vehicles);
+  const drivers = useFleetStore((s) => s.drivers);
   const dispatches = useFleetStore((s) => s.dispatches);
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
+  const authSession = useFleetStore((s) => s.authSession);
+  const systemAccounts = useFleetStore((s) => s.systemAccounts);
+  const logout = useFleetStore((s) => s.logout);
   const location = useLocation();
+
+  const currentPermissions = useMemo(
+    () => resolveSessionPermissions(authSession, systemAccounts),
+    [authSession, systemAccounts]
+  );
+
+  const visibleNavItems = useMemo(
+    () =>
+      NAV_ITEMS.filter((item) => Boolean(currentPermissions[item.moduleKey]?.enabled)),
+    [currentPermissions]
+  );
+
+  const boundDriverName = useMemo(() => {
+    if (!authSession?.driverId) return '';
+    return drivers.find((d) => d.id === authSession.driverId)?.name || '';
+  }, [authSession, drivers]);
+
+  const handleLogout = () => {
+    logout();
+    toast.info('已登出系統');
+  };
 
   const outsourcedAlertCount = useMemo(
     () =>
@@ -195,12 +255,17 @@ export function AppShell({ children }: { children: ReactNode }) {
   const clock = formatClockParts(now);
 
   const currentNav =
-    NAV_ITEMS.find((item) =>
+    visibleNavItems.find((item) =>
       item.to === '/'
         ? location.pathname === '/'
         : location.pathname === item.to ||
           location.pathname.startsWith(`${item.to}/`)
-    ) ?? NAV_ITEMS[0];
+    ) ??
+    visibleNavItems[0] ??
+    NAV_ITEMS[0];
+
+  const currentModulePerm = currentPermissions[currentNav.moduleKey];
+  const currentModuleIsViewOnly = isViewOnlyPermission(currentModulePerm);
 
   const todayStr = getTodayString();
 
@@ -282,7 +347,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         }`}
       >
         {/* Top MRT Multi-Line Accent Strip */}
-        <div className="grid h-1 w-full grid-cols-10 shrink-0" aria-hidden="true">
+        <div className="grid h-1 w-full grid-cols-11 shrink-0" aria-hidden="true">
           <div className="bg-cyan-500" />
           <div className="bg-yellow-500" />
           <div className="bg-blue-600" />
@@ -293,6 +358,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="bg-emerald-700" />
           <div className="bg-slate-600" />
           <div className="bg-orange-500" />
+          <div className="bg-red-700" />
         </div>
 
         {/* OCC Brand Header */}
@@ -345,7 +411,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               CONTROL LINES
             </span>
             <span className="font-mono-num text-[10px] font-semibold text-cyan-700 dark:text-cyan-400/80">
-              {NAV_ITEMS.length} MODULES
+              {visibleNavItems.length} MODULES
             </span>
           </div>
         )}
@@ -355,7 +421,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           aria-label="行控中心主導覽"
           className="flex-1 space-y-1 overflow-y-auto px-2.5 py-2 custom-scrollbar"
         >
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -471,6 +537,49 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </span>
               </div>
 
+              {/* 目前登入身分與登出按鈕 */}
+              {authSession && (
+                <div className="flex items-center gap-1.5">
+                  <div
+                    className={`hidden items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold md:inline-flex ${
+                      authSession.mode === 'driver-quick'
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
+                    }`}
+                    title={`帳號：${authSession.username}${boundDriverName ? `｜對應司機：${boundDriverName}` : ''}`}
+                  >
+                    {authSession.mode === 'driver-quick' ? (
+                      <Truck
+                        className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <User
+                        className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-400"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="max-w-[140px] truncate">
+                      {authSession.displayName}
+                    </span>
+                    {authSession.mode === 'account' && boundDriverName && (
+                      <span className="rounded bg-teal-100 px-1.5 py-px text-[10px] font-bold text-teal-800 dark:bg-teal-500/20 dark:text-teal-300">
+                        司機：{boundDriverName}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    title="登出系統"
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">登出</span>
+                  </button>
+                </div>
+              )}
+
               <ThemeToggle />
             </div>
           </div>
@@ -536,6 +645,20 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Page Outlet */}
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 pb-24 sm:px-6 lg:pb-10 print:max-w-none print:p-0">
+          {currentModuleIsViewOnly && (
+            <div
+              role="status"
+              className="no-print mb-4 flex items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-bold text-sky-900 dark:border-sky-500/40 dark:bg-sky-950/40 dark:text-sky-200"
+            >
+              <Eye
+                className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
+                aria-hidden="true"
+              />
+              <span>
+                唯讀瀏覽模式：您的帳號於「{currentNav.label}」目前僅具瀏覽權限，無法進行新增、修改或刪除操作。
+              </span>
+            </div>
+          )}
           {children}
         </main>
       </div>
@@ -546,7 +669,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-300/80 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden dark:border-cyan-950/90 dark:bg-[#08101f]/95"
       >
         <div className="flex items-center gap-0.5 overflow-x-auto py-1.5 no-scrollbar">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink

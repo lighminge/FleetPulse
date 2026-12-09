@@ -18,7 +18,20 @@ import {
   summarizeCargoItems,
 } from '../lib/cargoUtils';
 import {
+  createFullPermissions,
+  getModuleLabel,
+  isProtectedAdminAccount,
+  normalizePermissions,
+  resolveSessionPermissions,
+  SYSTEM_ADMIN_ID,
+  SYSTEM_ADMIN_USERNAME,
+} from '../lib/permissions';
+import { formatClockString } from '../lib/dateUtils';
+import {
   DEFAULT_CONTAINER_TYPES,
+  type AccountPermissions,
+  type AppModuleKey,
+  type AuthSession,
   type ConnectionStatus,
   type Dispatch,
   type Driver,
@@ -28,11 +41,79 @@ import {
   type MaintenancePreset,
   type Material,
   type OutsourcedReturn,
+  type SystemAccount,
   type Vehicle,
   type Vendor,
 } from '../types/fleet';
 
 const CACHE_KEY = 'dispatch_system_cache_v18';
+const AUTH_SESSION_KEY = 'fleetpulse_auth_session_v1';
+const LAST_DAILY_DRIVER_KEY = 'fleetpulse_daily_selected_driver_v1';
+
+export const DEFAULT_ADMIN_ACCOUNT: SystemAccount = {
+  id: SYSTEM_ADMIN_ID,
+  username: SYSTEM_ADMIN_USERNAME,
+  password: 'Avon5210',
+  displayName: '系統管理員',
+  roleTitle: '最高管理者',
+  driverId: '',
+  phone: '',
+  email: '',
+  active: true,
+  isSystemAdmin: true,
+  permissions: createFullPermissions(),
+  notes: '系統內建最高權限管理者帳號（不可刪除）',
+};
+
+function ensureAdminAccount(accounts?: SystemAccount[]): SystemAccount[] {
+  const list = Array.isArray(accounts) ? accounts : [];
+  const normalized: SystemAccount[] = list.map((acc) => {
+    const isAdmin = isProtectedAdminAccount(acc);
+    return {
+      ...acc,
+      active: isAdmin ? true : acc.active !== false,
+      isSystemAdmin: isAdmin,
+      permissions: isAdmin
+        ? createFullPermissions()
+        : normalizePermissions(acc.permissions),
+    };
+  });
+  const hasAdmin = normalized.some((a) => isProtectedAdminAccount(a));
+  if (!hasAdmin) {
+    return [DEFAULT_ADMIN_ACCOUNT, ...normalized];
+  }
+  return normalized;
+}
+
+function loadAuthSession(): AuthSession | null {
+  try {
+    const raw = localStorage.getItem(AUTH_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthSession;
+    if (
+      parsed &&
+      (parsed.mode === 'account' || parsed.mode === 'driver-quick') &&
+      typeof parsed.username === 'string'
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAuthSession(session: AuthSession | null): void {
+  try {
+    if (session) {
+      localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+    } else {
+      localStorage.removeItem(AUTH_SESSION_KEY);
+    }
+  } catch {
+    // 靜默略過儲存空間受限情況
+  }
+}
 
 const INITIAL_DRIVERS: Driver[] = [
   {
@@ -157,6 +238,7 @@ interface CachedPayload {
   maintenancePresets?: MaintenancePreset[];
   materials?: Material[];
   containerTypes?: string[];
+  systemAccounts?: SystemAccount[];
 }
 
 function loadLocalCache(): CachedPayload {
@@ -194,9 +276,27 @@ interface FleetState {
   maintenancePresets: MaintenancePreset[];
   materials: Material[];
   containerTypes: string[];
+  systemAccounts: SystemAccount[];
+  authSession: AuthSession | null;
   initialized: boolean;
 
   initSync: () => void;
+  loginWithCredentials: (
+    username: string,
+    password: string
+  ) => { ok: boolean; error?: string; session?: AuthSession };
+  loginAsDriverQuick: (driverId?: string) => AuthSession;
+  logout: () => void;
+  saveSystemAccount: (
+    account: SystemAccount
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteSystemAccount: (
+    id: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  updateAccountPermissions: (
+    accountId: string,
+    permissions: AccountPermissions
+  ) => Promise<{ ok: boolean; error?: string }>;
   saveVehicle: (vehicle: Vehicle) => Promise<void>;
   saveDriver: (driver: Driver) => Promise<void>;
   deleteDriver: (id: string) => Promise<void>;
@@ -262,6 +362,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
       maintenancePresets,
       materials,
       containerTypes,
+      systemAccounts,
     } = get();
     saveLocalCache({
       vehicles,
@@ -272,7 +373,31 @@ export const useFleetStore = create<FleetState>((set, get) => {
       maintenancePresets,
       materials,
       containerTypes,
+      systemAccounts,
     });
+  };
+
+  const guardPermission = (
+    modules: AppModuleKey[],
+    action: 'create' | 'edit' | 'delete'
+  ): boolean => {
+    const { authSession, systemAccounts } = get();
+    if (!authSession) {
+      toast.error('請先登入系統後再執行操作');
+      return false;
+    }
+    const perms = resolveSessionPermissions(authSession, systemAccounts);
+    const allowed = modules.some((m) => perms[m]?.enabled && perms[m]?.[action]);
+    if (!allowed) {
+      const actionText =
+        action === 'create' ? '新增' : action === 'edit' ? '修改' : '刪除';
+      const primaryLabel = getModuleLabel(modules[0]);
+      toast.error(
+        `權限不足：您的帳號於「${primaryLabel}」沒有${actionText}權限`
+      );
+      return false;
+    }
+    return true;
   };
 
   const handleFirebaseError = (error: unknown, actionName: string) => {
@@ -449,6 +574,24 @@ export const useFleetStore = create<FleetState>((set, get) => {
       }
     );
     unsubscribers.push(unsubContainers);
+
+    // 系統帳號與權限主檔：優先雲端同步，且永遠保證內建 admin 管理者帳號存在
+    const unsubAccounts = onSnapshot(
+      collection(db, 'systemAccounts'),
+      (snap) => {
+        if (snap.docs.length > 0) {
+          const data = snap.docs.map(
+            (d) => ({ id: d.id, ...d.data() }) as SystemAccount
+          );
+          set({ systemAccounts: ensureAdminAccount(data) });
+          persistCache();
+        }
+      },
+      (err) => {
+        console.warn('systemAccounts 雲端監聽改用本機備援:', err);
+      }
+    );
+    unsubscribers.push(unsubAccounts);
   };
 
   return {
@@ -469,6 +612,8 @@ export const useFleetStore = create<FleetState>((set, get) => {
       Array.isArray(cached.containerTypes) && cached.containerTypes.length > 0
         ? cached.containerTypes
         : [...DEFAULT_CONTAINER_TYPES],
+    systemAccounts: ensureAdminAccount(cached.systemAccounts),
+    authSession: loadAuthSession(),
     initialized: false,
 
     initSync: () => {
@@ -490,19 +635,244 @@ export const useFleetStore = create<FleetState>((set, get) => {
       });
     },
 
+    loginWithCredentials: (rawUsername, rawPassword) => {
+      const username = rawUsername.trim();
+      if (!username || !rawPassword) {
+        return { ok: false, error: '請輸入帳號與密碼' };
+      }
+      const accounts = ensureAdminAccount(get().systemAccounts);
+      const matched = accounts.find(
+        (a) => a.username.trim().toLowerCase() === username.toLowerCase()
+      );
+      if (!matched || matched.password !== rawPassword) {
+        return { ok: false, error: '帳號或密碼不正確，請確認後再試' };
+      }
+      if (!matched.active && !isProtectedAdminAccount(matched)) {
+        return { ok: false, error: '此帳號目前已被停用，請洽系統管理員' };
+      }
+
+      const session: AuthSession = {
+        mode: 'account',
+        accountId: matched.id,
+        username: matched.username,
+        displayName: matched.displayName || matched.username,
+        roleTitle: matched.roleTitle || (matched.isSystemAdmin ? '最高管理者' : '系統使用者'),
+        driverId: matched.driverId || '',
+        isSystemAdmin: isProtectedAdminAccount(matched),
+        loginAt: formatClockString(new Date()),
+      };
+      set({ authSession: session, systemAccounts: accounts });
+      saveAuthSession(session);
+
+      if (matched.driverId) {
+        try {
+          localStorage.setItem(LAST_DAILY_DRIVER_KEY, matched.driverId);
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true, session };
+    },
+
+    loginAsDriverQuick: (driverId) => {
+      const drv = driverId
+        ? get().drivers.find((d) => d.id === driverId)
+        : undefined;
+      const session: AuthSession = {
+        mode: 'driver-quick',
+        username: drv ? `driver:${drv.id}` : 'driver-guest',
+        displayName: drv ? `${drv.name}（司機快速登入）` : '司機快速登入',
+        roleTitle: '司機專用通道',
+        driverId: drv?.id || '',
+        isSystemAdmin: false,
+        loginAt: formatClockString(new Date()),
+      };
+      set({ authSession: session });
+      saveAuthSession(session);
+
+      try {
+        if (drv?.id) {
+          localStorage.setItem(LAST_DAILY_DRIVER_KEY, drv.id);
+        } else {
+          localStorage.removeItem(LAST_DAILY_DRIVER_KEY);
+        }
+      } catch {
+        // ignore
+      }
+      return session;
+    },
+
+    logout: () => {
+      set({ authSession: null });
+      saveAuthSession(null);
+    },
+
+    saveSystemAccount: async (account) => {
+      const currentList = ensureAdminAccount(get().systemAccounts);
+      const existing = currentList.find((a) => a.id === account.id);
+      const action: 'create' | 'edit' = existing ? 'edit' : 'create';
+      if (!guardPermission(['system'], action)) {
+        return { ok: false, error: '權限不足，無法變更系統帳號' };
+      }
+
+      const trimmedUsername = account.username.trim();
+      if (!trimmedUsername) {
+        return { ok: false, error: '請輸入登入帳號' };
+      }
+      if (!account.password) {
+        return { ok: false, error: '請輸入登入密碼' };
+      }
+      if (!account.displayName.trim()) {
+        return { ok: false, error: '請輸入人員名稱' };
+      }
+
+      const duplicate = currentList.find(
+        (a) =>
+          a.id !== account.id &&
+          a.username.trim().toLowerCase() === trimmedUsername.toLowerCase()
+      );
+      if (duplicate) {
+        return { ok: false, error: `帳號「${trimmedUsername}」已存在，請使用其他帳號` };
+      }
+
+      const isAdmin = isProtectedAdminAccount(existing || account);
+      const sanitized: SystemAccount = {
+        ...account,
+        username: isAdmin ? SYSTEM_ADMIN_USERNAME : trimmedUsername,
+        displayName: account.displayName.trim(),
+        roleTitle: account.roleTitle?.trim() || (isAdmin ? '最高管理者' : '一般人員'),
+        driverId: account.driverId || '',
+        phone: account.phone?.trim() || '',
+        email: account.email?.trim() || '',
+        notes: account.notes?.trim() || '',
+        active: isAdmin ? true : Boolean(account.active),
+        isSystemAdmin: isAdmin,
+        permissions: isAdmin
+          ? createFullPermissions()
+          : normalizePermissions(account.permissions),
+        createdAt: existing?.createdAt || account.createdAt || formatClockString(new Date()),
+        updatedAt: formatClockString(new Date()),
+      };
+
+      const nextList = existing
+        ? currentList.map((a) => (a.id === sanitized.id ? sanitized : a))
+        : [...currentList, sanitized];
+
+      set({ systemAccounts: ensureAdminAccount(nextList) });
+
+      // 若目前登入者就是剛修改的帳號，即時同步顯示名稱與對應司機
+      const curSession = get().authSession;
+      if (curSession?.mode === 'account' && curSession.accountId === sanitized.id) {
+        const updatedSession: AuthSession = {
+          ...curSession,
+          displayName: sanitized.displayName,
+          roleTitle: sanitized.roleTitle,
+          driverId: sanitized.driverId,
+        };
+        set({ authSession: updatedSession });
+        saveAuthSession(updatedSession);
+      }
+
+      persistCache();
+
+      if (get().connectionStatus !== 'offline') {
+        try {
+          await setDoc(doc(db, 'systemAccounts', sanitized.id), sanitized);
+        } catch (e) {
+          console.warn('systemAccounts 雲端寫入改存本機:', e);
+        }
+      }
+      return { ok: true };
+    },
+
+    deleteSystemAccount: async (id) => {
+      const currentList = ensureAdminAccount(get().systemAccounts);
+      const target = currentList.find((a) => a.id === id);
+      if (!target) {
+        return { ok: false, error: '找不到指定的帳號資料' };
+      }
+      if (isProtectedAdminAccount(target)) {
+        return {
+          ok: false,
+          error: '系統內建管理者帳號（admin）受保護，不能被刪除！',
+        };
+      }
+      if (!guardPermission(['system'], 'delete')) {
+        return { ok: false, error: '權限不足，無法刪除系統帳號' };
+      }
+
+      const nextList = ensureAdminAccount(
+        currentList.filter((a) => a.id !== id)
+      );
+      set({ systemAccounts: nextList });
+      persistCache();
+
+      if (get().connectionStatus !== 'offline') {
+        try {
+          await deleteDoc(doc(db, 'systemAccounts', id));
+        } catch (e) {
+          console.warn('systemAccounts 雲端刪除僅套用本機:', e);
+        }
+      }
+      return { ok: true };
+    },
+
+    updateAccountPermissions: async (accountId, permissions) => {
+      if (!guardPermission(['system'], 'edit')) {
+        return { ok: false, error: '權限不足，無法修改帳號權限' };
+      }
+      const currentList = ensureAdminAccount(get().systemAccounts);
+      const target = currentList.find((a) => a.id === accountId);
+      if (!target) {
+        return { ok: false, error: '找不到指定的帳號' };
+      }
+      if (isProtectedAdminAccount(target)) {
+        return {
+          ok: false,
+          error: '系統管理者帳號（admin）固定保有完整最高權限，無法降權',
+        };
+      }
+
+      const updated: SystemAccount = {
+        ...target,
+        permissions: normalizePermissions(permissions),
+        updatedAt: formatClockString(new Date()),
+      };
+      const nextList = currentList.map((a) =>
+        a.id === accountId ? updated : a
+      );
+      set({ systemAccounts: ensureAdminAccount(nextList) });
+      persistCache();
+
+      if (get().connectionStatus !== 'offline') {
+        try {
+          await setDoc(doc(db, 'systemAccounts', updated.id), updated);
+        } catch (e) {
+          console.warn('systemAccounts 權限雲端寫入改存本機:', e);
+        }
+      }
+      return { ok: true };
+    },
+
     saveVehicle: async (vehicle) => {
+      const exists = get().vehicles.some((v) => v.id === vehicle.id);
+      if (!guardPermission(['vehicles'], exists ? 'edit' : 'create')) return;
       await upsertToCollection('vehicles', vehicle);
     },
 
     saveDriver: async (driver) => {
+      const exists = get().drivers.some((d) => d.id === driver.id);
+      if (!guardPermission(['drivers'], exists ? 'edit' : 'create')) return;
       await upsertToCollection('drivers', driver);
     },
 
     deleteDriver: async (id) => {
+      if (!guardPermission(['drivers'], 'delete')) return;
       await removeFromCollection('drivers', id);
     },
 
     saveDriverLeave: async (driverId, leave, isNew, previousDriverId) => {
+      if (!guardPermission(['drivers'], isNew ? 'create' : 'edit')) return;
       // 若編輯時變更了請假人員，先從原人員的 leaveLogs 移除
       if (previousDriverId && previousDriverId !== driverId) {
         const prevDriver = get().drivers.find((d) => d.id === previousDriverId);
@@ -535,6 +905,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteDriverLeave: async (driverId, leaveId) => {
+      if (!guardPermission(['drivers'], 'delete')) return;
       const target = get().drivers.find((d) => d.id === driverId);
       if (!target) return;
 
@@ -545,18 +916,33 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     saveVendor: async (vendor) => {
+      const exists = get().vendors.some((v) => v.id === vendor.id);
+      if (!guardPermission(['vendors'], exists ? 'edit' : 'create')) return;
       await upsertToCollection('vendors', vendor);
     },
 
     deleteVendor: async (id) => {
+      if (!guardPermission(['vendors'], 'delete')) return;
       await removeFromCollection('vendors', id);
     },
 
     saveDispatch: async (dispatch) => {
+      const exists = get().dispatches.some((d) => d.id === dispatch.id);
+      if (
+        !guardPermission(
+          exists
+            ? ['dispatch', 'dispatches', 'daily', 'outsourcedReturns']
+            : ['dispatch', 'outsourcedReturns'],
+          exists ? 'edit' : 'create'
+        )
+      ) {
+        return;
+      }
       await upsertToCollection('dispatches', dispatch);
     },
 
     deleteDispatch: async (id) => {
+      if (!guardPermission(['dispatch', 'dispatches'], 'delete')) return;
       const targetDispatch = get().dispatches.find((d) => d.id === id);
       const linkedIds = targetDispatch
         ? new Set(getLinkedOutsourcedReturnIds(targetDispatch))
@@ -589,6 +975,15 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     saveOutsourcedReturn: async (item) => {
+      const exists = get().outsourcedReturns.some((x) => x.id === item.id);
+      if (
+        !guardPermission(
+          ['outsourcedReturns', 'dispatch', 'dispatches', 'daily'],
+          exists ? 'edit' : 'create'
+        )
+      ) {
+        return;
+      }
       set((state) => {
         const idx = state.outsourcedReturns.findIndex((x) => x.id === item.id);
         const nextList =
@@ -609,6 +1004,14 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteOutsourcedReturn: async (id) => {
+      if (
+        !guardPermission(
+          ['outsourcedReturns', 'dispatch', 'dispatches', 'daily'],
+          'delete'
+        )
+      ) {
+        return;
+      }
       const targetRet = get().outsourcedReturns.find((x) => x.id === id);
 
       set((state) => ({
@@ -846,6 +1249,8 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     saveMaintenancePreset: async (preset) => {
+      const exists = get().maintenancePresets.some((x) => x.id === preset.id);
+      if (!guardPermission(['vehicles'], exists ? 'edit' : 'create')) return;
       set((state) => {
         const idx = state.maintenancePresets.findIndex(
           (x) => x.id === preset.id
@@ -868,6 +1273,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteMaintenancePreset: async (id) => {
+      if (!guardPermission(['vehicles'], 'delete')) return;
       set((state) => ({
         maintenancePresets: state.maintenancePresets.filter((x) => x.id !== id),
       }));
@@ -883,6 +1289,8 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     saveMaterial: async (material) => {
+      const exists = get().materials.some((x) => x.id === material.id);
+      if (!guardPermission(['materials'], exists ? 'edit' : 'create')) return;
       set((state) => {
         const idx = state.materials.findIndex((x) => x.id === material.id);
         const nextList =
@@ -903,6 +1311,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteMaterial: async (id) => {
+      if (!guardPermission(['materials'], 'delete')) return;
       set((state) => ({
         materials: state.materials.filter((x) => x.id !== id),
       }));
@@ -918,6 +1327,9 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     addContainerType: async (rawName) => {
+      if (!guardPermission(['materials'], 'create')) {
+        return { ok: false, error: '權限不足，無法新增物料容器' };
+      }
       const name = rawName.trim();
       if (!name) return { ok: false, error: '請輸入物料容器名稱' };
       const current = get().containerTypes;
@@ -940,6 +1352,9 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     renameContainerType: async (oldName, rawNewName) => {
+      if (!guardPermission(['materials'], 'edit')) {
+        return { ok: false, error: '權限不足，無法修改物料容器' };
+      }
       const newName = rawNewName.trim();
       if (!newName) return { ok: false, error: '請輸入新的物料容器名稱' };
       const current = get().containerTypes;
@@ -976,6 +1391,9 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteContainerType: async (name) => {
+      if (!guardPermission(['materials'], 'delete')) {
+        return { ok: false, error: '權限不足，無法刪除物料容器' };
+      }
       const usedMaterials = get().materials.filter(
         (m) => m.defaultContainerType === name
       );
@@ -1005,6 +1423,11 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     saveFuelLog: async (vehicleId, log, isNew) => {
+      if (
+        !guardPermission(['vehicles', 'daily'], isNew ? 'create' : 'edit')
+      ) {
+        return;
+      }
       const target = get().vehicles.find((v) => v.id === vehicleId);
       if (!target) return;
 
@@ -1027,6 +1450,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteFuelLog: async (vehicleId, logId) => {
+      if (!guardPermission(['vehicles'], 'delete')) return;
       const target = get().vehicles.find((v) => v.id === vehicleId);
       if (!target) return;
 
@@ -1037,6 +1461,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     saveMaintenanceLog: async (vehicleId, log, isNew) => {
+      if (!guardPermission(['vehicles'], isNew ? 'create' : 'edit')) return;
       const target = get().vehicles.find((v) => v.id === vehicleId);
       if (!target) return;
 
@@ -1065,6 +1490,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     deleteMaintenanceLog: async (vehicleId, logId) => {
+      if (!guardPermission(['vehicles'], 'delete')) return;
       const target = get().vehicles.find((v) => v.id === vehicleId);
       if (!target) return;
 

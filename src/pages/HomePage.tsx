@@ -40,6 +40,7 @@ import {
   getDispatchSplitCargo,
   summarizeCargoItems,
 } from '../lib/cargoUtils';
+import { resolveSessionPermissions } from '../lib/permissions';
 import type { CargoItem, Dispatch } from '../types/fleet';
 
 type ChartScope = 'week' | 'month';
@@ -131,6 +132,13 @@ export function HomePage() {
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
+  const authSession = useFleetStore((s) => s.authSession);
+  const systemAccounts = useFleetStore((s) => s.systemAccounts);
+
+  const permissions = useMemo(
+    () => resolveSessionPermissions(authSession, systemAccounts),
+    [authSession, systemAccounts]
+  );
 
   const [returnFactoryOpen, setReturnFactoryOpen] = useState(false);
 
@@ -712,37 +720,44 @@ export function HomePage() {
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setReturnFactoryOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-sm shadow-emerald-500/30 transition hover:bg-emerald-400 cursor-pointer"
-              >
-                <Home className="h-3.5 w-3.5" aria-hidden="true" />
-                回到廠區
-              </button>
-              {waitingWarehouseCount > 0 && (
-                <Link
-                  to="/outsourced-returns?tab=returned"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-pink-400/60 bg-pink-500/20 px-3 py-2 text-xs font-bold text-pink-200 transition hover:bg-pink-500/35"
+              {permissions.dashboard.edit && (
+                <button
+                  type="button"
+                  onClick={() => setReturnFactoryOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-sm shadow-emerald-500/30 transition hover:bg-emerald-400 cursor-pointer"
                 >
-                  <Warehouse className="h-3.5 w-3.5" aria-hidden="true" />
-                  待倉管入庫 {waitingWarehouseCount}
+                  <Home className="h-3.5 w-3.5" aria-hidden="true" />
+                  回到廠區
+                </button>
+              )}
+              {permissions.outsourcedReturns.enabled &&
+                waitingWarehouseCount > 0 && (
+                  <Link
+                    to="/outsourced-returns?tab=returned"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-pink-400/60 bg-pink-500/20 px-3 py-2 text-xs font-bold text-pink-200 transition hover:bg-pink-500/35"
+                  >
+                    <Warehouse className="h-3.5 w-3.5" aria-hidden="true" />
+                    待倉管入庫 {waitingWarehouseCount}
+                  </Link>
+                )}
+              {permissions.dispatch.enabled && permissions.dispatch.create && (
+                <Link
+                  to="/dispatch"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-sm shadow-cyan-500/25 transition hover:bg-cyan-400"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  登記新派車
                 </Link>
               )}
-              <Link
-                to="/dispatch"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 py-2 text-xs font-bold text-slate-950 shadow-sm shadow-cyan-500/25 transition hover:bg-cyan-400"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                登記新派車
-              </Link>
-              <Link
-                to={`/daily?date=${encodeURIComponent(mimicDate)}`}
-                className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-3 py-2 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/20"
-              >
-                單日派車單
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
+              {permissions.daily.enabled && (
+                <Link
+                  to={`/daily?date=${encodeURIComponent(mimicDate)}`}
+                  className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-3 py-2 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/20"
+                >
+                  單日派車單
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              )}
             </div>
           </div>
 

@@ -49,6 +49,7 @@ import {
   getDispatchSplitCargo,
   summarizeCargoItems,
 } from '../lib/cargoUtils';
+import { resolveSessionPermissions } from '../lib/permissions';
 import type { CargoItem, Dispatch, Driver, DriverLeave } from '../types/fleet';
 
 const DEFAULT_DISPATCH_START_HOUR = 8;
@@ -149,10 +150,21 @@ export function DailyDispatchPage() {
   const dispatches = useFleetStore((s) => s.dispatches);
   const materials = useFleetStore((s) => s.materials);
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
+  const authSession = useFleetStore((s) => s.authSession);
+  const systemAccounts = useFleetStore((s) => s.systemAccounts);
   const saveFuelLog = useFleetStore((s) => s.saveFuelLog);
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
   const saveOutsourcedReturn = useFleetStore((s) => s.saveOutsourcedReturn);
   const deleteOutsourcedReturn = useFleetStore((s) => s.deleteOutsourcedReturn);
+
+  const permissions = useMemo(
+    () => resolveSessionPermissions(authSession, systemAccounts),
+    [authSession, systemAccounts]
+  );
+  const canEditDaily = Boolean(permissions.daily.enabled && permissions.daily.edit);
+  const canEditDispatches = Boolean(
+    permissions.dispatches.enabled && permissions.dispatches.edit
+  );
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [returnFactoryOpen, setReturnFactoryOpen] = useState(false);
@@ -859,22 +871,26 @@ export function DailyDispatchPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setReturnFactoryOpen(true)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 transition hover:bg-emerald-700 active:scale-[0.99] cursor-pointer"
-          >
-            <Home className="h-4 w-4" aria-hidden="true" />
-            回到廠區
-          </button>
-          <button
-            type="button"
-            onClick={() => openFuelModal()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-sm font-bold text-sky-700 shadow-xs transition hover:bg-sky-600 hover:text-white dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-600 dark:hover:text-white cursor-pointer"
-          >
-            <Fuel className="h-4 w-4" aria-hidden="true" />
-            加油登錄
-          </button>
+          {canEditDaily && (
+            <>
+              <button
+                type="button"
+                onClick={() => setReturnFactoryOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-emerald-500/25 transition hover:bg-emerald-700 active:scale-[0.99] cursor-pointer"
+              >
+                <Home className="h-4 w-4" aria-hidden="true" />
+                回到廠區
+              </button>
+              <button
+                type="button"
+                onClick={() => openFuelModal()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-sm font-bold text-sky-700 shadow-xs transition hover:bg-sky-600 hover:text-white dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-600 dark:hover:text-white cursor-pointer"
+              >
+                <Fuel className="h-4 w-4" aria-hidden="true" />
+                加油登錄
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => window.print()}
@@ -1854,18 +1870,20 @@ export function DailyDispatchPage() {
                           <span>加油登錄</span>
                         </button>
 
-                        {/* 直接切換至「派車單管理」的修改畫面 */}
-                        <Link
-                          to={`/dispatches?edit=${encodeURIComponent(d.id)}`}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700 shadow-xs transition hover:bg-violet-600 hover:text-white active:scale-[0.98] dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300 dark:hover:bg-violet-600 dark:hover:text-white"
-                          title="切換至派車單管理並直接開啟此筆修改畫面"
-                        >
-                          <Edit3
-                            className="h-3.5 w-3.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span>修改派車單</span>
-                        </Link>
+                        {/* 直接切換至「派車單管理」的修改畫面（僅具派車單管理修改權限者顯示） */}
+                        {canEditDispatches && (
+                          <Link
+                            to={`/dispatches?edit=${encodeURIComponent(d.id)}`}
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700 shadow-xs transition hover:bg-violet-600 hover:text-white active:scale-[0.98] dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300 dark:hover:bg-violet-600 dark:hover:text-white"
+                            title="切換至派車單管理並直接開啟此筆修改畫面"
+                          >
+                            <Edit3
+                              className="h-3.5 w-3.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>修改派車單</span>
+                          </Link>
+                        )}
 
                         {hasFuelToday && (
                           <span className="inline-flex items-center justify-center gap-1 rounded-lg bg-sky-50/80 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:bg-sky-500/10 dark:text-sky-300">
