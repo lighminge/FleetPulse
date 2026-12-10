@@ -3,7 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Calendar,
   CalendarClock,
+  Car,
   CheckCircle2,
   CheckSquare,
   ChevronLeft,
@@ -18,6 +20,7 @@ import {
   ShieldAlert,
   Square,
   Trash2,
+  Users,
   UserX,
   X,
 } from 'lucide-react';
@@ -25,6 +28,7 @@ import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { PendingOutboundPanel } from '../components/dispatch/PendingOutboundPanel';
+import { ScheduleTodayBoard } from '../components/dispatch/ScheduleTodayBoard';
 import {
   calculateDispatchHours,
   EVENT_COLORS,
@@ -34,6 +38,7 @@ import {
   hasDispatchConflict,
   HOUR_OPTIONS,
   resolveDispatchAccent,
+  shiftDateString,
 } from '../lib/dateUtils';
 import {
   getTaiwanLunarInfo,
@@ -120,6 +125,14 @@ export function DispatchSchedulePage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  // 下方排程檢視模式：月曆顯示 / 今日當日派車狀況（支援依車輛或依司機）
+  const [scheduleViewMode, setScheduleViewMode] = useState<'month' | 'today'>(
+    'month'
+  );
+  const [todayViewDate, setTodayViewDate] = useState(() => getTodayString());
+  const [todayGroupBy, setTodayGroupBy] = useState<'vehicle' | 'driver'>(
+    'vehicle'
+  );
   const [editingId, setEditingId] = useState<string | null>(null);
   const [driverId, setDriverId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
@@ -445,19 +458,37 @@ export function DispatchSchedulePage() {
     return { start: '09', end: '10' };
   };
 
-  const openCreateModalForDate = (targetDateStr: string) => {
+  const openCreateModalForDate = (
+    targetDateStr: string,
+    preset?: { vehicleId?: string; driverId?: string }
+  ) => {
     setEditingId(null);
     setModalError(null);
     setDate(targetDateStr);
     const firstAvailableDriver = drivers.find(
       (d) => getDriverLeavesOnDate(d, targetDateStr).length === 0
     );
-    const initDriverId = firstAvailableDriver?.id || '';
+    const initDriverId =
+      preset?.driverId &&
+      drivers.some(
+        (d) =>
+          d.id === preset.driverId &&
+          getDriverLeavesOnDate(d, targetDateStr).length === 0
+      )
+        ? preset.driverId
+        : firstAvailableDriver?.id || '';
     setDriverId(initDriverId);
     const firstAvailableVehicle = vehicles.find((v) =>
       isVehicleDispatchable(v)
     );
-    setVehicleId(firstAvailableVehicle?.id || '');
+    const initVehicleId =
+      preset?.vehicleId &&
+      vehicles.some(
+        (v) => v.id === preset.vehicleId && isVehicleDispatchable(v)
+      )
+        ? preset.vehicleId
+        : firstAvailableVehicle?.id || '';
+    setVehicleId(initVehicleId);
     setVendorId(vendors[0]?.id || '');
     const freeSlot = findFirstFreeSlotForDriver(initDriverId, targetDateStr, null);
     setStartHour(freeSlot.start);
@@ -1472,39 +1503,158 @@ export function DispatchSchedulePage() {
         </button>
       </div>
 
-      {/* 互動月曆主區塊 */}
+      {/* 互動月曆／今日當日派車狀況主區塊 */}
       <section className="occ-panel overflow-hidden rounded-2xl">
-        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3.5 sm:flex-row sm:items-center sm:px-6 dark:border-slate-800 dark:bg-[#091224]">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCurrentMonth(new Date(year, month - 1, 1))}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-              aria-label="上一個月"
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3.5 lg:flex-row lg:items-center sm:px-6 dark:border-slate-800 dark:bg-[#091224]">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* 月曆 / 今日 視圖切換 */}
+            <div
+              role="tablist"
+              aria-label="派車排程檢視切換"
+              className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-950"
             >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <h2 className="font-mono-num min-w-[130px] text-center text-lg font-bold tracking-wide text-slate-900 dark:text-white">
-              {year} 年 {month + 1} 月
-            </h2>
-            <button
-              type="button"
-              onClick={() => setCurrentMonth(new Date(year, month + 1, 1))}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-              aria-label="下一個月"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const now = new Date();
-                setCurrentMonth(new Date(now.getFullYear(), now.getMonth(), 1));
-              }}
-              className="ml-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 cursor-pointer"
-            >
-              本月
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scheduleViewMode === 'month'}
+                onClick={() => setScheduleViewMode('month')}
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 transition cursor-pointer ${
+                  scheduleViewMode === 'month'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                月曆
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scheduleViewMode === 'today'}
+                onClick={() => {
+                  setTodayViewDate(todayStr);
+                  setScheduleViewMode('today');
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 transition cursor-pointer ${
+                  scheduleViewMode === 'today'
+                    ? 'bg-cyan-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                今日
+              </button>
+            </div>
+
+            {scheduleViewMode === 'month' ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCurrentMonth(new Date(year, month - 1, 1))}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  aria-label="上一個月"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <h2 className="font-mono-num min-w-[122px] text-center text-base font-bold tracking-wide text-slate-900 sm:text-lg dark:text-white">
+                  {year} 年 {month + 1} 月
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setCurrentMonth(new Date(year, month + 1, 1))}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  aria-label="下一個月"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const now = new Date();
+                    setCurrentMonth(
+                      new Date(now.getFullYear(), now.getMonth(), 1)
+                    );
+                  }}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  本月
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTodayViewDate((d) => shiftDateString(d, -1))
+                  }
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  aria-label="前一天"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <input
+                  type="date"
+                  aria-label="選擇檢視日期"
+                  value={todayViewDate}
+                  onChange={(e) => {
+                    if (e.target.value) setTodayViewDate(e.target.value);
+                  }}
+                  className="font-mono-num rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-900 outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setTodayViewDate((d) => shiftDateString(d, 1))}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  aria-label="後一天"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={todayViewDate === todayStr}
+                  onClick={() => setTodayViewDate(todayStr)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  回到今日
+                </button>
+
+                {/* 依車輛 / 依司機 顯示切換 */}
+                <div
+                  role="tablist"
+                  aria-label="當日派車分組方式"
+                  className="ml-1 inline-flex rounded-xl border border-cyan-300/80 bg-white p-0.5 text-xs font-bold dark:border-cyan-500/40 dark:bg-slate-950"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={todayGroupBy === 'vehicle'}
+                    onClick={() => setTodayGroupBy('vehicle')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                      todayGroupBy === 'vehicle'
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Car className="h-3.5 w-3.5" aria-hidden="true" />
+                    依車輛
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={todayGroupBy === 'driver'}
+                    onClick={() => setTodayGroupBy('driver')}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition cursor-pointer ${
+                      todayGroupBy === 'driver'
+                        ? 'bg-teal-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                    依司機
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 檢視篩選器 */}
@@ -1551,6 +1701,26 @@ export function DispatchSchedulePage() {
           </div>
         </div>
 
+        {scheduleViewMode === 'today' ? (
+          <ScheduleTodayBoard
+            activeDate={todayViewDate}
+            groupBy={todayGroupBy}
+            dispatches={dispatches}
+            vehicles={vehicles}
+            drivers={drivers}
+            vendors={vendors}
+            filterVehicleId={filterVehicleId}
+            filterDriverId={filterDriverId}
+            onEditDispatch={openEditModal}
+            onDeleteDispatch={requestDeleteDispatch}
+            onQuickCreateForVehicle={(dateStr, vehId) =>
+              openCreateModalForDate(dateStr, { vehicleId: vehId })
+            }
+            onQuickCreateForDriver={(dateStr, drvId) =>
+              openCreateModalForDate(dateStr, { driverId: drvId })
+            }
+          />
+        ) : (
         <div className="overflow-x-auto p-3 sm:p-5 custom-scrollbar">
           <div className="min-w-[820px]">
             {/* 星期標題列（週六、週日醒目紅色顯示） */}
@@ -1790,6 +1960,7 @@ export function DispatchSchedulePage() {
             </div>
           </div>
         </div>
+        )}
       </section>
 
       {/* 點選月曆日期後開啟之登記 / 修改派車原生 Modal（內容超過視窗高度時可順暢捲動） */}
