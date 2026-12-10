@@ -237,6 +237,11 @@ export function OutsourcedReturnsPage() {
   const [dispatchTarget, setDispatchTarget] = useState<OutsourcedReturn | null>(
     null
   );
+  // 批次勾選待派車卡片狀態（點擊卡片任一處自動勾選／再點取消）
+  const [selectedPendingIds, setSelectedPendingIds] = useState<string[]>([]);
+  const [dispatchBatchItems, setDispatchBatchItems] = useState<
+    OutsourcedReturn[]
+  >([]);
   const [planMode, setPlanMode] = useState<'new' | 'merge'>('new');
   const [mergeDispatchId, setMergeDispatchId] = useState('');
   const [planDate, setPlanDate] = useState(() => getTodayString());
@@ -300,6 +305,7 @@ export function OutsourcedReturnsPage() {
     const handleClose = () => {
       dialog.returnValue = '';
       setDispatchTarget(null);
+      setDispatchBatchItems([]);
       setPlanError(null);
     };
     dialog.addEventListener('cancel', handleCancel);
@@ -830,7 +836,12 @@ export function OutsourcedReturnsPage() {
       });
   }, [dispatches, dispatchTarget]);
 
-  const openDispatchPlanner = (item: OutsourcedReturn) => {
+  const openDispatchPlanner = (
+    item: OutsourcedReturn,
+    batchItems?: OutsourcedReturn[]
+  ) => {
+    const targets = batchItems && batchItems.length > 0 ? batchItems : [item];
+    setDispatchBatchItems(targets);
     const linked = item.dispatchId
       ? dispatches.find((d) => d.id === item.dispatchId)
       : undefined;
@@ -938,15 +949,39 @@ export function OutsourcedReturnsPage() {
   const closeDispatchDialog = () => {
     dispatchDialogRef.current?.close('');
     setDispatchTarget(null);
+    setDispatchBatchItems([]);
     setPlanError(null);
+  };
+
+  const togglePendingSelect = (id: string) => {
+    setSelectedPendingIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleOpenBatchPendingDispatch = (itemsToDispatch: OutsourcedReturn[]) => {
+    if (itemsToDispatch.length === 0) {
+      toast.error('請先點選要安排派車的待派車物料卡片');
+      return;
+    }
+    const vendorIds = new Set(itemsToDispatch.map((r) => r.vendorId));
+    if (vendorIds.size > 1) {
+      toast.error(
+        '已勾選的待派車物料包含不同廠商，請先勾選同一廠商的待派車項目合併派車！'
+      );
+      return;
+    }
+    openDispatchPlanner(itemsToDispatch[0], itemsToDispatch);
   };
 
   const handleConfirmGenerateDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dispatchTarget) return;
 
-    const returnItems = getOutsourcedReturnItems(dispatchTarget);
-    const returnSummary = summarizeCargoItems(returnItems);
+    const batchList =
+      dispatchBatchItems.length > 0 ? dispatchBatchItems : [dispatchTarget];
+    const batchIds = batchList.map((r) => r.id);
+    const returnItems = batchList.flatMap((r) => getOutsourcedReturnItems(r));
     const materialSummary = formatCargoSlashLine(returnItems);
     const vendorName =
       vendors.find((v) => v.id === dispatchTarget.vendorId)?.name || '廠商';
@@ -962,14 +997,13 @@ export function OutsourcedReturnsPage() {
       }
 
       const prevLinkedIds = getLinkedOutsourcedReturnIds(targetDispatch);
-      const nextLinkedIds = Array.from(
-        new Set([...prevLinkedIds, dispatchTarget.id])
-      );
+      const nextLinkedIds = Array.from(new Set([...prevLinkedIds, ...batchIds]));
+      const batchIdSet = new Set(batchIds);
 
       // 彙整該派車單已綁定的所有託外回廠單（含本次併入）
       const otherLinkedReturns = outsourcedReturns.filter(
         (r) =>
-          r.id !== dispatchTarget.id &&
+          !batchIdSet.has(r.id) &&
           (r.dispatchId === targetDispatch.id || nextLinkedIds.includes(r.id))
       );
       const mergedReturnItems = [
@@ -1019,35 +1053,36 @@ export function OutsourcedReturnsPage() {
         returnMaterialSummary: formatCargoSlashLine(mergedReturnItems),
       };
 
-      const updatedReturn: OutsourcedReturn = {
-        id: dispatchTarget.id,
-        vendorId: dispatchTarget.vendorId,
-        materialName: dispatchTarget.materialName,
-        containerType: dispatchTarget.containerType,
-        containerQty: returnSummary.totalQty,
-        items: returnItems,
-        ...(dispatchTarget.materialId
-          ? { materialId: dispatchTarget.materialId }
-          : {}),
-        ...(dispatchTarget.unitType
-          ? { unitType: dispatchTarget.unitType }
-          : {}),
-        notes: dispatchTarget.notes || '',
-        createdAt: dispatchTarget.createdAt,
-        status: 'dispatched',
-        dispatchId: targetDispatch.id,
-        dispatchedDate: targetDispatch.date,
-        dispatchedStartTime: targetDispatch.startTime,
-        dispatchedEndTime: targetDispatch.endTime,
-        dispatchedDriverId: targetDispatch.driverId,
-        dispatchedVehicleId: targetDispatch.vehicleId,
-      };
-
       await saveDispatch(mergedDispatchPayload);
-      await saveOutsourcedReturn(updatedReturn);
+      for (const retItem of batchList) {
+        const subItems = getOutsourcedReturnItems(retItem);
+        const subSummary = summarizeCargoItems(subItems);
+        await saveOutsourcedReturn({
+          id: retItem.id,
+          vendorId: retItem.vendorId,
+          materialName: retItem.materialName,
+          containerType: retItem.containerType,
+          containerQty: subSummary.totalQty,
+          items: subItems,
+          ...(retItem.materialId ? { materialId: retItem.materialId } : {}),
+          ...(retItem.unitType ? { unitType: retItem.unitType } : {}),
+          notes: retItem.notes || '',
+          createdAt: retItem.createdAt,
+          status: 'dispatched',
+          dispatchId: targetDispatch.id,
+          dispatchedDate: targetDispatch.date,
+          dispatchedStartTime: targetDispatch.startTime,
+          dispatchedEndTime: targetDispatch.endTime,
+          dispatchedDriverId: targetDispatch.driverId,
+          dispatchedVehicleId: targetDispatch.vehicleId,
+        });
+      }
 
+      setSelectedPendingIds((prev) => prev.filter((id) => !batchIdSet.has(id)));
       toast.success(
-        `已將「${vendorName}（${dispatchTarget.materialName}）」併入 ${targetDispatch.date} ${targetDispatch.startTime}-${targetDispatch.endTime} 派車單順道回廠`
+        batchList.length > 1
+          ? `已將「${vendorName}」共 ${batchList.length} 筆待回廠物料併入 ${targetDispatch.date} ${targetDispatch.startTime}-${targetDispatch.endTime} 派車單順道回廠`
+          : `已將「${vendorName}（${dispatchTarget.materialName}）」併入 ${targetDispatch.date} ${targetDispatch.startTime}-${targetDispatch.endTime} 派車單順道回廠`
       );
       closeDispatchDialog();
       return;
@@ -1156,8 +1191,8 @@ export function OutsourcedReturnsPage() {
       color: reuseExistingPureReturn
         ? existingLinkedDispatch.color
         : EVENT_COLORS[0],
-      outsourcedReturnId: dispatchTarget.id,
-      outsourcedReturnIds: [dispatchTarget.id],
+      outsourcedReturnId: batchIds[0],
+      outsourcedReturnIds: batchIds,
       returnCargoItems: returnItems,
       returnMaterialSummary: materialSummary,
       materialSummary,
@@ -1174,30 +1209,33 @@ export function OutsourcedReturnsPage() {
         existingLinkedDispatch.returnedToFactoryAt;
     }
 
-    const updatedReturn: OutsourcedReturn = {
-      id: dispatchTarget.id,
-      vendorId: dispatchTarget.vendorId,
-      materialName: dispatchTarget.materialName,
-      containerType: dispatchTarget.containerType,
-      containerQty: returnSummary.totalQty,
-      items: returnItems,
-      ...(dispatchTarget.materialId
-        ? { materialId: dispatchTarget.materialId }
-        : {}),
-      ...(dispatchTarget.unitType ? { unitType: dispatchTarget.unitType } : {}),
-      notes: dispatchTarget.notes || '',
-      createdAt: dispatchTarget.createdAt,
-      status: 'dispatched',
-      dispatchId,
-      dispatchedDate: planDate,
-      dispatchedStartTime: planStartTime,
-      dispatchedEndTime: planEndTime,
-      dispatchedDriverId: planDriverId,
-      dispatchedVehicleId: planVehicleId,
-    };
-
     await saveDispatch(dispatchPayload);
-    await saveOutsourcedReturn(updatedReturn);
+    for (const retItem of batchList) {
+      const subItems = getOutsourcedReturnItems(retItem);
+      const subSummary = summarizeCargoItems(subItems);
+      await saveOutsourcedReturn({
+        id: retItem.id,
+        vendorId: retItem.vendorId,
+        materialName: retItem.materialName,
+        containerType: retItem.containerType,
+        containerQty: subSummary.totalQty,
+        items: subItems,
+        ...(retItem.materialId ? { materialId: retItem.materialId } : {}),
+        ...(retItem.unitType ? { unitType: retItem.unitType } : {}),
+        notes: retItem.notes || '',
+        createdAt: retItem.createdAt,
+        status: 'dispatched',
+        dispatchId,
+        dispatchedDate: planDate,
+        dispatchedStartTime: planStartTime,
+        dispatchedEndTime: planEndTime,
+        dispatchedDriverId: planDriverId,
+        dispatchedVehicleId: planVehicleId,
+      });
+    }
+
+    const batchIdSet = new Set(batchIds);
+    setSelectedPendingIds((prev) => prev.filter((id) => !batchIdSet.has(id)));
 
     toast.success(
       `已為「${vendorName}（${dispatchTarget.materialName}）」產生 ${planDate} ${planStartTime}-${planEndTime} 派車單`
@@ -1759,6 +1797,82 @@ export function OutsourcedReturnsPage() {
           </div>
         </div>
 
+        {/* 待派車卡片批次勾選操作列（於「待派車」分頁顯示） */}
+        {activeTab === 'pending' && filteredReturns.length > 0 && (() => {
+          const pendingItemsInView = filteredReturns
+            .filter((r) => r.effectiveStatus === 'pending')
+            .map((r) => r.item);
+          const pendingIdSet = new Set(pendingItemsInView.map((x) => x.id));
+          const checkedPendingItems = pendingItemsInView.filter((x) =>
+            selectedPendingIds.includes(x.id)
+          );
+          const allPendingChecked =
+            pendingItemsInView.length > 0 &&
+            checkedPendingItems.length === pendingItemsInView.length;
+
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200/80 bg-amber-50/70 px-5 py-3 dark:border-amber-500/25 dark:bg-amber-950/25">
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (allPendingChecked) {
+                      setSelectedPendingIds((prev) =>
+                        prev.filter((id) => !pendingIdSet.has(id))
+                      );
+                    } else {
+                      setSelectedPendingIds(
+                        Array.from(
+                          new Set([
+                            ...selectedPendingIds,
+                            ...pendingItemsInView.map((x) => x.id),
+                          ])
+                        )
+                      );
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-bold text-amber-800 transition hover:bg-amber-600 hover:text-white dark:border-amber-500/40 dark:bg-slate-900 dark:text-amber-300 cursor-pointer"
+                >
+                  {allPendingChecked ? (
+                    <CheckSquare className="h-3.5 w-3.5" />
+                  ) : (
+                    <Square className="h-3.5 w-3.5" />
+                  )}
+                  {allPendingChecked ? '全取消' : `全選 (${pendingItemsInView.length})`}
+                </button>
+                {checkedPendingItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPendingIds([])}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-bold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                  >
+                    清除勾選
+                  </button>
+                )}
+                <span className="font-semibold text-slate-600 dark:text-slate-300">
+                  點選下方待派車卡片任意處即可勾選／取消（已勾選{' '}
+                  <strong className="font-mono-num text-amber-700 dark:text-amber-300">
+                    {checkedPendingItems.length}
+                  </strong>{' '}
+                  筆）
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={checkedPendingItems.length === 0}
+                onClick={() =>
+                  handleOpenBatchPendingDispatch(checkedPendingItems)
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-pink-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-pink-700 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              >
+                <Truck className="h-3.5 w-3.5" aria-hidden="true" />
+                以勾選項目安排派車（{checkedPendingItems.length} 筆）
+              </button>
+            </div>
+          );
+        })()}
+
         {/* 倉管人員專用批次入庫操作列（當有「已回廠・待入庫」項目時顯示） */}
         {returnedRowsInView.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-pink-200/80 bg-pink-50/70 px-5 py-3 dark:border-pink-500/25 dark:bg-pink-950/25">
@@ -1797,6 +1911,176 @@ export function OutsourcedReturnsPage() {
           </div>
         )}
 
+        {activeTab === 'pending' ? (
+          <div className="p-5">
+            {filteredReturns.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-14 text-center">
+                <Package
+                  className="h-10 w-10 text-slate-300 dark:text-slate-700"
+                  aria-hidden="true"
+                />
+                <p className="mt-3 text-sm font-semibold text-slate-500 dark:text-slate-400">
+                  目前沒有待派車的託外回廠物料
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {paginatedReturns.map(({ item }, idx) => {
+                  const serialNumber = listStartIdx + idx + 1;
+                  const ven = vendors.find((v) => v.id === item.vendorId);
+                  const region = getVendorRegionLabel(ven);
+                  const isChecked = selectedPendingIds.includes(item.id);
+                  const subItems = getOutsourcedReturnItems(item);
+                  const subSummary = summarizeCargoItems(subItems);
+                  const checkedPendingList = filteredReturns
+                    .filter(
+                      (r) =>
+                        r.effectiveStatus === 'pending' &&
+                        selectedPendingIds.includes(r.item.id)
+                    )
+                    .map((r) => r.item);
+
+                  return (
+                    <div
+                      key={item.id}
+                      role="checkbox"
+                      aria-checked={isChecked}
+                      tabIndex={0}
+                      onClick={() => togglePendingSelect(item.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === ' ' || e.key === 'Enter') {
+                          e.preventDefault();
+                          togglePendingSelect(item.id);
+                        }
+                      }}
+                      className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 transition select-none cursor-pointer ${
+                        isChecked
+                          ? 'border-pink-500 bg-pink-50/85 ring-2 ring-pink-400/35 dark:border-pink-400 dark:bg-pink-950/35'
+                          : 'border-slate-200 bg-white hover:border-amber-400 hover:bg-amber-50/30 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-amber-500/45'
+                      }`}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-start gap-2">
+                            {isChecked ? (
+                              <CheckSquare className="mt-0.5 h-5 w-5 shrink-0 text-pink-600 dark:text-pink-400" />
+                            ) : (
+                              <Square className="mt-0.5 h-5 w-5 shrink-0 text-slate-400" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono-num rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  #{String(serialNumber).padStart(2, '0')}
+                                </span>
+                                <span className="inline-flex items-center gap-1 truncate text-sm font-extrabold text-slate-900 dark:text-white">
+                                  <Building2
+                                    className="h-3.5 w-3.5 shrink-0 text-orange-500"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">
+                                    {ven?.name || '未知廠商'}
+                                  </span>
+                                </span>
+                              </div>
+                              {region && (
+                                <span className="mt-0.5 inline-block text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                                  {region}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="font-mono-num shrink-0 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                            共 {subSummary.totalQty} 件
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {subItems.map((sub) => (
+                            <span
+                              key={sub.id}
+                              className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-bold ${getContainerBadgeStyle(
+                                sub.containerType
+                              )}`}
+                            >
+                              <Package className="h-3 w-3 shrink-0" />
+                              <span className="font-sans">
+                                {sub.materialName}
+                              </span>
+                              <span>
+                                {sub.containerType} × {sub.containerQty}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+
+                        {item.notes && (
+                          <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                            備註：{item.notes}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
+                        <span className="font-mono-num text-[10px] text-slate-400">
+                          登錄：{item.createdAt}
+                        </span>
+                        <div
+                          className="flex items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (
+                                checkedPendingList.length > 0 &&
+                                checkedPendingList.some((x) => x.id === item.id)
+                              ) {
+                                handleOpenBatchPendingDispatch(
+                                  checkedPendingList
+                                );
+                              } else {
+                                openDispatchPlanner(item);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl bg-pink-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-pink-700 cursor-pointer"
+                          >
+                            <Truck className="h-3.5 w-3.5" aria-hidden="true" />
+                            {isChecked && checkedPendingList.length > 1
+                              ? `安排派車 (${checkedPendingList.length})`
+                              : '安排派車'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditEntryModal(item);
+                            }}
+                            aria-label="編輯待回廠物料"
+                            className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteTarget(item);
+                            }}
+                            aria-label="刪除待回廠物料"
+                            className="rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-700 transition hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="divide-y divide-slate-200/80 dark:divide-slate-800/90">
           {filteredReturns.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 text-center">
@@ -1805,15 +2089,13 @@ export function OutsourcedReturnsPage() {
                 aria-hidden="true"
               />
               <p className="mt-3 text-sm font-semibold text-slate-500 dark:text-slate-400">
-                {activeTab === 'pending'
-                  ? '目前沒有待派車的託外回廠物料'
-                  : activeTab === 'dispatched'
-                    ? '尚無已派車運送中的託外物料'
-                    : activeTab === 'returned'
-                      ? '目前沒有待倉管入庫的已回廠物料（司機點選「回到廠區」後將自動匯入此處）'
-                      : activeTab === 'warehoused'
-                        ? '尚無已完成入庫的物料紀錄'
-                        : '尚無託外物料回廠紀錄，請點選上方廠商卡片登打物料'}
+                {activeTab === 'dispatched'
+                  ? '尚無已派車運送中的託外物料'
+                  : activeTab === 'returned'
+                    ? '目前沒有待倉管入庫的已回廠物料（司機點選「回到廠區」後將自動匯入此處）'
+                    : activeTab === 'warehoused'
+                      ? '尚無已完成入庫的物料紀錄'
+                      : '尚無託外物料回廠紀錄，請點選上方廠商卡片登打物料'}
               </p>
             </div>
           ) : (
@@ -2114,6 +2396,7 @@ export function OutsourcedReturnsPage() {
             })
           )}
         </div>
+        )}
 
         {/* 分頁控制列（以 10 的倍數下拉選擇每頁筆數） */}
         {filteredReturns.length > 0 && (
@@ -2876,24 +3159,20 @@ export function OutsourcedReturnsPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="plan-driver"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                派車司機 <span className="text-rose-500">*</span>
-              </label>
-              <select
-                id="plan-driver"
-                value={planDriverId}
-                onChange={(e) => {
-                  setPlanError(null);
-                  setPlanDriverId(e.target.value);
-                }}
-                required
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none transition focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                <option value="">請選擇派車司機</option>
+            {/* 派車司機（標籤點選方式） */}
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  派車司機 <span className="text-rose-500">*</span>
+                </span>
+                {planDriverId && (
+                  <span className="rounded bg-pink-100 px-1.5 py-0.5 text-[10px] font-bold text-pink-700 dark:bg-pink-500/20 dark:text-pink-300">
+                    已選：{drivers.find((x) => x.id === planDriverId)?.name}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
                 {drivers.map((d) => {
                   const leaves = driverLeaveMapOnPlanDate.get(d.id) || [];
                   const onLeave = leaves.length > 0;
@@ -2905,18 +3184,63 @@ export function OutsourcedReturnsPage() {
                     planEndTime,
                     existingLinkedDispatch?.id
                   );
+                  const isSelected = planDriverId === d.id;
                   return (
-                    <option key={d.id} value={d.id} disabled={onLeave}>
-                      {d.name}
-                      {onLeave
-                        ? `（請假中：${formatLeaveSummary(leaves)}，不可派車）`
-                        : conflict
-                          ? `（${conflict.startTime}-${conflict.endTime} 已有排程）`
-                          : '（此時段空檔）'}
-                    </option>
+                    <button
+                      key={d.id}
+                      type="button"
+                      disabled={onLeave}
+                      onClick={() => {
+                        setPlanError(null);
+                        setPlanDriverId(d.id);
+                      }}
+                      title={
+                        onLeave
+                          ? `請假中：${formatLeaveSummary(leaves)}（不可派車）`
+                          : conflict
+                            ? `${conflict.startTime}-${conflict.endTime} 已有排程`
+                            : '此時段空檔，點擊選取'
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                        onLeave
+                          ? 'cursor-not-allowed border-rose-200 bg-rose-50/80 text-rose-400 line-through dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-400/75'
+                          : isSelected
+                            ? 'border-pink-600 bg-pink-600 text-white shadow-sm ring-2 ring-pink-400/40 cursor-pointer'
+                            : conflict
+                              ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-500 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200 cursor-pointer'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-pink-400 hover:text-pink-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-pink-400 cursor-pointer'
+                      }`}
+                    >
+                      <span>{d.name}</span>
+                      {onLeave ? (
+                        <span className="rounded bg-rose-600 px-1 py-px text-[9px] font-black text-white no-underline">
+                          請假
+                        </span>
+                      ) : conflict ? (
+                        <span
+                          className={`font-mono-num rounded px-1 py-px text-[9px] font-bold ${
+                            isSelected
+                              ? 'bg-white/25 text-white'
+                              : 'bg-amber-200/90 text-amber-950 dark:bg-amber-500/30 dark:text-amber-200'
+                          }`}
+                        >
+                          已排 {conflict.startTime}-{conflict.endTime}
+                        </span>
+                      ) : (
+                        <span
+                          className={`rounded px-1 py-px text-[9px] font-bold ${
+                            isSelected
+                              ? 'bg-white/25 text-white'
+                              : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          }`}
+                        >
+                          空檔
+                        </span>
+                      )}
+                    </button>
                   );
                 })}
-              </select>
+              </div>
 
               {driverLeaveMapOnPlanDate.size > 0 && (
                 <div className="mt-2 rounded-xl border border-amber-300/80 bg-amber-50/80 p-2.5 text-[11px] text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200">
@@ -2942,27 +3266,24 @@ export function OutsourcedReturnsPage() {
               )}
             </div>
 
-            <div>
-              <label
-                htmlFor="plan-vehicle"
-                className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                指派車輛 <span className="text-rose-500">*</span>
-              </label>
-              <select
-                id="plan-vehicle"
-                value={planVehicleId}
-                onChange={(e) => {
-                  setPlanError(null);
-                  setPlanVehicleId(e.target.value);
-                }}
-                required
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none transition focus:border-pink-500 focus:ring-2 focus:ring-pink-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                <option value="">請選擇可用車輛</option>
+            {/* 指派車輛（標籤點選方式） */}
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  指派車輛 <span className="text-rose-500">*</span>
+                </span>
+                {planVehicleId && (
+                  <span className="font-mono-num rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
+                    已選：{vehicles.find((x) => x.id === planVehicleId)?.plate}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
                 {vehicles.map((v) => {
                   const inMain = isVehicleInMaintenance(v);
                   const isScrapped = v.isScrapped === '是';
+                  const disabled = inMain || isScrapped;
                   const busy = hasDispatchConflict(dispatches, {
                     date: planDate,
                     vehicleId: v.id,
@@ -2970,24 +3291,66 @@ export function OutsourcedReturnsPage() {
                     endHour: planEndHour,
                     excludeId: existingLinkedDispatch?.id,
                   });
+                  const isSelected = planVehicleId === v.id;
                   return (
-                    <option
+                    <button
                       key={v.id}
-                      value={v.id}
-                      disabled={inMain || isScrapped}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        setPlanError(null);
+                        setPlanVehicleId(v.id);
+                      }}
+                      title={`${v.plate} ${v.brand || ''} ${v.model || ''}${inMain ? '（維修中不可派車）' : isScrapped ? '（已報廢）' : busy ? '（此時段已占用）' : '（空檔可用）'}`}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                        disabled
+                          ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 line-through dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-500'
+                          : isSelected
+                            ? 'border-sky-600 bg-sky-600 text-white shadow-sm ring-2 ring-sky-400/40 cursor-pointer'
+                            : busy
+                              ? 'border-rose-300 bg-rose-50 text-rose-800 hover:border-rose-500 dark:border-rose-500/40 dark:bg-rose-950/35 dark:text-rose-200 cursor-pointer'
+                              : 'border-slate-200 bg-white text-slate-800 hover:border-sky-400 hover:text-sky-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-sky-400 cursor-pointer'
+                      }`}
                     >
-                      {v.plate} · {v.brand} {v.model}
-                      {inMain
-                        ? '（維修中・留廠檢修 · 不可派車）'
-                        : isScrapped
-                          ? '（已報廢 · 不可派車）'
-                          : busy
-                            ? '（此時段已占用）'
-                            : '（空檔可用）'}
-                    </option>
+                      <span className="font-mono-num">{v.plate}</span>
+                      {v.brand && (
+                        <span className="text-[10px] font-medium opacity-75">
+                          {v.brand}
+                        </span>
+                      )}
+                      {inMain ? (
+                        <span className="rounded bg-amber-600 px-1 py-px text-[9px] font-black text-white">
+                          維修中
+                        </span>
+                      ) : isScrapped ? (
+                        <span className="rounded bg-slate-500 px-1 py-px text-[9px] font-bold text-white">
+                          報廢
+                        </span>
+                      ) : busy ? (
+                        <span
+                          className={`rounded px-1 py-px text-[9px] font-black ${
+                            isSelected
+                              ? 'bg-white/25 text-white'
+                              : 'bg-rose-600 text-white'
+                          }`}
+                        >
+                          已占用
+                        </span>
+                      ) : (
+                        <span
+                          className={`rounded px-1 py-px text-[9px] font-bold ${
+                            isSelected
+                              ? 'bg-white/25 text-white'
+                              : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          }`}
+                        >
+                          可用
+                        </span>
+                      )}
+                    </button>
                   );
                 })}
-              </select>
+              </div>
             </div>
           </div>
 
