@@ -59,15 +59,13 @@ export function PendingOutboundPanel({
     null
   );
 
-  // 登錄／修改待送出物料 Dialog
+  // 登錄／修改待送出物料 Dialog（只需選取待送出物料，派車時再選廠商與日期）
   const modalRef = useRef<HTMLDialogElement>(null);
   const modalTitleId = useId();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<PendingOutbound | null>(
     null
   );
-  const [vendorKeyword, setVendorKeyword] = useState('');
-  const [formVendorId, setFormVendorId] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [formItems, setFormItems] = useState<CargoItem[]>([]);
 
@@ -133,7 +131,7 @@ export function PendingOutboundPanel({
     return pendingOutbounds.filter((r) => {
       if (statusTab !== 'all' && r.status !== statusTab) return false;
       if (!q) return true;
-      const ven = vendorMap.get(r.vendorId);
+      const ven = r.vendorId ? vendorMap.get(r.vendorId) : undefined;
       const region = getVendorRegionLabel(ven);
       const hay = [
         ven?.name || '',
@@ -155,20 +153,9 @@ export function PendingOutboundPanel({
     );
   }, [pendingOutbounds, checkedIds]);
 
-  const filteredVendorsForModal = useMemo(() => {
-    const q = vendorKeyword.trim().toLowerCase();
-    if (!q) return vendors;
-    return vendors.filter((v) =>
-      [v.name, v.city || '', v.district || '', v.nature || '', v.contact || '']
-        .join(' ')
-        .toLowerCase()
-        .includes(q)
-    );
-  }, [vendors, vendorKeyword]);
-
   const filteredMaterialsForModal = useMemo(() => {
     const q = matKeyword.trim().toLowerCase();
-    if (!q) return materials.slice(0, 12);
+    if (!q) return materials.slice(0, 16);
     return materials
       .filter((m) =>
         [m.code || '', m.name, m.spec || '', m.defaultContainerType]
@@ -176,7 +163,7 @@ export function PendingOutboundPanel({
           .toLowerCase()
           .includes(q)
       )
-      .slice(0, 16);
+      .slice(0, 20);
   }, [materials, matKeyword]);
 
   const formItemsSummary = useMemo(
@@ -185,13 +172,7 @@ export function PendingOutboundPanel({
   );
 
   const openCreateModal = () => {
-    if (vendors.length === 0) {
-      toast.error('請先至「廠商管理」新增廠商資料！');
-      return;
-    }
     setEditingRecord(null);
-    setVendorKeyword('');
-    setFormVendorId(vendors[0]?.id || '');
     setFormNotes('');
     setFormItems([]);
     setMatKeyword('');
@@ -205,8 +186,6 @@ export function PendingOutboundPanel({
 
   const openEditModal = (rec: PendingOutbound) => {
     setEditingRecord(rec);
-    setVendorKeyword('');
-    setFormVendorId(rec.vendorId);
     setFormNotes(rec.notes || '');
     setFormItems(rec.items.map((it) => ({ ...it })));
     setMatKeyword('');
@@ -262,10 +241,6 @@ export function PendingOutboundPanel({
 
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formVendorId) {
-      toast.error('請選擇目的地廠商');
-      return;
-    }
     const finalItems = [...formItems];
     if (draftMatName.trim()) {
       finalItems.push({
@@ -278,13 +253,13 @@ export function PendingOutboundPanel({
       });
     }
     if (finalItems.length === 0) {
-      toast.error('請至少加入一筆待送出物料');
+      toast.error('請至少選取或加入一筆待送出物料');
       return;
     }
 
     const payload: PendingOutbound = {
       id: editingRecord?.id || `PO-${Date.now()}`,
-      vendorId: formVendorId,
+      ...(editingRecord?.vendorId ? { vendorId: editingRecord.vendorId } : {}),
       items: finalItems,
       materialSummary: formatCargoSlashLine(finalItems),
       notes: formNotes.trim(),
@@ -307,7 +282,7 @@ export function PendingOutboundPanel({
     toast.success(
       editingRecord
         ? '已更新待送出物料資料'
-        : `已登錄待送出物料（共 ${finalItems.length} 項），可勾選直接安排派車`
+        : `已登錄待送出物料（共 ${finalItems.length} 項），請勾選後再選取廠商與送出日期派車`
     );
   };
 
@@ -322,13 +297,6 @@ export function PendingOutboundPanel({
   const handleDispatchChecked = () => {
     if (validCheckedRecords.length === 0) {
       toast.error('請先勾選至少一筆「待派送」物料');
-      return;
-    }
-    const vendorIds = new Set(validCheckedRecords.map((r) => r.vendorId));
-    if (vendorIds.size > 1) {
-      toast.error(
-        '勾選的待送出物料包含不同廠商，請先勾選同一目的地廠商的物料合併派車！'
-      );
       return;
     }
     onDispatchSelected(validCheckedRecords);
@@ -373,7 +341,7 @@ export function PendingOutboundPanel({
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                可先登錄需送往廠商的物料，派車時勾選要送出的物料後，點選「以勾選物料安排派車」再選擇日期、時段與司機即可快速完成排程。
+                先點擊「登錄待送出物料」選取物料；安排派車時勾選待送出物料，再選取目的地廠商、送出日期、時段與司機即可快速排程。
               </p>
             </div>
           </div>
@@ -395,7 +363,7 @@ export function PendingOutboundPanel({
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm shadow-blue-600/25 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
               <CalendarClock className="h-4 w-4" aria-hidden="true" />
-              以勾選物料安排派車
+              以勾選物料選廠商並派車
               {validCheckedRecords.length > 0 && (
                 <span className="font-mono-num rounded bg-white/25 px-1.5 py-px text-[10px]">
                   {validCheckedRecords.length}
@@ -439,7 +407,7 @@ export function PendingOutboundPanel({
               type="text"
               value={searchKeyword}
               onChange={(e) => setSearchKeyword(e.target.value)}
-              placeholder="搜尋廠商或待送出物料名稱..."
+              placeholder="搜尋待送出物料名稱、容器或廠商..."
               className="w-full rounded-xl border border-slate-300 bg-white py-1.5 pr-8 pl-8 text-xs text-slate-900 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
             />
             {searchKeyword && (
@@ -459,13 +427,13 @@ export function PendingOutboundPanel({
         {visibleRecords.length === 0 ? (
           <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-6 text-center text-xs font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
             {statusTab === 'pending'
-              ? '目前尚無待派送物料，可點擊右上方「登錄待送出物料」預先登記，待派車時再勾選排程。'
+              ? '目前尚無待派送物料，可點擊右上方「登錄待送出物料」選取物料，待派車時再勾選並指定廠商與送出日期。'
               : '找不到符合條件的待送出物料紀錄'}
           </div>
         ) : (
           <div className="mt-3 grid max-h-64 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3 custom-scrollbar">
             {visibleRecords.map((rec) => {
-              const ven = vendorMap.get(rec.vendorId);
+              const ven = rec.vendorId ? vendorMap.get(rec.vendorId) : undefined;
               const region = getVendorRegionLabel(ven);
               const isPending = rec.status === 'pending';
               const isChecked = isPending && checkedIds.includes(rec.id);
@@ -500,11 +468,21 @@ export function PendingOutboundPanel({
                           )}
                           <div className="min-w-0">
                             <div className="truncate text-xs font-extrabold text-slate-900 dark:text-white">
-                              {ven?.name || '未知廠商'}
+                              {rec.items.length === 1
+                                ? rec.items[0].materialName
+                                : `${rec.items[0]?.materialName || '待送出物料'} 等 ${rec.items.length} 項`}
                             </div>
-                            {region && (
-                              <div className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">
-                                {region}
+                            {ven ? (
+                              <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                                <Building2 className="h-3 w-3 shrink-0" />
+                                <span className="truncate">
+                                  {ven.name}
+                                  {region ? `（${region}）` : ''}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                勾選派車時再選擇廠商與送出日期
                               </div>
                             )}
                           </div>
@@ -514,7 +492,7 @@ export function PendingOutboundPanel({
                           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                           <div className="min-w-0">
                             <div className="truncate text-xs font-extrabold text-slate-900 dark:text-white">
-                              {ven?.name || '未知廠商'}
+                              {ven?.name || '已排程派車'}
                             </div>
                             {region && (
                               <div className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">
@@ -575,7 +553,7 @@ export function PendingOutboundPanel({
                           className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-bold text-white transition hover:bg-blue-700 cursor-pointer"
                         >
                           <CalendarClock className="h-3 w-3" />
-                          直接派車
+                          派車
                         </button>
                       )}
                       {isPending && (
@@ -605,7 +583,7 @@ export function PendingOutboundPanel({
         )}
       </section>
 
-      {/* 登錄／修改待送出物料 Dialog */}
+      {/* 登錄／修改待送出物料 Dialog（僅選取待送出物料，不綁廠商） */}
       <dialog
         ref={modalRef}
         {...({ closedby: 'none' } as Record<string, string>)}
@@ -623,7 +601,7 @@ export function PendingOutboundPanel({
                 {editingRecord ? '修改待送出物料' : '登錄待送出物料'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                先登錄預計送往廠商的物料明細，稍後於派車排程勾選即可快速產生派車單
+                只要先選取待送出物料即可登錄；待勾選派車時再選擇目的地廠商、送出日期與司機
               </p>
             </div>
           </div>
@@ -641,48 +619,11 @@ export function PendingOutboundPanel({
           onSubmit={handleSaveForm}
           className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 custom-scrollbar"
         >
-          {/* 1. 選擇目的地廠商 */}
-          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label
-                htmlFor="po-vendor-select"
-                className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-white"
-              >
-                <Building2 className="h-3.5 w-3.5 text-orange-600" />
-                步驟 1：選擇目的地廠商 <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={vendorKeyword}
-                onChange={(e) => setVendorKeyword(e.target.value)}
-                placeholder="關鍵字快篩廠商..."
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-800 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-              />
-            </div>
-            <select
-              id="po-vendor-select"
-              required
-              value={formVendorId}
-              onChange={(e) => setFormVendorId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            >
-              {filteredVendorsForModal.map((v) => {
-                const reg = getVendorRegionLabel(v);
-                return (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                    {reg ? `（${reg}）` : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-
-          {/* 2. 多筆待送出物料登錄 */}
+          {/* 選取待送出物料（可加入多筆） */}
           <div className="space-y-3 rounded-xl border border-orange-200/80 bg-orange-50/40 p-3.5 dark:border-orange-500/30 dark:bg-orange-950/20">
             <div className="flex items-center justify-between">
               <span className="text-xs font-extrabold text-orange-900 dark:text-orange-200">
-                步驟 2：選取或輸入要送出的物料（可加入多筆）
+                選取待送出物料（可查詢點選「物料管理」或直接輸入，支援多筆）
               </span>
               <span className="font-mono-num rounded bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-800 dark:bg-orange-500/20 dark:text-orange-300">
                 已加入 {formItemsSummary.itemCount} 項 · 共{' '}
@@ -702,7 +643,7 @@ export function PendingOutboundPanel({
             </div>
 
             {filteredMaterialsForModal.length > 0 && (
-              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto custom-scrollbar">
+              <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto custom-scrollbar">
                 {filteredMaterialsForModal.map((m) => {
                   const picked = draftMatId === m.id;
                   return (
@@ -847,7 +788,7 @@ export function PendingOutboundPanel({
             )}
           </div>
 
-          {/* 3. 備註 */}
+          {/* 備註（選填） */}
           <div>
             <label
               htmlFor="po-notes"
@@ -889,7 +830,7 @@ export function PendingOutboundPanel({
         title="確認刪除待送出物料"
         description={
           deleteTarget
-            ? `確定要刪除「${vendorMap.get(deleteTarget.vendorId)?.name || '未知廠商'}」的待送出物料（${deleteTarget.materialSummary}）嗎？`
+            ? `確定要刪除待送出物料「${deleteTarget.materialSummary}」嗎？`
             : ''
         }
         confirmLabel="確認刪除"

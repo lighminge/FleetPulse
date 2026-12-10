@@ -195,7 +195,8 @@ export type PendingOutboundStatus = 'pending' | 'dispatched';
 
 export interface PendingOutbound {
   id: string;
-  vendorId: string;
+  /** 目的地廠商 ID（登錄待送出物料時可先留空，勾選派車時再指定廠商） */
+  vendorId?: string;
   items: CargoItem[];
   materialSummary: string;
   notes?: string;

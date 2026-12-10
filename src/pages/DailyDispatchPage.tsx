@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  CloudSun,
   Crosshair,
   Edit3,
   Fuel,
@@ -18,6 +19,7 @@ import {
   Navigation,
   Package,
   Printer,
+  RefreshCw,
   RotateCcw,
   Timer,
   User,
@@ -29,6 +31,12 @@ import { useFleetStore } from '../store/useFleetStore';
 import { ReturnToFactoryModal } from '../components/dispatch/ReturnToFactoryModal';
 import { DualCargoEditor } from '../components/dispatch/DualCargoEditor';
 import { MarqueeLabel } from '../components/ui/MarqueeLabel';
+import { WeatherIcon } from '../components/ui/WeatherBadge';
+import {
+  formatHourKey,
+  getDispatchCoveredHours,
+  getWeatherToneClass,
+} from '../lib/weatherService';
 import {
   buildSyncedDispatchCargo,
   createEmptyDraft,
@@ -150,12 +158,16 @@ export function DailyDispatchPage() {
   const dispatches = useFleetStore((s) => s.dispatches);
   const materials = useFleetStore((s) => s.materials);
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
+  const dailyWeatherRecords = useFleetStore((s) => s.dailyWeatherRecords);
+  const syncWeatherForDate = useFleetStore((s) => s.syncWeatherForDate);
   const authSession = useFleetStore((s) => s.authSession);
   const systemAccounts = useFleetStore((s) => s.systemAccounts);
   const saveFuelLog = useFleetStore((s) => s.saveFuelLog);
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
   const saveOutsourcedReturn = useFleetStore((s) => s.saveOutsourcedReturn);
   const deleteOutsourcedReturn = useFleetStore((s) => s.deleteOutsourcedReturn);
+
+  const [weatherSyncing, setWeatherSyncing] = useState(false);
 
   const permissions = useMemo(
     () => resolveSessionPermissions(authSession, systemAccounts),
@@ -375,6 +387,46 @@ export function DailyDispatchPage() {
       .filter((d) => d.date === targetDate)
       .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
   }, [dispatches, targetDate]);
+
+  // 當選定日期有派車單時，自動同步並取得當日每小時及各派車單目的地天氣資料
+  const targetDateDispatchSig = useMemo(
+    () =>
+      dayDispatches
+        .map((d) => `${d.id}:${d.vendorId}:${d.startTime}-${d.endTime}`)
+        .join('|'),
+    [dayDispatches]
+  );
+
+  useEffect(() => {
+    if (dayDispatches.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await syncWeatherForDate(targetDate, false);
+      } catch (e) {
+        if (!cancelled) console.warn('單日派車單天氣自動同步略過:', e);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [targetDate, targetDateDispatchSig, dayDispatches.length, syncWeatherForDate]);
+
+  const currentDayWeather = dailyWeatherRecords[targetDate] ?? null;
+
+  const handleManualSyncWeather = async () => {
+    if (dayDispatches.length === 0) {
+      toast.info(`${targetDate} 尚無派車單`);
+      return;
+    }
+    setWeatherSyncing(true);
+    try {
+      await syncWeatherForDate(targetDate, true);
+      toast.success(`已同步更新 ${targetDate} 每小時及各派車單目的地天氣紀錄`);
+    } finally {
+      setWeatherSyncing(false);
+    }
+  };
 
   // 當帶有 highlight 參數且該筆派車單已渲染時，自動平滑捲動至畫面中央
   const hasHighlightedDispatch = useMemo(
@@ -1182,6 +1234,101 @@ export function DailyDispatchPage() {
                   </div>
                 </div>
 
+                {/* 每小時天氣資訊列（與可派時間區段對齊，派車時段以目的地縣市／區域天氣為主） */}
+                {dayDispatches.length > 0 && (
+                  <div className="flex items-center gap-3 rounded-xl border border-amber-300/60 bg-slate-900/95 px-2 py-2 text-white dark:border-amber-500/35 dark:bg-slate-950/90">
+                    <div className="flex w-44 shrink-0 items-center justify-between gap-1.5 px-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-amber-300">
+                        <CloudSun
+                          className="h-3.5 w-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        每小時天氣
+                      </span>
+                      <button
+                        type="button"
+                        disabled={weatherSyncing}
+                        onClick={() => void handleManualSyncWeather()}
+                        title="重新同步當日每小時與派車目的地天氣"
+                        className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-cyan-300 transition hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`h-2.5 w-2.5 ${weatherSyncing ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        {weatherSyncing ? '更新中' : '同步'}
+                      </button>
+                    </div>
+                    <div
+                      className="grid flex-1 gap-1"
+                      style={{
+                        gridTemplateColumns: `repeat(${driverScheduleOverview.totalSpan}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {Array.from(
+                        { length: driverScheduleOverview.totalSpan },
+                        (_, idx) => {
+                          const hour = driverScheduleOverview.startHour + idx;
+                          const hKey = formatHourKey(hour);
+                          const entry = currentDayWeather?.hours?.[hKey];
+                          const isDispatchHour = Boolean(
+                            entry?.dispatchIds && entry.dispatchIds.length > 0
+                          );
+                          return (
+                            <div
+                              key={hKey}
+                              title={
+                                entry
+                                  ? `${hKey}:00｜${entry.condition}${entry.tempC !== undefined ? ` ${entry.tempC}°C` : ''}${entry.rainProb !== undefined ? ` · 降雨機率 ${entry.rainProb}%` : ''}｜${entry.regionLabel}${isDispatchHour ? '（派車目的地時段）' : ''}`
+                                  : `${hKey}:00 載入天氣中...`
+                              }
+                              className={`flex flex-col items-center justify-center rounded-lg border px-1 py-1 text-center ${
+                                isDispatchHour
+                                  ? 'border-cyan-400/50 bg-cyan-950/65'
+                                  : 'border-slate-800 bg-slate-900/75'
+                              }`}
+                            >
+                              {entry ? (
+                                <>
+                                  <div className="flex items-center gap-1">
+                                    <WeatherIcon
+                                      type={entry.icon}
+                                      className="h-3.5 w-3.5 shrink-0"
+                                    />
+                                    <span className="truncate text-[10px] font-extrabold text-white">
+                                      {entry.condition}
+                                    </span>
+                                  </div>
+                                  <div className="font-mono-num flex items-center gap-1 text-[9px] font-semibold text-slate-300">
+                                    {entry.tempC !== undefined && (
+                                      <span>{entry.tempC}°C</span>
+                                    )}
+                                    <span
+                                      className={`max-w-[52px] truncate ${
+                                        isDispatchHour
+                                          ? 'font-bold text-sky-300'
+                                          : 'text-slate-400'
+                                      }`}
+                                    >
+                                      {entry.district ||
+                                        entry.city ||
+                                        entry.regionLabel}
+                                    </span>
+                                  </div>
+                                </>
+                              ) : (
+                                <span className="text-[10px] text-slate-500">
+                                  載入中
+                                </span>
+                              )}
+                            </div>
+                          );
+                        }
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* 每位司機的單日可派時段軌道列 */}
                 {driverScheduleOverview.rows.map((row) => {
                   const isFocused = effectiveDriverId === row.driver.id;
@@ -1486,6 +1633,14 @@ export function DailyDispatchPage() {
                               : ` · ${d.hours}h`
                           }`;
                           const cargoMeasureKey = `${split.mode}:${split.outboundText}|${split.returnText}`;
+                          const firstWeather =
+                            d.weatherLogs?.[0] ??
+                            (() => {
+                              const firstH = getDispatchCoveredHours(d)[0];
+                              return currentDayWeather?.hours?.[
+                                formatHourKey(firstH)
+                              ];
+                            })();
 
                           return (
                             <button
@@ -1501,7 +1656,7 @@ export function DailyDispatchPage() {
                                 left: `calc(${blk.leftPct}% + 2px)`,
                                 width: `calc(${blk.widthPct}% - 4px)`,
                               }}
-                              title={`${d.startTime}-${d.endTime}｜${venName}${regionLabel ? `(${regionLabel})` : ''}｜車牌 ${vehPlate}｜狀態：${statusLabel}${split.hasOutbound ? `｜送出：${split.outboundText}` : ''}${split.hasReturn ? `｜回廠：${split.returnText}` : ''}${blk.overlapsLeave ? '｜⚠️ 與休假時段重疊' : ''}（滑鼠停留可自動跑馬，點擊定位明細）`}
+                              title={`${d.startTime}-${d.endTime}｜${venName}${regionLabel ? `(${regionLabel})` : ''}｜車牌 ${vehPlate}｜狀態：${statusLabel}${firstWeather ? `｜目的地天氣(${firstWeather.regionLabel})：${d.weatherSummary || `${firstWeather.condition}${firstWeather.tempC !== undefined ? ` ${firstWeather.tempC}°C` : ''}`}` : ''}${split.hasOutbound ? `｜送出：${split.outboundText}` : ''}${split.hasReturn ? `｜回廠：${split.returnText}` : ''}${blk.overlapsLeave ? '｜⚠️ 與休假時段重疊' : ''}（滑鼠停留可自動跑馬，點擊定位明細）`}
                               className={`occ-mimic-block group absolute inset-y-1.5 z-10 flex flex-col justify-center overflow-hidden rounded-lg border px-2 text-left transition hover:z-20 hover:brightness-115 focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300 cursor-pointer ${
                                 split.hasAny ? 'pt-1 pb-5' : 'pt-1 pb-4.5'
                               } ${blockStyle} ${
@@ -1589,22 +1744,36 @@ export function DailyDispatchPage() {
                                 )}
                               </div>
 
-                              {/* 區塊底部狀態與送出／回廠徽章列（讓上方多行文字享有完整寬度） */}
+                              {/* 區塊底部狀態、目的地天氣與送出／回廠徽章列（讓上方多行文字享有完整寬度） */}
                               <div className="pointer-events-none absolute right-1.5 bottom-0.5 left-1.5 flex items-center justify-between gap-1 overflow-hidden">
-                                <span className="flex items-center gap-1">
+                                <span className="flex items-center gap-1 overflow-hidden">
                                   {split.hasOutbound && (
-                                    <span className="inline-flex items-center rounded bg-orange-400 px-1 py-px text-[9px] leading-tight font-extrabold text-slate-950">
+                                    <span className="inline-flex shrink-0 items-center rounded bg-orange-400 px-1 py-px text-[9px] leading-tight font-extrabold text-slate-950">
                                       送出
                                     </span>
                                   )}
                                   {split.hasReturn && (
-                                    <span className="inline-flex items-center rounded bg-pink-500 px-1 py-px text-[9px] leading-tight font-extrabold text-white">
+                                    <span className="inline-flex shrink-0 items-center rounded bg-pink-500 px-1 py-px text-[9px] leading-tight font-extrabold text-white">
                                       回廠
                                     </span>
                                   )}
                                   {blk.overlapsLeave && (
-                                    <span className="inline-flex items-center rounded bg-rose-600 px-1 py-px text-[9px] leading-tight font-extrabold text-white">
+                                    <span className="inline-flex shrink-0 items-center rounded bg-rose-600 px-1 py-px text-[9px] leading-tight font-extrabold text-white">
                                       休假重疊
+                                    </span>
+                                  )}
+                                  {firstWeather && (
+                                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-950/75 px-1 py-px text-[9px] leading-tight font-bold text-amber-200">
+                                      <WeatherIcon
+                                        type={firstWeather.icon}
+                                        className="h-2.5 w-2.5 shrink-0"
+                                      />
+                                      <span>{firstWeather.condition}</span>
+                                      {firstWeather.tempC !== undefined && (
+                                        <span className="font-mono-num">
+                                          {firstWeather.tempC}°
+                                        </span>
+                                      )}
                                     </span>
                                   )}
                                 </span>
@@ -1974,13 +2143,62 @@ export function DailyDispatchPage() {
                           <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
                             目的地
                           </span>
-                          <span className="mt-0.5 flex items-center gap-1.5 text-base font-bold text-slate-900 dark:text-white">
+                          <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-base font-bold text-slate-900 dark:text-white">
                             <MapPin
                               className="h-4 w-4 text-orange-600 dark:text-orange-400 print:hidden"
                               aria-hidden="true"
                             />
-                            {ven?.name || '未知'}
+                            <span>{ven?.name || '未知'}</span>
+                            {getVendorRegionLabel(ven) && (
+                              <span className="text-xs font-semibold text-sky-700 dark:text-sky-300 print:text-black">
+                                ({getVendorRegionLabel(ven)})
+                              </span>
+                            )}
                           </span>
+                          {/* 目的地時段天氣紀錄（「全部派車單」與「司機專屬檢視」派車明細皆完整顯示） */}
+                          {(() => {
+                            const logs =
+                              d.weatherLogs && d.weatherLogs.length > 0
+                                ? d.weatherLogs
+                                : getDispatchCoveredHours(d)
+                                    .map(
+                                      (h) =>
+                                        currentDayWeather?.hours?.[
+                                          formatHourKey(h)
+                                        ]
+                                    )
+                                    .filter((x): x is NonNullable<typeof x> =>
+                                      Boolean(x)
+                                    );
+                            if (logs.length === 0) return null;
+                            return (
+                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                {logs.map((w) => (
+                                  <span
+                                    key={`${d.id}-w-${w.hour}`}
+                                    title={`目的地天氣（${w.regionLabel}）${formatHourKey(w.hour)}:00 ${w.condition}${w.tempC !== undefined ? ` ${w.tempC}°C` : ''}${w.rainProb !== undefined ? ` · 降雨機率 ${w.rainProb}%` : ''}`}
+                                    className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-bold print:border-black print:bg-transparent print:text-black ${getWeatherToneClass(
+                                      w.icon
+                                    )}`}
+                                  >
+                                    <span className="font-mono-num text-[10px] opacity-85">
+                                      {formatHourKey(w.hour)}:00
+                                    </span>
+                                    <WeatherIcon
+                                      type={w.icon}
+                                      className="h-3 w-3 shrink-0 print:hidden"
+                                    />
+                                    <span>{w.condition}</span>
+                                    {w.tempC !== undefined && (
+                                      <span className="font-mono-num">
+                                        {w.tempC}°C
+                                      </span>
+                                    )}
+                                  </span>
+                                ))}
+                              </div>
+                            );
+                          })()}
                           {(() => {
                             const split = getDispatchSplitCargo(d);
                             if (!split.hasAny) return null;

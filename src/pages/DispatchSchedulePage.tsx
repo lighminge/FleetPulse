@@ -450,10 +450,14 @@ export function DispatchSchedulePage() {
     setModalOpen(true);
   };
 
-  // 由「待送出物料清單」勾選物料後直接開啟派車視窗（先選物料，再選日期、時段與司機）
+  // 由「待送出物料清單」勾選物料後直接開啟派車視窗（先勾選物料，再選目的地廠商、送出日期、時段與司機）
   const openCreateModalFromPendingOutbounds = (records: PendingOutbound[]) => {
     if (records.length === 0) return;
-    const targetVendorId = records[0].vendorId;
+    const distinctVendorIds = Array.from(
+      new Set(records.map((r) => r.vendorId).filter(Boolean) as string[])
+    );
+    const prefilledVendorId =
+      distinctVendorIds.length === 1 ? distinctVendorIds[0] : '';
     const defaultDate = getTodayString();
     setEditingId(null);
     setModalError(null);
@@ -466,7 +470,7 @@ export function DispatchSchedulePage() {
       isVehicleDispatchable(v)
     );
     setVehicleId(firstAvailableVehicle?.id || '');
-    setVendorId(targetVendorId);
+    setVendorId(prefilledVendorId);
     setStartHour('09');
     setEndHour('10');
     setCargoDirectionTab('outbound');
@@ -496,17 +500,15 @@ export function DispatchSchedulePage() {
     setModalOpen(true);
   };
 
-  // 目前派車視窗所選廠商之可用「待送出物料」清單
+  // 派車視窗內可勾選的「待送出物料」清單（包含所有待派送物料，不再受廠商預綁限制）
   const vendorAvailablePendingOutbounds = useMemo(() => {
-    if (!vendorId) return [];
     return pendingOutbounds.filter(
       (p) =>
-        p.vendorId === vendorId &&
-        (p.status === 'pending' ||
-          (editingId && p.dispatchId === editingId) ||
-          selectedPendingOutboundIds.includes(p.id))
+        p.status === 'pending' ||
+        (editingId && p.dispatchId === editingId) ||
+        selectedPendingOutboundIds.includes(p.id)
     );
-  }, [pendingOutbounds, vendorId, editingId, selectedPendingOutboundIds]);
+  }, [pendingOutbounds, editingId, selectedPendingOutboundIds]);
 
   const handleToggleModalPendingOutbound = (rec: PendingOutbound) => {
     if (isEditingReturned) {
@@ -1035,7 +1037,6 @@ export function DispatchSchedulePage() {
         if (!validCheckedPendingOutboundIds.includes(prevPo.id)) {
           await savePendingOutbound({
             id: prevPo.id,
-            vendorId: prevPo.vendorId,
             items: prevPo.items,
             materialSummary: prevPo.materialSummary,
             notes: prevPo.notes || '',
@@ -1047,6 +1048,7 @@ export function DispatchSchedulePage() {
       for (const po of validCheckedPendingOutbounds) {
         await savePendingOutbound({
           ...po,
+          vendorId,
           status: 'dispatched',
           dispatchId,
           dispatchedDate: date,
@@ -1680,6 +1682,17 @@ export function DispatchSchedulePage() {
           onSubmit={handleSubmit}
           className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 custom-scrollbar"
         >
+          {/* 若是由勾選待送出物料開啟派車，顯示清楚的「選廠商與送出日期」引導提示 */}
+          {!editingId && selectedPendingOutboundIds.length > 0 && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-orange-300 bg-orange-50 px-3.5 py-2.5 text-xs font-bold text-orange-900 dark:border-orange-500/45 dark:bg-orange-950/40 dark:text-orange-200">
+              <Package className="mt-0.5 h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400" />
+              <span>
+                已帶入您勾選的 {selectedPendingOutboundIds.length} 筆待送出物料（共{' '}
+                {cargoSummary.totalQty} 件），請接續選取「目的地（廠商）」、「送出日期」、起迄時段與司機車輛後儲存派車。
+              </span>
+            </div>
+          )}
+
           {/* 彈窗內顯眼錯誤 / 衝突 / 請假警告區塊（位於 Top Layer 內，不會被遮擋） */}
           {(modalError || liveConflict || selectedDriverLeaveEntry) && (
             <div
@@ -1917,16 +1930,32 @@ export function DispatchSchedulePage() {
             <div className="sm:col-span-2">
               <label
                 htmlFor="disp-modal-vendor"
-                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+                className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-400"
               >
-                5. 目的地 (廠商)
+                <span>
+                  5. 目的地 (廠商) <span className="text-rose-500">*</span>
+                </span>
+                {selectedPendingOutboundIds.length > 0 && !vendorId && (
+                  <span className="font-bold text-orange-600 dark:text-orange-400">
+                    請先選取要送達的廠商
+                  </span>
+                )}
               </label>
               <select
                 id="disp-modal-vendor"
+                required
                 value={vendorId}
-                onChange={(e) => setVendorId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                onChange={(e) => {
+                  setModalError(null);
+                  setVendorId(e.target.value);
+                }}
+                className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:bg-slate-950 dark:text-slate-100 ${
+                  selectedPendingOutboundIds.length > 0 && !vendorId
+                    ? 'border-orange-400 ring-2 ring-orange-400/25 dark:border-orange-500'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
               >
+                <option value="">-- 請選擇目的地廠商 --</option>
                 {vendors.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
@@ -2078,12 +2107,12 @@ export function DispatchSchedulePage() {
                     )}
                   </div>
 
-                  {/* 勾選本廠商「待送出物料」快速帶入區 */}
+                  {/* 勾選已登錄的「待送出物料」快速帶入區 */}
                   {vendorAvailablePendingOutbounds.length > 0 && (
                     <div className="space-y-2 rounded-xl border border-orange-300/80 bg-orange-50/70 p-3 dark:border-orange-500/35 dark:bg-orange-950/25">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-orange-900 dark:text-orange-200">
-                          勾選本廠商已登錄的「待送出物料」（點選自動帶入下方清單）
+                          勾選已登錄的「待送出物料」（點選自動帶入下方清單）
                         </span>
                         <span className="font-mono-num rounded bg-orange-200/80 px-1.5 py-0.5 text-[10px] font-bold text-orange-900 dark:bg-orange-500/25 dark:text-orange-200">
                           已選 {selectedPendingOutboundIds.length} 筆

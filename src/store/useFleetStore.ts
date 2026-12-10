@@ -1019,7 +1019,6 @@ export const useFleetStore = create<FleetState>((set, get) => {
       for (const po of linkedPendingOutbounds) {
         await get().savePendingOutbound({
           id: po.id,
-          vendorId: po.vendorId,
           items: po.items,
           materialSummary: po.materialSummary,
           notes: po.notes || '',
