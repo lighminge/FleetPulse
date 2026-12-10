@@ -479,3 +479,197 @@ export async function syncDateAndDispatchesWeather(
     dispatchUpdates,
   };
 }
+
+export interface LocalStartupWeather {
+  locationLabel: string;
+  condition: string;
+  icon: WeatherIconType;
+  tempC?: number;
+  recordedAt: string;
+  source: 'gps' | 'ip' | 'default';
+}
+
+const STARTUP_WEATHER_CACHE_KEY = 'fleetpulse_startup_local_weather_v1';
+
+function findNearestTaiwanCity(lat: number, lon: number): string | null {
+  let nearestCity: string | null = null;
+  let bestDistSq = Infinity;
+  for (const [city, coords] of Object.entries(TAIWAN_CITY_COORDS)) {
+    const dLat = coords.lat - lat;
+    const dLon = coords.lon - lon;
+    const distSq = dLat * dLat + dLon * dLon;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      nearestCity = city;
+    }
+  }
+  // 若距離台灣縣市中心在約 1.5 度以內（台灣本島與離島範圍）即採用中文縣市名稱
+  return bestDistSq <= 2.25 ? nearestCity : null;
+}
+
+function getBrowserCoords(timeoutMs = 4500): Promise<LatLon | null> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: LatLon | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          clearTimeout(timer);
+          finish({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+        },
+        () => {
+          clearTimeout(timer);
+          finish(null);
+        },
+        { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 600000 }
+      );
+    } catch {
+      clearTimeout(timer);
+      finish(null);
+    }
+  });
+}
+
+/** 讀取系統開啟時快取之所在地天氣 */
+export function loadCachedStartupLocalWeather(): LocalStartupWeather | null {
+  try {
+    const raw = sessionStorage.getItem(STARTUP_WEATHER_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalStartupWeather;
+    if (parsed && parsed.condition && parsed.locationLabel) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** 偵測系統開啟時所在地的即時天氣（GPS 優先 → IP 定位備援 → 預設臺北市） */
+export async function fetchStartupLocalWeather(
+  forceRefresh = false
+): Promise<LocalStartupWeather> {
+  if (!forceRefresh) {
+    const cached = loadCachedStartupLocalWeather();
+    if (cached) return cached;
+  }
+
+  let lat = TAIWAN_CITY_COORDS[DEFAULT_CITY].lat;
+  let lon = TAIWAN_CITY_COORDS[DEFAULT_CITY].lon;
+  let locationLabel = DEFAULT_CITY;
+  let source: LocalStartupWeather['source'] = 'default';
+
+  // 1. 優先透過瀏覽器定位取得使用者所在地座標
+  const gpsCoords = await getBrowserCoords(4500);
+  if (gpsCoords) {
+    lat = gpsCoords.lat;
+    lon = gpsCoords.lon;
+    source = 'gps';
+    locationLabel = findNearestTaiwanCity(lat, lon) || '所在地';
+  } else if (typeof fetch !== 'undefined') {
+    // 2. GPS 未授權或不可用時，改以 IP 地理位置備援
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 4000);
+      const ipRes = await fetch('https://get.geojs.io/v1/ip/geo.json', {
+        signal: controller.signal,
+      });
+      clearTimeout(t);
+      if (ipRes.ok) {
+        const ipJson = (await ipRes.json()) as {
+          latitude?: string;
+          longitude?: string;
+          city?: string;
+          region?: string;
+        };
+        const pLat = Number(ipJson.latitude);
+        const pLon = Number(ipJson.longitude);
+        if (Number.isFinite(pLat) && Number.isFinite(pLon)) {
+          lat = pLat;
+          lon = pLon;
+          source = 'ip';
+          locationLabel =
+            findNearestTaiwanCity(lat, lon) ||
+            ipJson.city ||
+            ipJson.region ||
+            DEFAULT_CITY;
+        }
+      }
+    } catch {
+      // 靜默改用預設臺北市
+    }
+  }
+
+  const recordedAt = formatClockString(new Date());
+
+  // 3. 查詢 Open-Meteo 當前即時天氣
+  if (typeof fetch !== 'undefined') {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 5000);
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=weather_code,temperature_2m&timezone=Asia%2FTaipei`;
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(t);
+      if (res.ok) {
+        const json = (await res.json()) as {
+          current?: { weather_code?: number; temperature_2m?: number };
+        };
+        if (json.current && json.current.weather_code !== undefined) {
+          const mapped = mapWmoCodeToWeather(Number(json.current.weather_code));
+          const result: LocalStartupWeather = {
+            locationLabel,
+            condition: mapped.condition,
+            icon: mapped.icon,
+            ...(Number.isFinite(json.current.temperature_2m)
+              ? { tempC: Math.round(Number(json.current.temperature_2m)) }
+              : {}),
+            recordedAt,
+            source,
+          };
+          try {
+            sessionStorage.setItem(
+              STARTUP_WEATHER_CACHE_KEY,
+              JSON.stringify(result)
+            );
+          } catch {
+            // ignore
+          }
+          return result;
+        }
+      }
+    } catch {
+      // 離線備援
+    }
+  }
+
+  // 4. 離線時使用當小時推算天氣備援
+  const nowDt = new Date();
+  const todayStr = `${nowDt.getFullYear()}-${String(nowDt.getMonth() + 1).padStart(2, '0')}-${String(nowDt.getDate()).padStart(2, '0')}`;
+  const est = buildEstimatedHourlyWeather(
+    todayStr,
+    locationLabel,
+    '',
+    recordedAt
+  );
+  const hourEntry = est[formatHourKey(nowDt.getHours())];
+  const fallback: LocalStartupWeather = {
+    locationLabel,
+    condition: hourEntry?.condition || '晴',
+    icon: hourEntry?.icon || 'sunny',
+    tempC: hourEntry?.tempC,
+    recordedAt,
+    source,
+  };
+  try {
+    sessionStorage.setItem(STARTUP_WEATHER_CACHE_KEY, JSON.stringify(fallback));
+  } catch {
+    // ignore
+  }
+  return fallback;
+}

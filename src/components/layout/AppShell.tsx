@@ -35,8 +35,14 @@ import {
   isViewOnlyPermission,
   resolveSessionPermissions,
 } from '../../lib/permissions';
+import {
+  fetchStartupLocalWeather,
+  loadCachedStartupLocalWeather,
+  type LocalStartupWeather,
+} from '../../lib/weatherService';
 import type { AppModuleKey } from '../../types/fleet';
 import { ThemeToggle } from '../ui/ThemeToggle';
+import { WeatherIcon } from '../ui/WeatherBadge';
 
 interface NavItem {
   moduleKey: AppModuleKey;
@@ -200,6 +206,10 @@ const NAV_ITEMS: NavItem[] = [
 export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  const [localWeather, setLocalWeather] = useState<LocalStartupWeather | null>(
+    () => loadCachedStartupLocalWeather()
+  );
+  const [refreshingLocalWeather, setRefreshingLocalWeather] = useState(false);
   const connectionStatus = useFleetStore((s) => s.connectionStatus);
   const vehicles = useFleetStore((s) => s.vehicles);
   const drivers = useFleetStore((s) => s.drivers);
@@ -251,6 +261,31 @@ export function AppShell({ children }: { children: ReactNode }) {
     }, 1000);
     return () => clearInterval(id);
   }, []);
+
+  // 系統開啟／登入進入主畫面時，自動偵測並顯示所在地天氣狀況
+  useEffect(() => {
+    let cancelled = false;
+    void fetchStartupLocalWeather(false).then((data) => {
+      if (!cancelled) setLocalWeather(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleRefreshLocalWeather = async () => {
+    if (refreshingLocalWeather) return;
+    setRefreshingLocalWeather(true);
+    try {
+      const next = await fetchStartupLocalWeather(true);
+      setLocalWeather(next);
+      toast.success(
+        `已更新所在地（${next.locationLabel}）天氣：${next.condition}${next.tempC !== undefined ? ` ${next.tempC}°C` : ''}`
+      );
+    } finally {
+      setRefreshingLocalWeather(false);
+    }
+  };
 
   const clock = formatClockParts(now);
 
@@ -519,6 +554,44 @@ export function AppShell({ children }: { children: ReactNode }) {
 
             <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
               <div className="lg:hidden">{renderSyncBadge(true)}</div>
+
+              {/* 系統開啟時所在地天氣狀況（置於頂部日期與時間左側） */}
+              <button
+                type="button"
+                onClick={() => void handleRefreshLocalWeather()}
+                disabled={refreshingLocalWeather}
+                aria-label="所在地即時天氣狀況（點擊重新整理）"
+                title={
+                  localWeather
+                    ? `所在地天氣：${localWeather.locationLabel} · ${localWeather.condition}${localWeather.tempC !== undefined ? ` ${localWeather.tempC}°C` : ''}（記錄時間 ${localWeather.recordedAt}，點擊可更新）`
+                    : '正在取得系統開啟時所在地天氣...'
+                }
+                className="occ-readout inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:border-cyan-400/70 disabled:opacity-70 dark:text-slate-200 cursor-pointer"
+              >
+                {localWeather ? (
+                  <>
+                    <WeatherIcon
+                      type={localWeather.icon}
+                      className="h-4 w-4 shrink-0"
+                    />
+                    <span className="max-w-[72px] truncate text-slate-600 dark:text-sky-300">
+                      {localWeather.locationLabel}
+                    </span>
+                    <span className="text-slate-900 dark:text-white">
+                      {localWeather.condition}
+                    </span>
+                    {localWeather.tempC !== undefined && (
+                      <span className="font-mono-num text-amber-600 dark:text-amber-300">
+                        {localWeather.tempC}°C
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    天氣定位中...
+                  </span>
+                )}
+              </button>
 
               {/* OCC Master Digital Clock */}
               <div

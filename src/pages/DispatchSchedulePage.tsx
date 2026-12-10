@@ -415,6 +415,36 @@ export function DispatchSchedulePage() {
     setEditingId(null);
   };
 
+  const findFirstFreeSlotForDriver = (
+    targetDriverId: string,
+    targetDateStr: string,
+    excludeDispatchId: string | null = null
+  ): { start: string; end: string } => {
+    if (!targetDriverId || !targetDateStr) return { start: '09', end: '10' };
+    const booked = dispatches
+      .filter(
+        (d) =>
+          d.date === targetDateStr &&
+          d.driverId === targetDriverId &&
+          (!excludeDispatchId || d.id !== excludeDispatchId)
+      )
+      .map((d) => {
+        const sh = parseInt((d.startTime || '00:00').split(':')[0], 10);
+        let eh = parseInt((d.endTime || '01:00').split(':')[0], 10);
+        if (eh <= sh) eh += 24;
+        return { sh, eh };
+      });
+    const preferredHours = ['09', '10', '11', '13', '14', '15', '16', '08', '12', ...HOUR_OPTIONS];
+    for (const hStr of preferredHours) {
+      const h = parseInt(hStr, 10);
+      const conflict = booked.some((b) => h >= b.sh && h < b.eh);
+      if (!conflict) {
+        return { start: hStr, end: getNextHourString(hStr) };
+      }
+    }
+    return { start: '09', end: '10' };
+  };
+
   const openCreateModalForDate = (targetDateStr: string) => {
     setEditingId(null);
     setModalError(null);
@@ -422,14 +452,16 @@ export function DispatchSchedulePage() {
     const firstAvailableDriver = drivers.find(
       (d) => getDriverLeavesOnDate(d, targetDateStr).length === 0
     );
-    setDriverId(firstAvailableDriver?.id || '');
+    const initDriverId = firstAvailableDriver?.id || '';
+    setDriverId(initDriverId);
     const firstAvailableVehicle = vehicles.find((v) =>
       isVehicleDispatchable(v)
     );
     setVehicleId(firstAvailableVehicle?.id || '');
     setVendorId(vendors[0]?.id || '');
-    setStartHour('09');
-    setEndHour('10');
+    const freeSlot = findFirstFreeSlotForDriver(initDriverId, targetDateStr, null);
+    setStartHour(freeSlot.start);
+    setEndHour(freeSlot.end);
     setCargoDirectionTab('outbound');
     setSelectedPendingOutboundIds([]);
     setCargoItems([]);
@@ -465,14 +497,16 @@ export function DispatchSchedulePage() {
     const firstAvailableDriver = drivers.find(
       (d) => getDriverLeavesOnDate(d, defaultDate).length === 0
     );
-    setDriverId(firstAvailableDriver?.id || '');
+    const initDriverId = firstAvailableDriver?.id || '';
+    setDriverId(initDriverId);
     const firstAvailableVehicle = vehicles.find((v) =>
       isVehicleDispatchable(v)
     );
     setVehicleId(firstAvailableVehicle?.id || '');
     setVendorId(prefilledVendorId);
-    setStartHour('09');
-    setEndHour('10');
+    const freeSlot = findFirstFreeSlotForDriver(initDriverId, defaultDate, null);
+    setStartHour(freeSlot.start);
+    setEndHour(freeSlot.end);
     setCargoDirectionTab('outbound');
     setSelectedPendingOutboundIds(records.map((r) => r.id));
     setCargoItems(
@@ -806,6 +840,141 @@ export function DispatchSchedulePage() {
     });
   }, [modalOpen, dispatches, date, vehicleId, startHour, endHour, editingId]);
 
+  // 同司機於同一天已排定的時段清單（用於時間下拉選單直接顯示並鎖定，並防止同司機時段重疊）
+  const selectedDriverBookedSlots = useMemo(() => {
+    if (!date || !driverId) return [];
+    return dispatches
+      .filter(
+        (d) =>
+          d.date === date &&
+          d.driverId === driverId &&
+          (!editingId || d.id !== editingId)
+      )
+      .map((d) => {
+        const sh = parseInt((d.startTime || '00:00').split(':')[0], 10);
+        let eh = parseInt((d.endTime || '01:00').split(':')[0], 10);
+        if (eh <= sh) eh += 24;
+        const vendorName =
+          vendors.find((v) => v.id === d.vendorId)?.name || '未知廠商';
+        const vehiclePlate =
+          vehicles.find((v) => v.id === d.vehicleId)?.plate || '未知車輛';
+        return {
+          id: d.id,
+          sh,
+          eh,
+          startTime: d.startTime,
+          endTime: d.endTime,
+          vendorName,
+          vehiclePlate,
+        };
+      })
+      .sort((a, b) => a.sh - b.sh);
+  }, [dispatches, date, driverId, editingId, vendors, vehicles]);
+
+  const driverBookedHourMap = useMemo(() => {
+    const map = new Map<
+      number,
+      (typeof selectedDriverBookedSlots)[number]
+    >();
+    for (const slot of selectedDriverBookedSlots) {
+      for (let h = slot.sh; h < Math.min(24, slot.eh); h++) {
+        if (!map.has(h)) map.set(h, slot);
+      }
+    }
+    return map;
+  }, [selectedDriverBookedSlots]);
+
+  const getDriverEndHourConflict = (endHourStr: string) => {
+    const shNum = parseInt(startHour, 10);
+    let ehNum = parseInt(endHourStr, 10);
+    if (Number.isNaN(shNum) || Number.isNaN(ehNum)) return null;
+    if (ehNum <= shNum) ehNum += 24;
+    return (
+      selectedDriverBookedSlots.find(
+        (slot) => Math.max(shNum, slot.sh) < Math.min(ehNum, slot.eh)
+      ) ?? null
+    );
+  };
+
+  const selectedDriverTimeConflict = useMemo(() => {
+    if (!modalOpen || !date || !driverId) return null;
+    const shNum = parseInt(startHour, 10);
+    let ehNum = parseInt(endHour, 10);
+    if (Number.isNaN(shNum) || Number.isNaN(ehNum)) return null;
+    if (ehNum <= shNum) ehNum += 24;
+    return (
+      selectedDriverBookedSlots.find(
+        (slot) => Math.max(shNum, slot.sh) < Math.min(ehNum, slot.eh)
+      ) ?? null
+    );
+  }, [modalOpen, date, driverId, startHour, endHour, selectedDriverBookedSlots]);
+
+  // 計算在目前所選 (日期 + 起迄時段) 內，每一輛車的已排程衝突紀錄（直接顯示於「派車車輛」欄位）
+  const vehicleSlotConflictMap = useMemo(() => {
+    const map = new Map<
+      string,
+      Array<{
+        id: string;
+        startTime: string;
+        endTime: string;
+        driverName: string;
+        vendorName: string;
+      }>
+    >();
+    if (!date) return map;
+    const shNum = parseInt(startHour, 10);
+    let ehNum = parseInt(endHour, 10);
+    if (Number.isNaN(shNum) || Number.isNaN(ehNum)) return map;
+    if (ehNum <= shNum) ehNum += 24;
+
+    for (const d of dispatches) {
+      if (d.date !== date) continue;
+      if (editingId && d.id === editingId) continue;
+      const dSh = parseInt((d.startTime || '00:00').split(':')[0], 10);
+      let dEh = parseInt((d.endTime || '01:00').split(':')[0], 10);
+      if (dEh <= dSh) dEh += 24;
+      if (Math.max(shNum, dSh) < Math.min(ehNum, dEh)) {
+        const list = map.get(d.vehicleId) ?? [];
+        list.push({
+          id: d.id,
+          startTime: d.startTime,
+          endTime: d.endTime,
+          driverName:
+            drivers.find((x) => x.id === d.driverId)?.name || '未知司機',
+          vendorName:
+            vendors.find((x) => x.id === d.vendorId)?.name || '未知廠商',
+        });
+        map.set(d.vehicleId, list);
+      }
+    }
+    return map;
+  }, [dispatches, date, startHour, endHour, editingId, drivers, vendors]);
+
+  const busyVehiclesInCurrentSlot = useMemo(() => {
+    const list: Array<{
+      plate: string;
+      vehicleId: string;
+      conflicts: Array<{
+        id: string;
+        startTime: string;
+        endTime: string;
+        driverName: string;
+        vendorName: string;
+      }>;
+    }> = [];
+    for (const v of vehicles) {
+      const conflicts = vehicleSlotConflictMap.get(v.id);
+      if (conflicts && conflicts.length > 0) {
+        list.push({ plate: v.plate, vehicleId: v.id, conflicts });
+      }
+    }
+    return list;
+  }, [vehicles, vehicleSlotConflictMap]);
+
+  const selectedVehicleConflicts = vehicleId
+    ? vehicleSlotConflictMap.get(vehicleId) ?? []
+    : [];
+
   const onLeaveDriversForDate = useMemo(() => {
     if (!date) return [] as Array<{ driver: Driver; leaves: DriverLeave[] }>;
     const list: Array<{ driver: Driver; leaves: DriverLeave[] }> = [];
@@ -862,6 +1031,15 @@ export function DispatchSchedulePage() {
     if (selectedVeh && selectedVeh.isScrapped === '是') {
       setModalError(
         `警告：車輛「${selectedVeh.plate}」已報廢，不可派車！請更換其他車輛。`
+      );
+      return;
+    }
+
+    if (selectedDriverTimeConflict) {
+      const drvName =
+        drivers.find((d) => d.id === driverId)?.name || '所選司機';
+      setModalError(
+        `警告：司機「${drvName}」於 ${date} 的 ${selectedDriverTimeConflict.startTime}-${selectedDriverTimeConflict.endTime} 已有派車（${selectedDriverTimeConflict.vendorName}），該時段已鎖定不可重複指派！`
       );
       return;
     }
@@ -1694,7 +1872,10 @@ export function DispatchSchedulePage() {
           )}
 
           {/* 彈窗內顯眼錯誤 / 衝突 / 請假警告區塊（位於 Top Layer 內，不會被遮擋） */}
-          {(modalError || liveConflict || selectedDriverLeaveEntry) && (
+          {(modalError ||
+            liveConflict ||
+            selectedDriverLeaveEntry ||
+            selectedDriverTimeConflict) && (
             <div
               role="alert"
               className="flex items-start gap-2.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-3 text-sm font-semibold text-rose-800 shadow-xs dark:border-rose-500/50 dark:bg-rose-950/60 dark:text-rose-200"
@@ -1709,7 +1890,9 @@ export function DispatchSchedulePage() {
                     ? `警告：司機「${selectedDriverLeaveEntry.driver.name}」於 ${date} 請假（${formatLeaveSummary(
                         selectedDriverLeaveEntry.leaves
                       )}），不可指派派車！請改選其他司機。`
-                    : '警告：該車輛在此時段已被預訂！請調整時間或更換車輛。')}
+                    : selectedDriverTimeConflict
+                      ? `警告：該司機於 ${date} 的 ${selectedDriverTimeConflict.startTime}-${selectedDriverTimeConflict.endTime} 已有排程（${selectedDriverTimeConflict.vendorName}），已鎖定不可重疊選取！`
+                      : '警告：該車輛在此時段已被預訂！請調整時間或更換車輛。')}
               </span>
             </div>
           )}
@@ -1802,6 +1985,37 @@ export function DispatchSchedulePage() {
           )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* 0. 送出／派車日期（方便於勾選待送出物料後直接指定日期） */}
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="disp-modal-date"
+                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+              >
+                0. 派車／送出日期 <span className="text-rose-500">*</span>
+              </label>
+              <input
+                id="disp-modal-date"
+                type="date"
+                required
+                value={date}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setModalError(null);
+                  setDate(nextDate);
+                  if (!editingId && driverId && nextDate) {
+                    const freeSlot = findFirstFreeSlotForDriver(
+                      driverId,
+                      nextDate,
+                      null
+                    );
+                    setStartHour(freeSlot.start);
+                    setEndHour(freeSlot.end);
+                  }
+                }}
+                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </div>
+
             <div>
               <label
                 htmlFor="disp-modal-driver"
@@ -1814,8 +2028,36 @@ export function DispatchSchedulePage() {
                 autoFocus
                 value={driverId}
                 onChange={(e) => {
+                  const nextDrvId = e.target.value;
                   setModalError(null);
-                  setDriverId(e.target.value);
+                  setDriverId(nextDrvId);
+                  if (!editingId && nextDrvId && date) {
+                    const sh = parseInt(startHour, 10);
+                    const hasCollision = dispatches.some((d) => {
+                      if (d.date !== date || d.driverId !== nextDrvId) {
+                        return false;
+                      }
+                      const dSh = parseInt(
+                        (d.startTime || '00:00').split(':')[0],
+                        10
+                      );
+                      let dEh = parseInt(
+                        (d.endTime || '01:00').split(':')[0],
+                        10
+                      );
+                      if (dEh <= dSh) dEh += 24;
+                      return sh >= dSh && sh < dEh;
+                    });
+                    if (hasCollision) {
+                      const freeSlot = findFirstFreeSlotForDriver(
+                        nextDrvId,
+                        date,
+                        null
+                      );
+                      setStartHour(freeSlot.start);
+                      setEndHour(freeSlot.end);
+                    }
+                  }
                 }}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
@@ -1843,9 +2085,14 @@ export function DispatchSchedulePage() {
             <div>
               <label
                 htmlFor="disp-modal-vehicle"
-                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+                className="mb-1.5 flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 dark:text-slate-400"
               >
-                2. 派車車輛
+                <span>2. 派車車輛</span>
+                {selectedVehicleConflicts.length > 0 && (
+                  <span className="font-bold text-rose-600 dark:text-rose-400">
+                    此時段已被預訂
+                  </span>
+                )}
               </label>
               <select
                 id="disp-modal-vehicle"
@@ -1854,7 +2101,11 @@ export function DispatchSchedulePage() {
                   setModalError(null);
                   setVehicleId(e.target.value);
                 }}
-                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className={`font-mono-num w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:bg-slate-950 dark:text-slate-100 ${
+                  selectedVehicleConflicts.length > 0
+                    ? 'border-rose-400 ring-2 ring-rose-400/25 dark:border-rose-500'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
               >
                 {!vehicleId && (
                   <option value="" disabled>
@@ -1865,6 +2116,16 @@ export function DispatchSchedulePage() {
                   const inMain = isVehicleInMaintenance(v);
                   const isScrapped = v.isScrapped === '是';
                   const disabled = inMain || isScrapped;
+                  const slotConflicts = vehicleSlotConflictMap.get(v.id) ?? [];
+                  const conflictTag =
+                    slotConflicts.length > 0
+                      ? ` 【此時段已排 ${slotConflicts
+                          .map(
+                            (c) =>
+                              `${c.startTime}-${c.endTime} ${c.driverName}`
+                          )
+                          .join('、')}】`
+                      : '';
                   return (
                     <option key={v.id} value={v.id} disabled={disabled}>
                       {v.plate} ({v.brand})
@@ -1872,31 +2133,81 @@ export function DispatchSchedulePage() {
                         ? '（維修中・留廠檢修 · 不可派車）'
                         : isScrapped
                           ? '（已報廢 · 不可派車）'
-                          : ''}
+                          : conflictTag}
                     </option>
                   );
                 })}
               </select>
+
+              {/* 於「派車車輛」欄位內直接顯示目前所選時段已被排程的車輛 */}
+              {busyVehiclesInCurrentSlot.length > 0 && (
+                <div className="mt-1.5 space-y-1 rounded-lg border border-amber-300/80 bg-amber-50/80 px-2.5 py-1.5 text-[11px] dark:border-amber-500/40 dark:bg-amber-950/35">
+                  <div className="font-bold text-amber-900 dark:text-amber-200">
+                    {startHour}:00-{endHour}:00 已派車輛（{busyVehiclesInCurrentSlot.length} 輛）：
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {busyVehiclesInCurrentSlot.map((bv) => {
+                      const isCurrentSelected = bv.vehicleId === vehicleId;
+                      return (
+                        <span
+                          key={bv.vehicleId}
+                          className={`font-mono-num inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            isCurrentSelected
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-amber-200/80 text-amber-950 dark:bg-amber-500/25 dark:text-amber-200'
+                          }`}
+                        >
+                          <span>{bv.plate}</span>
+                          <span className="font-sans opacity-90">
+                            (
+                            {bv.conflicts
+                              .map(
+                                (c) =>
+                                  `${c.startTime}-${c.endTime} ${c.driverName}`
+                              )
+                              .join('、')}
+                            )
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>
               <label
                 htmlFor="disp-modal-start"
-                className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-400"
+                className="mb-1.5 flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 dark:text-slate-400"
               >
-                3. 開始時間 (時)
+                <span>3. 開始時間 (時)</span>
+                {selectedDriverBookedSlots.length > 0 && (
+                  <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                    司機已排時段已鎖定
+                  </span>
+                )}
               </label>
               <select
                 id="disp-modal-start"
                 value={startHour}
                 onChange={(e) => handleStartHourChange(e.target.value)}
-                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-center text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className={`font-mono-num w-full rounded-xl border bg-white px-3 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:bg-slate-950 dark:text-slate-100 ${
+                  selectedDriverTimeConflict
+                    ? 'border-rose-400 ring-2 ring-rose-400/25 dark:border-rose-500'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
               >
-                {HOUR_OPTIONS.map((h) => (
-                  <option key={h} value={h}>
-                    {h}:00
-                  </option>
-                ))}
+                {HOUR_OPTIONS.map((h) => {
+                  const booked = driverBookedHourMap.get(parseInt(h, 10));
+                  return (
+                    <option key={h} value={h} disabled={Boolean(booked)}>
+                      {booked
+                        ? `${h}:00（已排 ${booked.startTime}-${booked.endTime} · ${booked.vendorName}｜已鎖定）`
+                        : `${h}:00`}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -1917,15 +2228,52 @@ export function DispatchSchedulePage() {
                   setModalError(null);
                   setEndHour(e.target.value);
                 }}
-                className="font-mono-num w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-center text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className={`font-mono-num w-full rounded-xl border bg-white px-3 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:bg-slate-950 dark:text-slate-100 ${
+                  selectedDriverTimeConflict
+                    ? 'border-rose-400 ring-2 ring-rose-400/25 dark:border-rose-500'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
               >
-                {HOUR_OPTIONS.map((h) => (
-                  <option key={h} value={h}>
-                    {h}:00
-                  </option>
-                ))}
+                {HOUR_OPTIONS.map((h) => {
+                  const overlap = getDriverEndHourConflict(h);
+                  return (
+                    <option key={h} value={h} disabled={Boolean(overlap)}>
+                      {overlap
+                        ? `${h}:00（與司機 ${overlap.startTime}-${overlap.endTime} 重疊｜已鎖定）`
+                        : `${h}:00`}
+                    </option>
+                  );
+                })}
               </select>
             </div>
+
+            {/* 同司機當日已排時段鎖定摘要 */}
+            {selectedDriverBookedSlots.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-300/80 bg-amber-50/75 px-3 py-2 text-xs sm:col-span-2 dark:border-amber-500/40 dark:bg-amber-950/30">
+                <Lock
+                  className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                  aria-hidden="true"
+                />
+                <span className="font-bold text-amber-900 dark:text-amber-200">
+                  司機「
+                  {drivers.find((d) => d.id === driverId)?.name || '所選司機'}
+                  」於 {date} 已排時段（已鎖定選取）：
+                </span>
+                {selectedDriverBookedSlots.map((slot) => (
+                  <span
+                    key={slot.id}
+                    className="font-mono-num inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:border-amber-500/40 dark:bg-slate-900 dark:text-amber-200"
+                  >
+                    <span>
+                      {slot.startTime}-{slot.endTime}
+                    </span>
+                    <span className="font-sans font-semibold text-slate-600 dark:text-slate-300">
+                      {slot.vendorName} ({slot.vehiclePlate})
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
 
             <div className="sm:col-span-2">
               <label

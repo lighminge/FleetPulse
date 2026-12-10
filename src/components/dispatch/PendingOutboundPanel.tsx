@@ -4,6 +4,8 @@ import {
   CalendarClock,
   CheckCircle2,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   Package,
   Plus,
@@ -32,6 +34,8 @@ import type {
   PendingOutbound,
 } from '../../types/fleet';
 
+const PAGE_SIZE_OPTIONS = [6, 12, 18, 24, 30, 60];
+
 interface PendingOutboundPanelProps {
   checkedIds: string[];
   onChangeCheckedIds: (nextIds: string[]) => void;
@@ -55,6 +59,8 @@ export function PendingOutboundPanel({
     'pending'
   );
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(6);
   const [deleteTarget, setDeleteTarget] = useState<PendingOutbound | null>(
     null
   );
@@ -152,6 +158,47 @@ export function PendingOutboundPanel({
       (r) => r.status === 'pending' && idSet.has(r.id)
     );
   }, [pendingOutbounds, checkedIds]);
+
+  // 當前查詢／分頁篩選下可勾選之待派送項目（供「全選」按鈕使用）
+  const visiblePendingIds = useMemo(
+    () =>
+      visibleRecords
+        .filter((r) => r.status === 'pending')
+        .map((r) => r.id),
+    [visibleRecords]
+  );
+
+  // 分頁切片（6 的倍數）
+  const totalPages = Math.max(1, Math.ceil(visibleRecords.length / pageSize));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const pagedRecords = useMemo(
+    () =>
+      visibleRecords.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [visibleRecords, safePage, pageSize]
+  );
+
+  const handleSelectAllVisiblePending = () => {
+    if (visiblePendingIds.length === 0) return;
+    const merged = Array.from(new Set([...checkedIds, ...visiblePendingIds]));
+    onChangeCheckedIds(merged);
+  };
+
+  const handleClearAllChecked = () => {
+    onChangeCheckedIds([]);
+  };
+
+  // 當勾選多筆後，點選任一待派卡片的「派車」即自動帶入所有已勾選物料
+  const handleDispatchFromCard = (rec: PendingOutbound) => {
+    if (validCheckedRecords.length > 0) {
+      const includesSelf = validCheckedRecords.some((r) => r.id === rec.id);
+      const targets = includesSelf
+        ? validCheckedRecords
+        : [...validCheckedRecords, rec];
+      onDispatchSelected(targets);
+      return;
+    }
+    onDispatchSelected([rec]);
+  };
 
   const filteredMaterialsForModal = useMemo(() => {
     const q = matKeyword.trim().toLowerCase();
@@ -373,66 +420,164 @@ export function PendingOutboundPanel({
           </div>
         </div>
 
-        {/* 篩選與搜尋列 */}
-        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200/80 pt-3 dark:border-slate-800">
-          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-950">
-            {(
-              [
-                { key: 'pending', label: `待派送 (${counts.pending})` },
-                { key: 'dispatched', label: `已派車 (${counts.dispatched})` },
-                { key: 'all', label: `全部 (${counts.total})` },
-              ] as const
-            ).map((tab) => (
+        {/* 篩選、置中查詢欄、全選／全取消與 6 的倍數分頁控制列 */}
+        <div className="mt-3.5 space-y-2.5 border-t border-slate-200/80 pt-3 dark:border-slate-800">
+          <div className="grid grid-cols-1 items-center gap-2.5 lg:grid-cols-3">
+            {/* 左：狀態切換 */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs font-bold dark:border-slate-700 dark:bg-slate-950">
+                {(
+                  [
+                    { key: 'pending', label: `待派送 (${counts.pending})` },
+                    { key: 'dispatched', label: `已派車 (${counts.dispatched})` },
+                    { key: 'all', label: `全部 (${counts.total})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => {
+                      setStatusTab(tab.key);
+                      setCurrentPage(1);
+                    }}
+                    className={`rounded-lg px-3 py-1 transition cursor-pointer ${
+                      statusTab === tab.key
+                        ? 'bg-orange-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white/80 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 中：置中顯示查詢欄位 */}
+            <div className="flex justify-center">
+              <div className="relative w-full max-w-md">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={searchKeyword}
+                  onChange={(e) => {
+                    setSearchKeyword(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="搜尋待送出物料名稱、容器或廠商..."
+                  className="w-full rounded-xl border border-slate-300 bg-white py-1.5 pr-8 pl-8 text-center text-xs text-slate-900 outline-none focus:border-orange-500 focus:text-left focus:ring-2 focus:ring-orange-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                />
+                {searchKeyword && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchKeyword('');
+                      setCurrentPage(1);
+                    }}
+                    aria-label="清除搜尋"
+                    className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 右：全選與全取消按鈕 */}
+            <div className="flex flex-wrap items-center justify-start gap-1.5 lg:justify-end">
               <button
-                key={tab.key}
                 type="button"
-                onClick={() => setStatusTab(tab.key)}
-                className={`rounded-lg px-3 py-1 transition cursor-pointer ${
-                  statusTab === tab.key
-                    ? 'bg-orange-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:bg-white/80 dark:text-slate-300 dark:hover:bg-slate-800'
-                }`}
+                disabled={visiblePendingIds.length === 0}
+                onClick={handleSelectAllVisiblePending}
+                className="inline-flex items-center gap-1 rounded-lg border border-orange-300 bg-orange-50 px-2.5 py-1.5 text-xs font-bold text-orange-800 transition hover:bg-orange-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-45 dark:border-orange-500/40 dark:bg-orange-500/15 dark:text-orange-300 dark:hover:bg-orange-600 dark:hover:text-white cursor-pointer"
               >
-                {tab.label}
+                <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                全選
               </button>
-            ))}
+              <button
+                type="button"
+                disabled={validCheckedRecords.length === 0}
+                onClick={handleClearAllChecked}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                全取消
+              </button>
+            </div>
           </div>
 
-          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={searchKeyword}
-              onChange={(e) => setSearchKeyword(e.target.value)}
-              placeholder="搜尋待送出物料名稱、容器或廠商..."
-              className="w-full rounded-xl border border-slate-300 bg-white py-1.5 pr-8 pl-8 text-xs text-slate-900 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            />
-            {searchKeyword && (
+          {/* 6 的倍數分頁控制列 */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-500 dark:text-slate-400">
+              共{' '}
+              <strong className="font-mono-num text-orange-700 dark:text-orange-300">
+                {visibleRecords.length}
+              </strong>{' '}
+              筆（點選待派車物料區塊任一處即可勾選／取消勾選
+              {validCheckedRecords.length > 0
+                ? ` · 目前已勾選 ${validCheckedRecords.length} 筆`
+                : ''}
+              ）
+            </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                <span>每頁顯示</span>
+                <select
+                  aria-label="待送出物料每頁筆數"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setCurrentPage(1);
+                  }}
+                  className="font-mono-num rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white cursor-pointer"
+                >
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <option key={size} value={size}>
+                      {size} 筆
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 type="button"
-                onClick={() => setSearchKeyword('')}
-                aria-label="清除搜尋"
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                aria-label="上一頁"
+                className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
+                <ChevronLeft className="h-4 w-4" />
               </button>
-            )}
+              <span className="font-mono-num min-w-[48px] text-center font-bold text-slate-700 dark:text-slate-200">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() =>
+                  setCurrentPage((p) => Math.min(totalPages, p + 1))
+                }
+                aria-label="下一頁"
+                className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* 待送出物料卡片列表 */}
-        {visibleRecords.length === 0 ? (
+        {/* 待送出物料卡片列表（整卡可點擊自動勾選／取消勾選） */}
+        {pagedRecords.length === 0 ? (
           <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-6 text-center text-xs font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
             {statusTab === 'pending'
               ? '目前尚無待派送物料，可點擊右上方「登錄待送出物料」選取物料，待派車時再勾選並指定廠商與送出日期。'
               : '找不到符合條件的待送出物料紀錄'}
           </div>
         ) : (
-          <div className="mt-3 grid max-h-64 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:grid-cols-3 custom-scrollbar">
-            {visibleRecords.map((rec) => {
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {pagedRecords.map((rec) => {
               const ven = rec.vendorId ? vendorMap.get(rec.vendorId) : undefined;
               const region = getVendorRegionLabel(ven);
               const isPending = rec.status === 'pending';
@@ -445,22 +590,32 @@ export function PendingOutboundPanel({
               return (
                 <div
                   key={rec.id}
-                  className={`flex flex-col justify-between gap-2 rounded-xl border p-3 transition ${
+                  role={isPending ? 'checkbox' : undefined}
+                  aria-checked={isPending ? isChecked : undefined}
+                  tabIndex={isPending ? 0 : undefined}
+                  onClick={isPending ? () => toggleCheck(rec.id) : undefined}
+                  onKeyDown={
+                    isPending
+                      ? (e) => {
+                          if (e.key === ' ' || e.key === 'Enter') {
+                            e.preventDefault();
+                            toggleCheck(rec.id);
+                          }
+                        }
+                      : undefined
+                  }
+                  className={`flex flex-col justify-between gap-2 rounded-xl border p-3 transition select-none ${
                     isChecked
-                      ? 'border-orange-500 bg-orange-50/90 ring-2 ring-orange-400/35 dark:border-orange-400 dark:bg-orange-950/35'
+                      ? 'border-orange-500 bg-orange-50/90 ring-2 ring-orange-400/35 dark:border-orange-400 dark:bg-orange-950/35 cursor-pointer'
                       : isPending
-                        ? 'border-slate-200 bg-white hover:border-orange-300 dark:border-slate-800 dark:bg-slate-900/75'
+                        ? 'border-slate-200 bg-white hover:border-orange-300 hover:bg-orange-50/25 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-orange-500/40 cursor-pointer'
                         : 'border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-500/30 dark:bg-emerald-950/15'
                   }`}
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
                       {isPending ? (
-                        <button
-                          type="button"
-                          onClick={() => toggleCheck(rec.id)}
-                          className="flex min-w-0 flex-1 items-start gap-2 text-left cursor-pointer"
-                        >
+                        <div className="flex min-w-0 flex-1 items-start gap-2 text-left">
                           {isChecked ? (
                             <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400" />
                           ) : (
@@ -482,11 +637,13 @@ export function PendingOutboundPanel({
                               </div>
                             ) : (
                               <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                                勾選派車時再選擇廠商與送出日期
+                                {isChecked
+                                  ? '已勾選・點擊「派車」帶入全部勾選物料'
+                                  : '點擊區塊任意處即可勾選'}
                               </div>
                             )}
                           </div>
-                        </button>
+                        </div>
                       ) : (
                         <div className="flex min-w-0 flex-1 items-start gap-2">
                           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -540,26 +697,42 @@ export function PendingOutboundPanel({
                     )}
                   </div>
 
-                  {/* 底部操作列 */}
+                  {/* 底部操作列（阻止冒泡避免觸發整卡勾選切換） */}
                   <div className="flex items-center justify-between gap-1.5 border-t border-slate-200/70 pt-2 dark:border-slate-800">
                     <span className="font-mono-num text-[10px] text-slate-400">
                       {rec.createdAt}
                     </span>
-                    <div className="flex items-center gap-1">
+                    <div
+                      className="flex items-center gap-1"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       {isPending && (
                         <button
                           type="button"
-                          onClick={() => onDispatchSelected([rec])}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDispatchFromCard(rec);
+                          }}
+                          title={
+                            validCheckedRecords.length > 1
+                              ? `自動帶入已勾選的 ${validCheckedRecords.length} 筆待送出物料安排派車`
+                              : '以此物料安排派車'
+                          }
                           className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-bold text-white transition hover:bg-blue-700 cursor-pointer"
                         >
                           <CalendarClock className="h-3 w-3" />
-                          派車
+                          {validCheckedRecords.length > 1 && isChecked
+                            ? `派車 (${validCheckedRecords.length}筆)`
+                            : '派車'}
                         </button>
                       )}
                       {isPending && (
                         <button
                           type="button"
-                          onClick={() => openEditModal(rec)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditModal(rec);
+                          }}
                           aria-label="修改待送出物料"
                           className="rounded-lg border border-slate-200 bg-white p-1 text-slate-600 transition hover:border-orange-400 hover:text-orange-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
                         >
@@ -568,7 +741,10 @@ export function PendingOutboundPanel({
                       )}
                       <button
                         type="button"
-                        onClick={() => setDeleteTarget(rec)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteTarget(rec);
+                        }}
                         aria-label="刪除待送出物料"
                         className="rounded-lg border border-rose-200 bg-rose-50 p-1 text-rose-600 transition hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 cursor-pointer"
                       >

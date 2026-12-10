@@ -213,7 +213,7 @@ export function LoginPage() {
                       setErrorMsg(null);
                       setUsername(e.target.value);
                     }}
-                    placeholder="請輸入系統帳號（例如：admin）"
+                    placeholder="請輸入系統帳號"
                     className="w-full rounded-xl border border-slate-300 bg-white py-3 pr-4 pl-10 text-sm font-semibold text-slate-900 outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                 </div>
