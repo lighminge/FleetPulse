@@ -27,12 +27,14 @@ import {
   SYSTEM_ADMIN_USERNAME,
 } from '../lib/permissions';
 import { formatClockString } from '../lib/dateUtils';
+import { syncDateAndDispatchesWeather } from '../lib/weatherService';
 import {
   DEFAULT_CONTAINER_TYPES,
   type AccountPermissions,
   type AppModuleKey,
   type AuthSession,
   type ConnectionStatus,
+  type DailyWeatherRecord,
   type Dispatch,
   type Driver,
   type DriverLeave,
@@ -41,6 +43,7 @@ import {
   type MaintenancePreset,
   type Material,
   type OutsourcedReturn,
+  type PendingOutbound,
   type SystemAccount,
   type Vehicle,
   type Vendor,
@@ -239,6 +242,8 @@ interface CachedPayload {
   materials?: Material[];
   containerTypes?: string[];
   systemAccounts?: SystemAccount[];
+  pendingOutbounds?: PendingOutbound[];
+  dailyWeatherRecords?: Record<string, DailyWeatherRecord>;
 }
 
 function loadLocalCache(): CachedPayload {
@@ -277,10 +282,18 @@ interface FleetState {
   materials: Material[];
   containerTypes: string[];
   systemAccounts: SystemAccount[];
+  pendingOutbounds: PendingOutbound[];
+  dailyWeatherRecords: Record<string, DailyWeatherRecord>;
   authSession: AuthSession | null;
   initialized: boolean;
 
   initSync: () => void;
+  savePendingOutbound: (item: PendingOutbound) => Promise<void>;
+  deletePendingOutbound: (id: string) => Promise<void>;
+  syncWeatherForDate: (
+    dateStr: string,
+    forceRefresh?: boolean
+  ) => Promise<DailyWeatherRecord | null>;
   loginWithCredentials: (
     username: string,
     password: string
@@ -363,6 +376,8 @@ export const useFleetStore = create<FleetState>((set, get) => {
       materials,
       containerTypes,
       systemAccounts,
+      pendingOutbounds,
+      dailyWeatherRecords,
     } = get();
     saveLocalCache({
       vehicles,
@@ -374,6 +389,8 @@ export const useFleetStore = create<FleetState>((set, get) => {
       materials,
       containerTypes,
       systemAccounts,
+      pendingOutbounds,
+      dailyWeatherRecords,
     });
   };
 
@@ -592,6 +609,44 @@ export const useFleetStore = create<FleetState>((set, get) => {
       }
     );
     unsubscribers.push(unsubAccounts);
+
+    // 待送出物料：優先雲端同步，若規則未開放則維持本機持久化
+    const unsubPendingOutbounds = onSnapshot(
+      collection(db, 'pendingOutbounds'),
+      (snap) => {
+        const data = snap.docs.map(
+          (d) => ({ id: d.id, ...d.data() }) as PendingOutbound
+        );
+        set({ pendingOutbounds: data });
+        persistCache();
+      },
+      (err) => {
+        console.warn('pendingOutbounds 雲端監聽改用本機備援:', err);
+      }
+    );
+    unsubscribers.push(unsubPendingOutbounds);
+
+    // 每日每小時天氣紀錄：優先雲端同步，若規則未開放則維持本機持久化
+    const unsubDailyWeather = onSnapshot(
+      collection(db, 'dailyWeather'),
+      (snap) => {
+        if (snap.docs.length > 0) {
+          const map: Record<string, DailyWeatherRecord> = {
+            ...get().dailyWeatherRecords,
+          };
+          for (const d of snap.docs) {
+            const rec = { id: d.id, ...d.data() } as DailyWeatherRecord;
+            if (rec.date) map[rec.date] = rec;
+          }
+          set({ dailyWeatherRecords: map });
+          persistCache();
+        }
+      },
+      (err) => {
+        console.warn('dailyWeather 雲端監聽改用本機備援:', err);
+      }
+    );
+    unsubscribers.push(unsubDailyWeather);
   };
 
   return {
@@ -613,6 +668,8 @@ export const useFleetStore = create<FleetState>((set, get) => {
         ? cached.containerTypes
         : [...DEFAULT_CONTAINER_TYPES],
     systemAccounts: ensureAdminAccount(cached.systemAccounts),
+    pendingOutbounds: cached.pendingOutbounds || [],
+    dailyWeatherRecords: cached.dailyWeatherRecords || {},
     authSession: loadAuthSession(),
     initialized: false,
 
@@ -939,6 +996,8 @@ export const useFleetStore = create<FleetState>((set, get) => {
         return;
       }
       await upsertToCollection('dispatches', dispatch);
+      // 派車單儲存後，背景自動補錄當天每小時及本筆派車單目的地時段天氣紀錄
+      void get().syncWeatherForDate(dispatch.date, false);
     },
 
     deleteDispatch: async (id) => {
@@ -947,8 +1006,27 @@ export const useFleetStore = create<FleetState>((set, get) => {
       const linkedIds = targetDispatch
         ? new Set(getLinkedOutsourcedReturnIds(targetDispatch))
         : new Set<string>();
+      const linkedPendingOutboundIds = new Set(
+        targetDispatch?.pendingOutboundIds || []
+      );
 
       await removeFromCollection('dispatches', id);
+
+      // 若該派車單關聯了「待送出物料」，自動恢復為待派送狀態以便重新安排派車
+      const linkedPendingOutbounds = get().pendingOutbounds.filter(
+        (p) => p.dispatchId === id || linkedPendingOutboundIds.has(p.id)
+      );
+      for (const po of linkedPendingOutbounds) {
+        await get().savePendingOutbound({
+          id: po.id,
+          vendorId: po.vendorId,
+          items: po.items,
+          materialSummary: po.materialSummary,
+          notes: po.notes || '',
+          createdAt: po.createdAt,
+          status: 'pending',
+        });
+      }
 
       // 若該派車單關聯了「託外物料回廠」且尚未回廠入庫，自動恢復為待派車以便重新安排空檔（完整保留多筆 items）
       const linkedReturns = get().outsourcedReturns.filter(
@@ -972,6 +1050,130 @@ export const useFleetStore = create<FleetState>((set, get) => {
           status: 'pending',
         });
       }
+    },
+
+    savePendingOutbound: async (item) => {
+      const exists = get().pendingOutbounds.some((x) => x.id === item.id);
+      if (
+        !guardPermission(
+          ['dispatch', 'dispatches'],
+          exists ? 'edit' : 'create'
+        )
+      ) {
+        return;
+      }
+      set((state) => {
+        const idx = state.pendingOutbounds.findIndex((x) => x.id === item.id);
+        const nextList =
+          idx >= 0
+            ? state.pendingOutbounds.map((x, i) => (i === idx ? item : x))
+            : [item, ...state.pendingOutbounds];
+        return { pendingOutbounds: nextList };
+      });
+      persistCache();
+
+      if (get().connectionStatus === 'offline') return;
+      try {
+        await setDoc(doc(db, 'pendingOutbounds', item.id), item);
+      } catch (e) {
+        console.warn('pendingOutbounds 雲端寫入改存本機:', e);
+      }
+    },
+
+    deletePendingOutbound: async (id) => {
+      if (!guardPermission(['dispatch', 'dispatches'], 'delete')) return;
+      set((state) => ({
+        pendingOutbounds: state.pendingOutbounds.filter((x) => x.id !== id),
+      }));
+      persistCache();
+
+      if (get().connectionStatus === 'offline') return;
+      try {
+        await deleteDoc(doc(db, 'pendingOutbounds', id));
+      } catch (e) {
+        console.warn('pendingOutbounds 雲端刪除僅套用本機:', e);
+      }
+    },
+
+    syncWeatherForDate: async (dateStr, forceRefresh = false) => {
+      if (!dateStr) return null;
+      const { dispatches, vendors, dailyWeatherRecords } = get();
+      const dayDispatches = dispatches
+        .filter((d) => d.date === dateStr)
+        .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
+
+      // 僅於當日有派車單時，自動紀錄該日每小時及每筆派車單目的地時段天氣
+      if (dayDispatches.length === 0) return dailyWeatherRecords[dateStr] ?? null;
+
+      const existingRecord = dailyWeatherRecords[dateStr];
+      const allDispatchesHaveWeather = dayDispatches.every(
+        (d) => Array.isArray(d.weatherLogs) && d.weatherLogs.length > 0
+      );
+
+      // 若當日每小時天氣與每筆派車單皆已有紀錄且非強制更新，直接沿用避免重複呼叫 API
+      if (
+        !forceRefresh &&
+        existingRecord &&
+        Object.keys(existingRecord.hours || {}).length >= 24 &&
+        allDispatchesHaveWeather
+      ) {
+        return existingRecord;
+      }
+
+      const { dailyRecord, dispatchUpdates } =
+        await syncDateAndDispatchesWeather(
+          dateStr,
+          dayDispatches,
+          vendors,
+          forceRefresh
+        );
+
+      // 1. 寫入當日每小時天氣紀錄（本機快取 + Firestore dailyWeather）
+      set((state) => ({
+        dailyWeatherRecords: {
+          ...state.dailyWeatherRecords,
+          [dateStr]: dailyRecord,
+        },
+      }));
+
+      // 2. 將每筆派車單對應時段之目的地縣市／區域天氣確實回寫至該派車單（供後續查詢）
+      const updateMap = new Map(
+        dispatchUpdates.map((u) => [u.dispatchId, u])
+      );
+      const updatedDispatchesToPersist: Dispatch[] = [];
+
+      set((state) => ({
+        dispatches: state.dispatches.map((d) => {
+          const upd = updateMap.get(d.id);
+          if (!upd) return d;
+          const nextDispatch: Dispatch = {
+            ...d,
+            weatherLogs: upd.weatherLogs,
+            weatherSummary: upd.weatherSummary,
+          };
+          updatedDispatchesToPersist.push(nextDispatch);
+          return nextDispatch;
+        }),
+      }));
+
+      persistCache();
+
+      if (get().connectionStatus !== 'offline') {
+        try {
+          await setDoc(doc(db, 'dailyWeather', dailyRecord.id), dailyRecord);
+        } catch (e) {
+          console.warn('dailyWeather 雲端寫入改存本機:', e);
+        }
+        for (const d of updatedDispatchesToPersist) {
+          try {
+            await setDoc(doc(db, 'dispatches', d.id), d);
+          } catch (e) {
+            console.warn('dispatch 天氣欄位雲端寫入改存本機:', e);
+          }
+        }
+      }
+
+      return dailyRecord;
     },
 
     saveOutsourcedReturn: async (item) => {

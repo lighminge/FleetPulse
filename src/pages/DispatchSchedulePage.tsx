@@ -24,6 +24,7 @@ import {
 import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { PendingOutboundPanel } from '../components/dispatch/PendingOutboundPanel';
 import {
   calculateDispatchHours,
   EVENT_COLORS,
@@ -61,6 +62,7 @@ import type {
   MaterialContainerType,
   MaterialUnitType,
   OutsourcedReturn,
+  PendingOutbound,
 } from '../types/fleet';
 
 function getCurrentClockStamp(): string {
@@ -98,10 +100,12 @@ export function DispatchSchedulePage() {
   const materials = useFleetStore((s) => s.materials);
   const containerTypes = useFleetStore((s) => s.containerTypes);
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
+  const pendingOutbounds = useFleetStore((s) => s.pendingOutbounds);
   const saveDispatch = useFleetStore((s) => s.saveDispatch);
   const deleteDispatch = useFleetStore((s) => s.deleteDispatch);
   const saveOutsourcedReturn = useFleetStore((s) => s.saveOutsourcedReturn);
   const deleteOutsourcedReturn = useFleetStore((s) => s.deleteOutsourcedReturn);
+  const savePendingOutbound = useFleetStore((s) => s.savePendingOutbound);
 
   const modalRef = useRef<HTMLDialogElement>(null);
   const modalTitleId = useId();
@@ -128,6 +132,14 @@ export function DispatchSchedulePage() {
   const [cargoDirectionTab, setCargoDirectionTab] = useState<
     'outbound' | 'return'
   >('outbound');
+
+  // 去程：待送出物料勾選清單（外部清單勾選 + 派車視窗內勾選連動）
+  const [checkedPendingOutboundIds, setCheckedPendingOutboundIds] = useState<
+    string[]
+  >([]);
+  const [selectedPendingOutboundIds, setSelectedPendingOutboundIds] = useState<
+    string[]
+  >([]);
 
   // 去程：送出物料多筆清單與目前選取草稿（連動「物料管理」）
   const [cargoItems, setCargoItems] = useState<CargoItem[]>([]);
@@ -419,6 +431,7 @@ export function DispatchSchedulePage() {
     setStartHour('09');
     setEndHour('10');
     setCargoDirectionTab('outbound');
+    setSelectedPendingOutboundIds([]);
     setCargoItems([]);
     setCargoKeyword('');
     setCargoMaterialId('');
@@ -437,6 +450,100 @@ export function DispatchSchedulePage() {
     setModalOpen(true);
   };
 
+  // 由「待送出物料清單」勾選物料後直接開啟派車視窗（先選物料，再選日期、時段與司機）
+  const openCreateModalFromPendingOutbounds = (records: PendingOutbound[]) => {
+    if (records.length === 0) return;
+    const targetVendorId = records[0].vendorId;
+    const defaultDate = getTodayString();
+    setEditingId(null);
+    setModalError(null);
+    setDate(defaultDate);
+    const firstAvailableDriver = drivers.find(
+      (d) => getDriverLeavesOnDate(d, defaultDate).length === 0
+    );
+    setDriverId(firstAvailableDriver?.id || '');
+    const firstAvailableVehicle = vehicles.find((v) =>
+      isVehicleDispatchable(v)
+    );
+    setVehicleId(firstAvailableVehicle?.id || '');
+    setVendorId(targetVendorId);
+    setStartHour('09');
+    setEndHour('10');
+    setCargoDirectionTab('outbound');
+    setSelectedPendingOutboundIds(records.map((r) => r.id));
+    setCargoItems(
+      records.flatMap((r) =>
+        r.items.map((it) => ({
+          ...it,
+          id: createCargoItemId('po-cargo'),
+        }))
+      )
+    );
+    setCargoKeyword('');
+    setCargoMaterialId('');
+    setCargoMaterialName('');
+    setCargoUnitType('');
+    setCargoContainerType(containerTypes[0] || '塑膠箱');
+    setCargoContainerQty('1');
+    setSelectedPendingReturnIds([]);
+    setReturnCargoItems([]);
+    setReturnKeyword('');
+    setReturnMaterialId('');
+    setReturnMaterialName('');
+    setReturnUnitType('');
+    setReturnContainerType('鐵桶');
+    setReturnContainerQty('1');
+    setModalOpen(true);
+  };
+
+  // 目前派車視窗所選廠商之可用「待送出物料」清單
+  const vendorAvailablePendingOutbounds = useMemo(() => {
+    if (!vendorId) return [];
+    return pendingOutbounds.filter(
+      (p) =>
+        p.vendorId === vendorId &&
+        (p.status === 'pending' ||
+          (editingId && p.dispatchId === editingId) ||
+          selectedPendingOutboundIds.includes(p.id))
+    );
+  }, [pendingOutbounds, vendorId, editingId, selectedPendingOutboundIds]);
+
+  const handleToggleModalPendingOutbound = (rec: PendingOutbound) => {
+    if (isEditingReturned) {
+      openReturnedGuardAlert('cargo-edit', editingDispatch);
+      return;
+    }
+    const alreadyChecked = selectedPendingOutboundIds.includes(rec.id);
+    if (alreadyChecked) {
+      setSelectedPendingOutboundIds((prev) =>
+        prev.filter((id) => id !== rec.id)
+      );
+      // 從目前清單移除該待送出單之物料（依名稱+容器+數量逐筆扣除）
+      setCargoItems((prev) => {
+        const next = [...prev];
+        for (const item of rec.items) {
+          const idx = next.findIndex(
+            (x) =>
+              x.materialName === item.materialName &&
+              x.containerType === item.containerType &&
+              x.containerQty === item.containerQty
+          );
+          if (idx >= 0) next.splice(idx, 1);
+        }
+        return next;
+      });
+    } else {
+      setSelectedPendingOutboundIds((prev) => [...prev, rec.id]);
+      setCargoItems((prev) => [
+        ...prev,
+        ...rec.items.map((it) => ({
+          ...it,
+          id: createCargoItemId('po-cargo'),
+        })),
+      ]);
+    }
+  };
+
   const openEditModal = (d: Dispatch) => {
     setEditingId(d.id);
     setModalError(null);
@@ -446,6 +553,15 @@ export function DispatchSchedulePage() {
     setStartHour((d.startTime || '09:00').split(':')[0]);
     setEndHour((d.endTime || '10:00').split(':')[0]);
     setVendorId(d.vendorId);
+
+    const linkedPoIds = pendingOutbounds
+      .filter(
+        (p) =>
+          p.dispatchId === d.id ||
+          (d.pendingOutboundIds || []).includes(p.id)
+      )
+      .map((p) => p.id);
+    setSelectedPendingOutboundIds(linkedPoIds);
 
     const split = getDispatchSplitCargo(d);
     setCargoItems(split.outboundItems);
@@ -840,6 +956,14 @@ export function DispatchSchedulePage() {
 
     const outboundSummary = summarizeCargoItems(finalOutboundItems);
     const firstOutbound = finalOutboundItems[0];
+    const validCheckedPendingOutbounds = isLockedReturned
+      ? []
+      : vendorAvailablePendingOutbounds.filter((p) =>
+          selectedPendingOutboundIds.includes(p.id)
+        );
+    const validCheckedPendingOutboundIds = validCheckedPendingOutbounds.map(
+      (p) => p.id
+    );
 
     const payload: Dispatch = {
       id: dispatchId,
@@ -858,6 +982,15 @@ export function DispatchSchedulePage() {
       ...(existing?.returnedToFactoryAt
         ? { returnedToFactoryAt: existing.returnedToFactoryAt }
         : {}),
+      ...(existing?.weatherLogs ? { weatherLogs: existing.weatherLogs } : {}),
+      ...(existing?.weatherSummary
+        ? { weatherSummary: existing.weatherSummary }
+        : {}),
+      ...(validCheckedPendingOutboundIds.length > 0
+        ? { pendingOutboundIds: validCheckedPendingOutboundIds }
+        : isLockedReturned && existing?.pendingOutboundIds?.length
+          ? { pendingOutboundIds: existing.pendingOutboundIds }
+          : {}),
       ...(allLinkedReturnIds.length > 0
         ? {
             outsourcedReturnId: allLinkedReturnIds[0],
@@ -890,6 +1023,45 @@ export function DispatchSchedulePage() {
     // 先關閉彈窗再寫入 store，避免樂觀更新在彈窗尚未關閉前觸發自身假衝突警告
     closeModal();
     await saveDispatch(payload);
+
+    // 雙向同步「待送出物料」勾選派車狀態
+    if (!isLockedReturned) {
+      const prevLinkedPos = pendingOutbounds.filter(
+        (p) =>
+          p.dispatchId === dispatchId ||
+          (existing?.pendingOutboundIds || []).includes(p.id)
+      );
+      for (const prevPo of prevLinkedPos) {
+        if (!validCheckedPendingOutboundIds.includes(prevPo.id)) {
+          await savePendingOutbound({
+            id: prevPo.id,
+            vendorId: prevPo.vendorId,
+            items: prevPo.items,
+            materialSummary: prevPo.materialSummary,
+            notes: prevPo.notes || '',
+            createdAt: prevPo.createdAt,
+            status: 'pending',
+          });
+        }
+      }
+      for (const po of validCheckedPendingOutbounds) {
+        await savePendingOutbound({
+          ...po,
+          status: 'dispatched',
+          dispatchId,
+          dispatchedDate: date,
+          dispatchedStartTime: startTimeStr,
+          dispatchedEndTime: endTimeStr,
+          dispatchedDriverId: driverId,
+          dispatchedVehicleId: vehicleId,
+        });
+      }
+      if (validCheckedPendingOutboundIds.length > 0) {
+        setCheckedPendingOutboundIds((prev) =>
+          prev.filter((id) => !validCheckedPendingOutboundIds.includes(id))
+        );
+      }
+    }
 
     // 雙向同步「託外物料回廠」倉管追蹤單（僅於尚未回廠結案時調整綁定）
     if (!isLockedReturned) {
@@ -1087,6 +1259,13 @@ export function DispatchSchedulePage() {
 
   return (
     <div className="space-y-4">
+      {/* 待送出物料登錄與先勾選物料再安排派車區塊 */}
+      <PendingOutboundPanel
+        checkedIds={checkedPendingOutboundIds}
+        onChangeCheckedIds={setCheckedPendingOutboundIds}
+        onDispatchSelected={openCreateModalFromPendingOutbounds}
+      />
+
       {/* 操作引導提示列 */}
       <div className="occ-panel relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-2xl px-4 py-3.5 text-sm">
         <div className="absolute inset-x-0 top-0 h-1 bg-blue-600" aria-hidden="true" />
@@ -1898,6 +2077,55 @@ export function DispatchSchedulePage() {
                       </button>
                     )}
                   </div>
+
+                  {/* 勾選本廠商「待送出物料」快速帶入區 */}
+                  {vendorAvailablePendingOutbounds.length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-orange-300/80 bg-orange-50/70 p-3 dark:border-orange-500/35 dark:bg-orange-950/25">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-orange-900 dark:text-orange-200">
+                          勾選本廠商已登錄的「待送出物料」（點選自動帶入下方清單）
+                        </span>
+                        <span className="font-mono-num rounded bg-orange-200/80 px-1.5 py-0.5 text-[10px] font-bold text-orange-900 dark:bg-orange-500/25 dark:text-orange-200">
+                          已選 {selectedPendingOutboundIds.length} 筆
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {vendorAvailablePendingOutbounds.map((po) => {
+                          const checked = selectedPendingOutboundIds.includes(
+                            po.id
+                          );
+                          return (
+                            <button
+                              key={po.id}
+                              type="button"
+                              onClick={() =>
+                                handleToggleModalPendingOutbound(po)
+                              }
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition cursor-pointer ${
+                                checked
+                                  ? 'border-orange-500 bg-orange-100/90 text-orange-950 dark:border-orange-400 dark:bg-orange-900/45 dark:text-orange-100'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:border-orange-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                {checked ? (
+                                  <CheckSquare className="h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400" />
+                                ) : (
+                                  <Square className="h-4 w-4 shrink-0 text-slate-400" />
+                                )}
+                                <span className="truncate font-bold">
+                                  {po.materialSummary}
+                                </span>
+                              </span>
+                              <span className="font-mono-num shrink-0 text-[10px] text-slate-500 dark:text-slate-400">
+                                {po.createdAt}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {materials.length === 0 ? (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">

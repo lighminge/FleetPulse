@@ -191,6 +191,62 @@ export interface OutsourcedReturn {
   warehouseNote?: string;
 }
 
+export type PendingOutboundStatus = 'pending' | 'dispatched';
+
+export interface PendingOutbound {
+  id: string;
+  vendorId: string;
+  items: CargoItem[];
+  materialSummary: string;
+  notes?: string;
+  createdAt: string;
+  status: PendingOutboundStatus;
+  dispatchId?: string;
+  dispatchedDate?: string;
+  dispatchedStartTime?: string;
+  dispatchedEndTime?: string;
+  dispatchedDriverId?: string;
+  dispatchedVehicleId?: string;
+}
+
+export type WeatherIconType =
+  | 'sunny'
+  | 'partly_cloudy'
+  | 'cloudy'
+  | 'fog'
+  | 'drizzle'
+  | 'rain'
+  | 'thunderstorm';
+
+export interface HourlyWeatherEntry {
+  /** 小時整點（0 ~ 23） */
+  hour: number;
+  /** 天氣名稱：晴、晴時多雲、陰、霧、細雨、雨、雷雨 */
+  condition: string;
+  icon: WeatherIconType;
+  /** 溫度 (°C) */
+  tempC?: number;
+  /** 降雨機率 (%) */
+  rainProb?: number;
+  /** 對應區域（派車時段內以目的地縣市及鄉鎮市區為主） */
+  regionLabel: string;
+  city?: string;
+  district?: string;
+  /** 該小時涵蓋的派車單 ID 清單 */
+  dispatchIds?: string[];
+  source: 'open-meteo' | 'estimated' | 'manual';
+  recordedAt: string;
+}
+
+export interface DailyWeatherRecord {
+  /** YYYY-MM-DD（作為文件 ID） */
+  id: string;
+  date: string;
+  /** 當日 0 ~ 23 時的每小時天氣紀錄（key 為 "00" ~ "23"） */
+  hours: Record<string, HourlyWeatherEntry>;
+  updatedAt: string;
+}
+
 export interface Dispatch {
   id: string;
   driverId: string;
@@ -217,8 +273,14 @@ export interface Dispatch {
   cargoItems?: CargoItem[];
   /** 回程順道回廠（或純回廠）物料明細清單 */
   returnCargoItems?: CargoItem[];
+  /** 關聯的「待送出物料」單號清單（於派車排程勾選派車時寫入） */
+  pendingOutboundIds?: string[];
   /** 回程順道回廠物料摘要（物料名稱/容器/數量） */
   returnMaterialSummary?: string;
+  /** 本筆派車單當天該時段之每小時目的地天氣紀錄（供後續查詢） */
+  weatherLogs?: HourlyWeatherEntry[];
+  /** 派車時段目的地天氣摘要（例如「09:00 晴 26°C · 10:00 陰 25°C」） */
+  weatherSummary?: string;
 }
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline';

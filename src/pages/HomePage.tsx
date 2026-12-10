@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  CloudSun,
   Droplets,
   Home,
   MapPin,
@@ -19,13 +20,17 @@ import {
   PackageCheck,
   Plus,
   Radio,
+  RefreshCw,
   Timer,
   Users,
   Warehouse,
   Wrench,
+  X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ReturnToFactoryModal } from '../components/dispatch/ReturnToFactoryModal';
+import { WeatherIcon } from '../components/ui/WeatherBadge';
 import {
   calculateActualDuration,
   formatLocalDate,
@@ -40,6 +45,7 @@ import {
   getDispatchSplitCargo,
   summarizeCargoItems,
 } from '../lib/cargoUtils';
+import { formatHourKey, getWeatherToneClass } from '../lib/weatherService';
 import { resolveSessionPermissions } from '../lib/permissions';
 import type { CargoItem, Dispatch } from '../types/fleet';
 
@@ -132,6 +138,8 @@ export function HomePage() {
   const vendors = useFleetStore((s) => s.vendors);
   const dispatches = useFleetStore((s) => s.dispatches);
   const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
+  const dailyWeatherRecords = useFleetStore((s) => s.dailyWeatherRecords);
+  const syncWeatherForDate = useFleetStore((s) => s.syncWeatherForDate);
   const authSession = useFleetStore((s) => s.authSession);
   const systemAccounts = useFleetStore((s) => s.systemAccounts);
 
@@ -141,6 +149,10 @@ export function HomePage() {
   );
 
   const [returnFactoryOpen, setReturnFactoryOpen] = useState(false);
+  const [weatherModalOpen, setWeatherModalOpen] = useState(false);
+  const [weatherSyncing, setWeatherSyncing] = useState(false);
+  const weatherModalRef = useRef<HTMLDialogElement>(null);
+  const weatherModalTitleId = useId();
 
   const waitingWarehouseCount = useMemo(
     () => outsourcedReturns.filter((r) => r.status === 'returned').length,
@@ -440,6 +452,89 @@ export function HomePage() {
     };
   }, [dispatches, mimicDate, mimicGroupBy, todayStr, vehicles, drivers, now]);
 
+  // 當選定日期有派車單時，自動同步並儲存當日 24 小時天氣與每筆派車單目的地縣市／區域之時段天氣
+  const mimicDateDispatchSig = useMemo(
+    () =>
+      mimicData.dispatches
+        .map((d) => `${d.id}:${d.vendorId}:${d.startTime}-${d.endTime}`)
+        .join('|'),
+    [mimicData.dispatches]
+  );
+
+  useEffect(() => {
+    if (mimicData.dispatches.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await syncWeatherForDate(mimicDate, false);
+      } catch (e) {
+        if (!cancelled) console.warn('自動同步天氣紀錄略過:', e);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    mimicDate,
+    mimicDateDispatchSig,
+    mimicData.dispatches.length,
+    syncWeatherForDate,
+  ]);
+
+  useEffect(() => {
+    const dialog = weatherModalRef.current;
+    if (!dialog) return;
+    if (weatherModalOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!weatherModalOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [weatherModalOpen]);
+
+  useEffect(() => {
+    const dialog = weatherModalRef.current;
+    if (!dialog) return;
+    const handleClose = () => {
+      dialog.returnValue = '';
+      setWeatherModalOpen(false);
+    };
+    dialog.addEventListener('close', handleClose);
+    return () => dialog.removeEventListener('close', handleClose);
+  }, []);
+
+  const currentDayWeather = dailyWeatherRecords[mimicDate] ?? null;
+
+  const mimicHourlyWeatherCells = useMemo(() => {
+    const cells: Array<{
+      hour: number;
+      key: string;
+      entry: NonNullable<typeof currentDayWeather>['hours'][string] | null;
+    }> = [];
+    for (let h = mimicData.startWindow; h < mimicData.endWindow; h++) {
+      const key = formatHourKey(h);
+      cells.push({
+        hour: h,
+        key,
+        entry: currentDayWeather?.hours?.[key] ?? null,
+      });
+    }
+    return cells;
+  }, [mimicData.startWindow, mimicData.endWindow, currentDayWeather]);
+
+  const handleManualSyncWeather = async () => {
+    if (mimicData.dispatches.length === 0) {
+      toast.info(`${mimicDate} 尚無派車單，不需建立派車天氣紀錄`);
+      return;
+    }
+    setWeatherSyncing(true);
+    try {
+      await syncWeatherForDate(mimicDate, true);
+      toast.success(`已更新並儲存 ${mimicDate} 每小時及各派車單目的地天氣紀錄`);
+    } finally {
+      setWeatherSyncing(false);
+    }
+  };
+
   // 週／月派車狀況統計圖表計算
   const dispatchChart = useMemo(() => {
     interface ChartBucket {
@@ -730,6 +825,16 @@ export function HomePage() {
                   回到廠區
                 </button>
               )}
+              {mimicData.dispatches.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setWeatherModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/30 cursor-pointer"
+                >
+                  <CloudSun className="h-3.5 w-3.5" aria-hidden="true" />
+                  天氣紀錄查詢
+                </button>
+              )}
               {permissions.outsourcedReturns.enabled &&
                 waitingWarehouseCount > 0 && (
                   <Link
@@ -903,6 +1008,100 @@ export function HomePage() {
                   </div>
                 </div>
 
+                {/* 每小時天氣資訊列（派車時段內以目的地廠商縣市及區域天氣為主並自動永久保存） */}
+                <div className="mb-3 flex items-center rounded-xl border border-cyan-500/25 bg-slate-950/75 px-3 py-2">
+                  <div className="flex w-32 shrink-0 flex-col gap-0.5 pr-2.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-wider text-amber-300">
+                      <CloudSun className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      每小時天氣
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={weatherSyncing}
+                        onClick={() => void handleManualSyncWeather()}
+                        title="重新同步並儲存當日每小時及各派車目的地天氣"
+                        className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300 transition hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`h-2.5 w-2.5 ${weatherSyncing ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        {weatherSyncing ? '更新中' : '同步天氣'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWeatherModalOpen(true)}
+                        className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 transition hover:bg-amber-500/35 cursor-pointer"
+                      >
+                        24h明細
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    className="grid flex-1 gap-1"
+                    style={{
+                      gridTemplateColumns: `repeat(${mimicHourlyWeatherCells.length}, minmax(0, 1fr))`,
+                    }}
+                  >
+                    {mimicHourlyWeatherCells.map((cell) => {
+                      const entry = cell.entry;
+                      const isDispatchHour = Boolean(
+                        entry?.dispatchIds && entry.dispatchIds.length > 0
+                      );
+                      return (
+                        <button
+                          key={cell.key}
+                          type="button"
+                          onClick={() => setWeatherModalOpen(true)}
+                          title={
+                            entry
+                              ? `${cell.key}:00｜${entry.condition}${entry.tempC !== undefined ? ` ${entry.tempC}°C` : ''}${entry.rainProb !== undefined ? ` · 降雨機率 ${entry.rainProb}%` : ''}｜地點：${entry.regionLabel}${isDispatchHour ? '（派車目的地時段紀錄）' : '（基準區間紀錄）'}`
+                              : `${cell.key}:00 天氣同步中...`
+                          }
+                          className={`flex flex-col items-center justify-center rounded-lg border px-1 py-1 text-center transition hover:brightness-115 cursor-pointer ${
+                            isDispatchHour
+                              ? 'border-cyan-400/50 bg-cyan-950/60'
+                              : 'border-slate-800 bg-slate-900/75'
+                          }`}
+                        >
+                          {entry ? (
+                            <>
+                              <div className="flex items-center gap-1">
+                                <WeatherIcon
+                                  type={entry.icon}
+                                  className="h-3.5 w-3.5 shrink-0"
+                                />
+                                <span className="truncate text-[10px] font-extrabold text-white">
+                                  {entry.condition}
+                                </span>
+                              </div>
+                              <div className="font-mono-num flex items-center gap-1 text-[9px] font-semibold text-slate-300">
+                                {entry.tempC !== undefined && (
+                                  <span>{entry.tempC}°C</span>
+                                )}
+                                <span
+                                  className={`max-w-[54px] truncate ${
+                                    isDispatchHour
+                                      ? 'font-bold text-sky-300'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  {entry.district || entry.city || entry.regionLabel}
+                                </span>
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-[10px] text-slate-500">
+                              載入中
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Vehicle Track Lanes */}
                 <div className="relative space-y-3">
                   {mimicData.lanes.map((lane, laneIdx) => {
@@ -1071,6 +1270,7 @@ export function HomePage() {
                           }-${rightLabel}`;
                           const line2Text = `${d.startTime} - ${d.endTime}`;
                           const splitCargo = getDispatchSplitCargo(d);
+                          const firstWeatherLog = d.weatherLogs?.[0];
                           const cargoTooltipParts: string[] = [];
                           if (splitCargo.hasOutbound) {
                             cargoTooltipParts.push(
@@ -1089,6 +1289,10 @@ export function HomePage() {
                               key={d.id}
                               to={targetUrl}
                               title={`${line2Text}｜${line1Text}${
+                                firstWeatherLog
+                                  ? `｜目的地天氣(${firstWeatherLog.regionLabel})：${d.weatherSummary || firstWeatherLog.condition}`
+                                  : ''
+                              }${
                                 cargoTooltipParts.length > 0
                                   ? `｜${cargoTooltipParts.join(' ＋ ')}`
                                   : ''
@@ -1520,6 +1724,25 @@ export function HomePage() {
                             )}
                           </span>
                         </span>
+                        {d.weatherLogs && d.weatherLogs.length > 0 && (
+                          <span
+                            title={`已記錄目的地天氣（${d.weatherLogs[0].regionLabel}）：${d.weatherSummary || ''}`}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold ${getWeatherToneClass(
+                              d.weatherLogs[0].icon
+                            )}`}
+                          >
+                            <WeatherIcon
+                              type={d.weatherLogs[0].icon}
+                              className="h-3.5 w-3.5 shrink-0"
+                            />
+                            <span>{d.weatherLogs[0].condition}</span>
+                            {d.weatherLogs[0].tempC !== undefined && (
+                              <span className="font-mono-num">
+                                {d.weatherLogs[0].tempC}°C
+                              </span>
+                            )}
+                          </span>
+                        )}
                         {(() => {
                           const split = getDispatchSplitCargo(d);
                           if (!split.hasAny) return null;
@@ -2493,6 +2716,214 @@ export function HomePage() {
         defaultDate={mimicDate}
         onClose={() => setReturnFactoryOpen(false)}
       />
+
+      {/* 當日每小時與派車單目的地天氣紀錄查詢視窗 */}
+      <dialog
+        ref={weatherModalRef}
+        aria-labelledby={weatherModalTitleId}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="no-print m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-1.5rem)] max-w-4xl overflow-hidden rounded-2xl border border-amber-400/50 bg-white p-0 text-slate-900 shadow-2xl open:flex open:flex-col dark:border-amber-500/45 dark:bg-[#0b1426] dark:text-slate-100"
+      >
+        <div
+          className="h-1.5 w-full shrink-0 bg-gradient-to-r from-amber-400 via-cyan-500 to-blue-600"
+          aria-hidden="true"
+        />
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-800 dark:bg-[#08101f]">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+              <CloudSun className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h3 id={weatherModalTitleId} className="text-base font-extrabold">
+                {mimicDate} 每小時天氣與派車目的地天氣紀錄
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                派車時段內以「派車目的地縣市及鄉鎮市區」天氣為主並永久保存於各派車單中，便於日後追溯查詢
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={weatherSyncing}
+              onClick={() => void handleManualSyncWeather()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-300 bg-cyan-50 px-3 py-1.5 text-xs font-bold text-cyan-800 transition hover:bg-cyan-600 hover:text-white disabled:opacity-50 dark:border-cyan-500/40 dark:bg-cyan-500/15 dark:text-cyan-200 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${weatherSyncing ? 'animate-spin' : ''}`}
+              />
+              {weatherSyncing ? '同步中...' : '重新同步即時天氣'}
+            </button>
+            <button
+              type="button"
+              onClick={() => weatherModalRef.current?.close('')}
+              aria-label="關閉天氣紀錄視窗"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 custom-scrollbar">
+          {/* A. 每筆派車單已儲存之目的地時段天氣 */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h4 className="text-xs font-extrabold tracking-wider text-slate-700 uppercase dark:text-cyan-300">
+                一、當日各派車單目的地時段天氣紀錄（共 {mimicData.dispatches.length} 筆）
+              </h4>
+              {currentDayWeather?.updatedAt && (
+                <span className="font-mono-num text-[11px] text-slate-400">
+                  最後紀錄：{currentDayWeather.updatedAt}
+                </span>
+              )}
+            </div>
+
+            {mimicData.dispatches.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-300 py-6 text-center text-xs text-slate-500 dark:border-slate-700">
+                {mimicDate} 尚無派車單
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {mimicData.dispatches.map((d) => {
+                  const ven = vendors.find((v) => v.id === d.vendorId);
+                  const drv = drivers.find((x) => x.id === d.driverId);
+                  const veh = vehicles.find((v) => v.id === d.vehicleId);
+                  const region = getVendorRegionLabel(ven) || '臺北市';
+                  const logs = d.weatherLogs || [];
+
+                  return (
+                    <div
+                      key={d.id}
+                      className="rounded-xl border border-slate-200 bg-slate-50/75 p-3.5 dark:border-slate-800 dark:bg-slate-900/70"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 font-bold text-cyan-300">
+                            {d.startTime} - {d.endTime}
+                          </span>
+                          <span className="font-extrabold text-slate-900 dark:text-white">
+                            {ven?.name || '未知廠商'}
+                          </span>
+                          <span className="rounded-md bg-sky-100 px-2 py-0.5 font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
+                            {region}
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400">
+                            {drv?.name || '未知司機'} · {veh?.plate || '未知車輛'}
+                          </span>
+                        </div>
+                        <span className="font-mono-num text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          {logs.length > 0
+                            ? `已記錄 ${logs.length} 個時段`
+                            : '待同步'}
+                        </span>
+                      </div>
+
+                      {logs.length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {logs.map((log) => (
+                            <span
+                              key={`${d.id}-${log.hour}`}
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold ${getWeatherToneClass(
+                                log.icon
+                              )}`}
+                            >
+                              <span className="font-mono-num">
+                                {formatHourKey(log.hour)}:00
+                              </span>
+                              <WeatherIcon
+                                type={log.icon}
+                                className="h-3.5 w-3.5 shrink-0"
+                              />
+                              <span>{log.condition}</span>
+                              {log.tempC !== undefined && (
+                                <span className="font-mono-num">
+                                  {log.tempC}°C
+                                </span>
+                              )}
+                              {log.rainProb !== undefined && (
+                                <span className="font-mono-num text-[10px] opacity-80">
+                                  雨{log.rainProb}%
+                                </span>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* B. 當日完整 24 小時（00:00 ~ 23:00）每小時天氣儲存總表 */}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-extrabold tracking-wider text-slate-700 uppercase dark:text-amber-300">
+              二、當日 24 小時完整每小時天氣儲存紀錄（00:00 – 23:00）
+            </h4>
+            {!currentDayWeather ? (
+              <p className="rounded-xl border border-dashed border-slate-300 py-6 text-center text-xs text-slate-500 dark:border-slate-700">
+                尚未產生 {mimicDate} 的每小時天氣紀錄，請點擊右上方「重新同步即時天氣」
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-6">
+                {Array.from({ length: 24 }, (_, h) => {
+                  const key = formatHourKey(h);
+                  const entry = currentDayWeather.hours?.[key];
+                  const hasDispatch = Boolean(
+                    entry?.dispatchIds && entry.dispatchIds.length > 0
+                  );
+                  return (
+                    <div
+                      key={key}
+                      className={`rounded-xl border p-2.5 text-xs ${
+                        hasDispatch
+                          ? 'border-cyan-400/70 bg-cyan-50/70 dark:border-cyan-500/45 dark:bg-cyan-950/35'
+                          : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono-num font-extrabold text-slate-700 dark:text-slate-200">
+                          {key}:00
+                        </span>
+                        {hasDispatch && (
+                          <span className="rounded bg-cyan-600 px-1 py-px text-[9px] font-black text-white">
+                            派車時段
+                          </span>
+                        )}
+                      </div>
+                      {entry ? (
+                        <div className="mt-1.5 space-y-0.5">
+                          <div className="flex items-center gap-1.5 font-extrabold text-slate-900 dark:text-white">
+                            <WeatherIcon
+                              type={entry.icon}
+                              className="h-4 w-4 shrink-0"
+                            />
+                            <span>{entry.condition}</span>
+                            {entry.tempC !== undefined && (
+                              <span className="font-mono-num ml-auto text-slate-600 dark:text-slate-300">
+                                {entry.tempC}°C
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                            {entry.regionLabel}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-1.5 text-[10px] text-slate-400">
+                          無資料
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }

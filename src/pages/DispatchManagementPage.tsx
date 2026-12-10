@@ -25,6 +25,8 @@ import { toast } from 'sonner';
 import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { DualCargoEditor } from '../components/dispatch/DualCargoEditor';
+import { WeatherIcon } from '../components/ui/WeatherBadge';
+import { formatHourKey, getWeatherToneClass } from '../lib/weatherService';
 import {
   buildSyncedDispatchCargo,
   createEmptyDraft,
@@ -1120,9 +1122,36 @@ export function DispatchManagementPage() {
                       <td
                         data-label="目的地（廠商）"
                         title={ven?.name || '未知廠商'}
-                        className="max-w-[180px] px-2.5 py-2.5 font-medium text-slate-800 dark:text-slate-200"
+                        className="max-w-[195px] px-2.5 py-2.5 font-medium text-slate-800 dark:text-slate-200"
                       >
                         <div className="truncate">{ven?.name || '未知廠商'}</div>
+                        {d.weatherLogs && d.weatherLogs.length > 0 && (
+                          <div
+                            title={`目的地天氣紀錄（${d.weatherLogs[0].regionLabel}）：${d.weatherSummary || ''}`}
+                            className="mt-0.5 flex flex-wrap items-center gap-1"
+                          >
+                            <span
+                              className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-px text-[10px] font-bold ${getWeatherToneClass(
+                                d.weatherLogs[0].icon
+                              )}`}
+                            >
+                              <WeatherIcon
+                                type={d.weatherLogs[0].icon}
+                                className="h-3 w-3 shrink-0"
+                              />
+                              <span className="truncate">
+                                {d.weatherLogs
+                                  .map(
+                                    (w) =>
+                                      `${formatHourKey(w.hour)}:${w.condition}${
+                                        w.tempC !== undefined ? `${w.tempC}°` : ''
+                                      }`
+                                  )
+                                  .join(' / ')}
+                              </span>
+                            </span>
+                          </div>
+                        )}
                         {(() => {
                           const split = getDispatchSplitCargo(d);
                           if (!split.hasAny) return null;

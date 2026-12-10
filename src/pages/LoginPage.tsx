@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
-  Car,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -26,7 +25,6 @@ import { ThemeToggle } from '../components/ui/ThemeToggle';
 
 export function LoginPage() {
   const navigate = useNavigate();
-  const drivers = useFleetStore((s) => s.drivers);
   const systemAccounts = useFleetStore((s) => s.systemAccounts);
   const connectionStatus = useFleetStore((s) => s.connectionStatus);
   const loginWithCredentials = useFleetStore((s) => s.loginWithCredentials);
@@ -35,8 +33,9 @@ export function LoginPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  // 防止瀏覽器於載入登入畫面時自動帶入密碼（聚焦輸入時即解鎖可打字）
+  const [passwordReadOnly, setPasswordReadOnly] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [quickDriverId, setQuickDriverId] = useState('');
 
   const handleAccountLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,16 +70,9 @@ export function LoginPage() {
   };
 
   const handleDriverQuickLogin = () => {
-    const session = loginAsDriverQuick(quickDriverId || undefined);
-    toast.success(
-      session.driverId
-        ? `已以「${session.displayName}」快速登入司機專用模式`
-        : '已免帳號密碼快速登入（僅顯示司機常用功能）'
-    );
-    const target = session.driverId
-      ? `/daily?tab=driver&driver=${encodeURIComponent(session.driverId)}`
-      : '/daily?tab=driver';
-    navigate(target, { replace: true });
+    loginAsDriverQuick(undefined);
+    toast.success('已免帳號密碼快速登入（預設檢視全體司機當日派車）');
+    navigate('/daily?tab=driver', { replace: true });
   };
 
   return (
@@ -192,7 +184,11 @@ export function LoginPage() {
               </div>
             )}
 
-            <form onSubmit={handleAccountLogin} className="space-y-4">
+            <form
+              onSubmit={handleAccountLogin}
+              autoComplete="off"
+              className="space-y-4"
+            >
               <div>
                 <label
                   htmlFor="login-username"
@@ -207,8 +203,9 @@ export function LoginPage() {
                   />
                   <input
                     id="login-username"
+                    name="fleetpulse_account_id"
                     type="text"
-                    autoComplete="username"
+                    autoComplete="off"
                     autoFocus
                     required
                     value={username}
@@ -236,15 +233,19 @@ export function LoginPage() {
                   />
                   <input
                     id="login-password"
+                    name="fleetpulse_secret_no_autofill"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
+                    autoComplete="new-password"
+                    readOnly={passwordReadOnly}
+                    onFocus={() => setPasswordReadOnly(false)}
+                    onPointerDown={() => setPasswordReadOnly(false)}
                     required
                     value={password}
                     onChange={(e) => {
                       setErrorMsg(null);
                       setPassword(e.target.value);
                     }}
-                    placeholder="請輸入密碼"
+                    placeholder="請手動輸入密碼"
                     className="w-full rounded-xl border border-slate-300 bg-white py-3 pr-11 pl-10 text-sm font-semibold text-slate-900 outline-none transition focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                   <button
@@ -310,16 +311,16 @@ export function LoginPage() {
               </div>
 
               <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                專為外勤司機設計的一鍵登入通道，免記帳號密碼即可迅速查看當日派車行程與即時回報。登入後<strong>僅顯示司機會使用的功能</strong>：
+                專為外勤司機設計的一鍵登入通道，免記帳號密碼即可迅速查看全體司機當日派車行程與即時回報。登入後<strong>僅顯示司機會使用的功能</strong>：
               </p>
 
-              <ul className="mt-4 space-y-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <ul className="mt-4 space-y-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
                 <li className="flex items-center gap-2">
                   <CheckCircle2
                     className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                     aria-hidden="true"
                   />
-                  <span>單日派車單（司機專屬檢視、發車／抵達、加油、物料）</span>
+                  <span>單日派車單（預設檢視全體司機、發車／抵達、加油、物料）</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2
@@ -328,38 +329,7 @@ export function LoginPage() {
                   />
                   <span>行控儀表板（即時運行軌道與一鍵「回到廠區」回報）</span>
                 </li>
-                <li className="flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                  <Car
-                    className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400"
-                    aria-hidden="true"
-                  />
-                  <span>自動隱藏後台排程、帳務、人事與系統設定模組</span>
-                </li>
               </ul>
-
-              {/* 可選預選司機姓名（免選也可直接登入） */}
-              <div className="mt-5">
-                <label
-                  htmlFor="quick-driver-select"
-                  className="mb-1.5 block text-xs font-bold text-emerald-900 dark:text-emerald-200"
-                >
-                  快速選擇司機姓名（選填，不選亦可直接登入）
-                </label>
-                <select
-                  id="quick-driver-select"
-                  value={quickDriverId}
-                  onChange={(e) => setQuickDriverId(e.target.value)}
-                  className="w-full rounded-xl border border-emerald-300/90 bg-white/95 px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-emerald-500/40 dark:bg-slate-950/90 dark:text-white"
-                >
-                  <option value="">不指定司機（檢視全體司機當日派車）</option>
-                  {drivers.map((drv) => (
-                    <option key={drv.id} value={drv.id}>
-                      {drv.name}
-                      {drv.department ? `（${drv.department}）` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
 
             <button

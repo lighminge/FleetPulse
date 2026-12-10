@@ -202,6 +202,15 @@ export function buildSyncedDispatchCargo(
     ...(baseDispatch.returnedToFactoryAt
       ? { returnedToFactoryAt: baseDispatch.returnedToFactoryAt }
       : {}),
+    ...(baseDispatch.pendingOutboundIds?.length
+      ? { pendingOutboundIds: baseDispatch.pendingOutboundIds }
+      : {}),
+    ...(baseDispatch.weatherLogs?.length
+      ? { weatherLogs: baseDispatch.weatherLogs }
+      : {}),
+    ...(baseDispatch.weatherSummary
+      ? { weatherSummary: baseDispatch.weatherSummary }
+      : {}),
     ...(allLinkedReturnIds.length > 0
       ? {
           outsourcedReturnId: allLinkedReturnIds[0],
