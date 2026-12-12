@@ -37,17 +37,42 @@ import type {
 const PAGE_SIZE_OPTIONS = [6, 12, 18, 24, 30, 60];
 
 interface PendingOutboundPanelProps {
+  /** 與下方月曆同步的月份鍵值（YYYY-MM），「已派車」與「全部」頁籤將同步只顯示該月份資料 */
+  selectedMonthKey: string;
   checkedIds: string[];
   onChangeCheckedIds: (nextIds: string[]) => void;
   onDispatchSelected: (records: PendingOutbound[]) => void;
 }
 
+function formatMonthKeyLabel(monthKey: string): string {
+  const [y, m] = monthKey.split('-');
+  if (!y || !m) return monthKey;
+  return `${y} 年 ${Number(m)} 月`;
+}
+
+// 取得紀錄所屬月份（YYYY-MM）：已派車優先取連動派車單日期或 dispatchedDate，待派送取登錄日期
+function getPendingOutboundMonthKey(
+  rec: PendingOutbound,
+  dispatchDateMap: Map<string, string>
+): string {
+  if (rec.status === 'dispatched') {
+    const linkedDate = rec.dispatchId
+      ? dispatchDateMap.get(rec.dispatchId)
+      : undefined;
+    const dateStr = linkedDate || rec.dispatchedDate || rec.createdAt || '';
+    return dateStr.slice(0, 7);
+  }
+  return (rec.createdAt || '').slice(0, 7);
+}
+
 export function PendingOutboundPanel({
+  selectedMonthKey,
   checkedIds,
   onChangeCheckedIds,
   onDispatchSelected,
 }: PendingOutboundPanelProps) {
   const pendingOutbounds = useFleetStore((s) => s.pendingOutbounds);
+  const dispatches = useFleetStore((s) => s.dispatches);
   const vendors = useFleetStore((s) => s.vendors);
   const drivers = useFleetStore((s) => s.drivers);
   const materials = useFleetStore((s) => s.materials);
@@ -122,20 +147,61 @@ export function PendingOutboundPanel({
     return map;
   }, [drivers]);
 
+  const dispatchDateMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const d of dispatches) map.set(d.id, d.date);
+    return map;
+  }, [dispatches]);
+
+  const selectedMonthLabel = useMemo(
+    () => formatMonthKeyLabel(selectedMonthKey),
+    [selectedMonthKey]
+  );
+
   const counts = useMemo(() => {
     let pending = 0;
-    let dispatched = 0;
+    let dispatchedInMonth = 0;
+    let totalInMonth = 0;
     for (const r of pendingOutbounds) {
-      if (r.status === 'dispatched') dispatched++;
-      else pending++;
+      const inSelectedMonth =
+        !selectedMonthKey ||
+        getPendingOutboundMonthKey(r, dispatchDateMap) === selectedMonthKey;
+      if (r.status === 'dispatched') {
+        if (inSelectedMonth) dispatchedInMonth++;
+      } else {
+        pending++;
+      }
+      if (inSelectedMonth) totalInMonth++;
     }
-    return { pending, dispatched, total: pendingOutbounds.length };
-  }, [pendingOutbounds]);
+    return {
+      pending,
+      dispatched: dispatchedInMonth,
+      total: totalInMonth,
+    };
+  }, [pendingOutbounds, selectedMonthKey, dispatchDateMap]);
 
   const visibleRecords = useMemo(() => {
     const q = searchKeyword.trim().toLowerCase();
     return pendingOutbounds.filter((r) => {
-      if (statusTab !== 'all' && r.status !== statusTab) return false;
+      if (statusTab === 'pending') {
+        if (r.status !== 'pending') return false;
+      } else if (statusTab === 'dispatched') {
+        if (r.status !== 'dispatched') return false;
+        if (
+          selectedMonthKey &&
+          getPendingOutboundMonthKey(r, dispatchDateMap) !== selectedMonthKey
+        ) {
+          return false;
+        }
+      } else {
+        // 「全部」頁籤同步下方月曆所選取的月份
+        if (
+          selectedMonthKey &&
+          getPendingOutboundMonthKey(r, dispatchDateMap) !== selectedMonthKey
+        ) {
+          return false;
+        }
+      }
       if (!q) return true;
       const ven = r.vendorId ? vendorMap.get(r.vendorId) : undefined;
       const region = getVendorRegionLabel(ven);
@@ -150,7 +216,14 @@ export function PendingOutboundPanel({
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [pendingOutbounds, statusTab, searchKeyword, vendorMap]);
+  }, [
+    pendingOutbounds,
+    statusTab,
+    searchKeyword,
+    vendorMap,
+    selectedMonthKey,
+    dispatchDateMap,
+  ]);
 
   const validCheckedRecords = useMemo(() => {
     const idSet = new Set(checkedIds);
@@ -384,8 +457,13 @@ export function PendingOutboundPanel({
                   待派送 {counts.pending} 筆
                 </span>
                 <span className="font-mono-num rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                  已派車 {counts.dispatched} 筆
+                  {selectedMonthLabel}已派車 {counts.dispatched} 筆
                 </span>
+                {(statusTab === 'dispatched' || statusTab === 'all') && (
+                  <span className="font-mono-num rounded-md border border-blue-300/80 bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300">
+                    同步月曆：{selectedMonthLabel}
+                  </span>
+                )}
               </div>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                 先點擊「登錄待送出物料」選取物料；安排派車時勾選待送出物料，再選取目的地廠商、送出日期、時段與司機即可快速排程。
@@ -573,7 +651,9 @@ export function PendingOutboundPanel({
           <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-6 text-center text-xs font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
             {statusTab === 'pending'
               ? '目前尚無待派送物料，可點擊右上方「登錄待送出物料」選取物料，待派車時再勾選並指定廠商與送出日期。'
-              : '找不到符合條件的待送出物料紀錄'}
+              : statusTab === 'dispatched'
+                ? `${selectedMonthLabel}尚無已派車的待送出物料紀錄`
+                : `${selectedMonthLabel}找不到符合條件的待送出物料紀錄`}
           </div>
         ) : (
           <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">

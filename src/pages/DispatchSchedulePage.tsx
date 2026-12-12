@@ -1532,10 +1532,16 @@ export function DispatchSchedulePage() {
     [dispatches, date]
   );
 
+  const activeMonthKey =
+    scheduleViewMode === 'today'
+      ? todayViewDate.slice(0, 7)
+      : `${year}-${String(month + 1).padStart(2, '0')}`;
+
   return (
     <div className="space-y-4">
-      {/* 待送出物料登錄與先勾選物料再安排派車區塊 */}
+      {/* 待送出物料登錄與先勾選物料再安排派車區塊（「已派車」與「全部」同步下方月曆所選月份） */}
       <PendingOutboundPanel
+        selectedMonthKey={activeMonthKey}
         checkedIds={checkedPendingOutboundIds}
         onChangeCheckedIds={setCheckedPendingOutboundIds}
         onDispatchSelected={openCreateModalFromPendingOutbounds}

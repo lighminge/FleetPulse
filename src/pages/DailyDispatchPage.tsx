@@ -2115,32 +2115,6 @@ export function DailyDispatchPage() {
                       <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-3">
                         <div>
                           <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
-                            司機姓名
-                          </span>
-                          <span className="mt-0.5 flex items-center gap-1.5 text-base font-bold text-slate-900 dark:text-white">
-                            <User
-                              className="h-4 w-4 text-teal-600 dark:text-teal-400 print:hidden"
-                              aria-hidden="true"
-                            />
-                            {drv?.name || '未知'}
-                          </span>
-                        </div>
-
-                        <div>
-                          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
-                            使用車輛
-                          </span>
-                          <span className="font-mono-num mt-0.5 flex items-center gap-1.5 text-base font-bold text-slate-900 dark:text-white">
-                            <Car
-                              className="h-4 w-4 text-sky-600 dark:text-sky-400 print:hidden"
-                              aria-hidden="true"
-                            />
-                            {veh?.plate || '未知'}
-                          </span>
-                        </div>
-
-                        <div>
-                          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
                             目的地
                           </span>
                           <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-base font-bold text-slate-900 dark:text-white">
@@ -2228,6 +2202,32 @@ export function DailyDispatchPage() {
                           </span>
                           <span className="hidden text-xs font-medium print:mt-0.5 print:block">
                             抵達時間：{arrivalDisplay || '________'}
+                          </span>
+                        </div>
+
+                        <div>
+                          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+                            司機姓名
+                          </span>
+                          <span className="mt-0.5 flex items-center gap-1.5 text-base font-bold text-slate-900 dark:text-white">
+                            <User
+                              className="h-4 w-4 text-teal-600 dark:text-teal-400 print:hidden"
+                              aria-hidden="true"
+                            />
+                            {drv?.name || '未知'}
+                          </span>
+                        </div>
+
+                        <div>
+                          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+                            使用車輛
+                          </span>
+                          <span className="font-mono-num mt-0.5 flex items-center gap-1.5 text-base font-bold text-slate-900 dark:text-white">
+                            <Car
+                              className="h-4 w-4 text-sky-600 dark:text-sky-400 print:hidden"
+                              aria-hidden="true"
+                            />
+                            {veh?.plate || '未知'}
                           </span>
                         </div>
                       </div>

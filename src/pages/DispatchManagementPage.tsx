@@ -991,9 +991,9 @@ export function DispatchManagementPage() {
                 </th>
                 <th className="px-2.5 py-3 whitespace-nowrap">派車日期</th>
                 <th className="px-2.5 py-3 whitespace-nowrap">派車時段</th>
+                <th className="px-2.5 py-3 whitespace-nowrap">目的地（廠商）</th>
                 <th className="px-2.5 py-3 whitespace-nowrap">司機姓名</th>
                 <th className="px-2.5 py-3 whitespace-nowrap">使用車輛</th>
-                <th className="px-2.5 py-3 whitespace-nowrap">目的地（廠商）</th>
                 <th className="px-2.5 py-3 whitespace-nowrap">發車 / 抵達時間</th>
                 <th className="px-2.5 py-3 whitespace-nowrap">花費時間</th>
               </tr>
@@ -1095,31 +1095,6 @@ export function DispatchManagementPage() {
                       </td>
 
                       <td
-                        data-label="司機姓名"
-                        className="px-2.5 py-2.5 whitespace-nowrap font-semibold text-teal-700 dark:text-teal-400"
-                      >
-                        {drv?.name || '未知司機'}
-                      </td>
-
-                      <td
-                        data-label="使用車輛"
-                        className="px-2.5 py-2.5 whitespace-nowrap"
-                      >
-                        <div className="flex flex-col items-end leading-tight sm:items-start">
-                          <span className="font-mono-num font-bold text-sky-700 dark:text-sky-400">
-                            {veh?.plate || '未知車輛'}
-                          </span>
-                          {(veh?.brand || veh?.model) && (
-                            <span className="mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              {[veh?.brand, veh?.model]
-                                .filter(Boolean)
-                                .join(' ')}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      <td
                         data-label="目的地（廠商）"
                         title={ven?.name || '未知廠商'}
                         className="max-w-[195px] px-2.5 py-2.5 font-medium text-slate-800 dark:text-slate-200"
@@ -1186,6 +1161,31 @@ export function DispatchManagementPage() {
                             </div>
                           );
                         })()}
+                      </td>
+
+                      <td
+                        data-label="司機姓名"
+                        className="px-2.5 py-2.5 whitespace-nowrap font-semibold text-teal-700 dark:text-teal-400"
+                      >
+                        {drv?.name || '未知司機'}
+                      </td>
+
+                      <td
+                        data-label="使用車輛"
+                        className="px-2.5 py-2.5 whitespace-nowrap"
+                      >
+                        <div className="flex flex-col items-end leading-tight sm:items-start">
+                          <span className="font-mono-num font-bold text-sky-700 dark:text-sky-400">
+                            {veh?.plate || '未知車輛'}
+                          </span>
+                          {(veh?.brand || veh?.model) && (
+                            <span className="mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {[veh?.brand, veh?.model]
+                                .filter(Boolean)
+                                .join(' ')}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td
