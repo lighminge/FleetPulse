@@ -1,4 +1,4 @@
-import { Activity, Pause, Play } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
 
 interface OccMotionToggleProps {
   paused: boolean;
@@ -401,40 +401,40 @@ export function OccSidebarMiniTrack2D({ collapsed }: { collapsed: boolean }) {
   return (
     <div
       aria-hidden="true"
-      className="shrink-0 border-t border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800/90 dark:bg-[#060c18]/80"
+      className="shrink-0 border-t border-slate-200/80 bg-slate-50/70 px-3.5 py-2 dark:border-slate-800/90 dark:bg-[#060c18]/80"
     >
-      <svg viewBox="0 0 220 26" className="h-6 w-full" fill="none">
+      <svg viewBox="0 0 220 30" className="h-7 w-full" fill="none">
         {/* 2D 軌道基線 */}
         <line
-          x1="12"
-          y1="14"
-          x2="208"
-          y2="14"
+          x1="10"
+          y1="23"
+          x2="210"
+          y2="23"
           stroke="#06b6d4"
-          strokeOpacity="0.3"
+          strokeOpacity="0.32"
           strokeWidth="2.5"
           strokeLinecap="round"
         />
         <line
-          x1="12"
-          y1="14"
-          x2="208"
-          y2="14"
+          x1="10"
+          y1="23"
+          x2="210"
+          y2="23"
           stroke="#22d3ee"
-          strokeOpacity="0.8"
-          strokeWidth="2"
+          strokeOpacity="0.85"
+          strokeWidth="1.8"
           strokeDasharray="6 18"
           strokeLinecap="round"
           className="occ-svg-dash-forward"
         />
 
-        {/* 三座捷運站點節點 */}
-        {[18, 110, 202].map((cx, i) => (
+        {/* 三座行控站點節點 */}
+        {[16, 110, 204].map((cx, i) => (
           <circle
             key={cx}
             cx={cx}
-            cy="14"
-            r={i === 1 ? 4 : 3.2}
+            cy="23"
+            r={i === 1 ? 3.8 : 3}
             fill="currentColor"
             className="text-white dark:text-[#060c18]"
             stroke={i === 1 ? '#10b981' : '#06b6d4'}
@@ -442,21 +442,99 @@ export function OccSidebarMiniTrack2D({ collapsed }: { collapsed: boolean }) {
           />
         ))}
 
-        {/* 2D 迷你行控列車於底部軌道順暢巡航 */}
+        {/* 2D 迷你貨車於底部軌道順暢行駛 */}
         <g className="occ-sidebar-mini-train">
-          <rect
-            x="0"
-            y="8.5"
-            width="24"
-            height="10.5"
-            rx="3.5"
-            fill="#0284c7"
-            stroke="#bae6fd"
-            strokeWidth="0.9"
+          {/* 車頭照明光束 */}
+          <path
+            d="M 35 15 L 44 12.5 L 44 19.5 L 35 17.5 Z"
+            fill="#fef08a"
+            fillOpacity="0.32"
+            className="occ-headlight-cone"
           />
-          <rect x="3" y="11" width="5" height="3" rx="0.8" fill="#e0f2fe" />
-          <rect x="10" y="11" width="5" height="3" rx="0.8" fill="#e0f2fe" />
-          <rect x="17" y="11" width="4" height="3" rx="0.8" fill="#fef08a" />
+          {/* 車身（貨斗＋駕駛艙） */}
+          <g className="occ-vehicle-body-bob">
+            {/* 貨斗箱體 */}
+            <rect
+              x="2"
+              y="7"
+              width="21"
+              height="12"
+              rx="2"
+              fill="#0284c7"
+              stroke="#bae6fd"
+              strokeWidth="0.9"
+            />
+            <line
+              x1="4"
+              y1="15"
+              x2="21"
+              y2="15"
+              stroke="#38bdf8"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            />
+            <line
+              x1="9"
+              y1="8.8"
+              x2="9"
+              y2="13.2"
+              stroke="#e0f2fe"
+              strokeOpacity="0.5"
+              strokeWidth="0.8"
+            />
+            <line
+              x1="15.5"
+              y1="8.8"
+              x2="15.5"
+              y2="13.2"
+              stroke="#e0f2fe"
+              strokeOpacity="0.5"
+              strokeWidth="0.8"
+            />
+            <rect x="1.6" y="15" width="1.4" height="2.4" rx="0.5" fill="#fb7185" />
+            {/* 貨車駕駛艙 */}
+            <path
+              d="M 24 10 H 30.5 C 31.6 10 32.6 10.7 33.2 11.8 L 35 14.8 V 19 H 24 V 10 Z"
+              fill="#38bdf8"
+              stroke="#e0f2fe"
+              strokeWidth="0.9"
+              strokeLinejoin="round"
+            />
+            {/* 前擋風玻璃 */}
+            <path
+              d="M 25.8 11.3 H 30.2 L 32.4 14.3 H 25.8 V 11.3 Z"
+              fill="#082f49"
+              stroke="#bae6fd"
+              strokeWidth="0.6"
+            />
+            {/* 車頭燈 */}
+            <circle cx="34.4" cy="16.2" r="1.2" fill="#fef08a" />
+          </g>
+          {/* 2D 旋轉雙輪 */}
+          <g className="occ-wheel-spin">
+            <circle
+              cx="8.5"
+              cy="20.4"
+              r="2.9"
+              fill="#0f172a"
+              stroke="#cbd5e1"
+              strokeWidth="0.95"
+            />
+            <line x1="6.8" y1="20.4" x2="10.2" y2="20.4" stroke="#38bdf8" strokeWidth="0.75" />
+            <line x1="8.5" y1="18.7" x2="8.5" y2="22.1" stroke="#38bdf8" strokeWidth="0.75" />
+          </g>
+          <g className="occ-wheel-spin">
+            <circle
+              cx="29.5"
+              cy="20.4"
+              r="2.9"
+              fill="#0f172a"
+              stroke="#cbd5e1"
+              strokeWidth="0.95"
+            />
+            <line x1="27.8" y1="20.4" x2="31.2" y2="20.4" stroke="#38bdf8" strokeWidth="0.75" />
+            <line x1="29.5" y1="18.7" x2="29.5" y2="22.1" stroke="#38bdf8" strokeWidth="0.75" />
+          </g>
         </g>
       </svg>
     </div>
@@ -468,242 +546,317 @@ interface OccTelemetryStrip2DProps {
   upcomingCount: number;
   finishedCount: number;
   totalTrips: number;
-  dateLabel: string;
 }
 
 /**
- * 2D 捷運行控軌道巡航動態橫幅（置於行控儀表板軌道盤上方）
- * 以純 SVG + GPU transform 呈現 2D 捷運路線站點、雙向行控列車與信號光點
+ * 雙向軌道貨車巡航動態（整合於「車隊即時運行軌道模擬盤」右上角）
+ * 以純 SVG + GPU transform 呈現上行送出／下行回廠雙向 2D 貨車行駛動畫與即時燈號
  */
 export function OccTelemetryStrip2D({
   activeCount,
   upcomingCount,
   finishedCount,
   totalTrips,
-  dateLabel,
 }: OccTelemetryStrip2DProps) {
   return (
     <div
-      aria-label="捷運行控 2D 路線動態示意"
-      className="occ-panel occ-hud-corners relative overflow-hidden rounded-2xl border border-cyan-500/30 bg-gradient-to-r from-[#071224] via-[#0a1a33] to-[#071326] px-4 py-3 text-slate-100 shadow-lg shadow-slate-950/20"
+      aria-label="雙向軌道貨車巡航動態"
+      className="flex flex-wrap items-center gap-2.5 rounded-xl border border-cyan-500/30 bg-slate-950/80 px-3 py-1.5 shadow-inner shadow-cyan-950/50"
     >
-      {/* 極淡 2D 雷達掃描光束 */}
-      <div className="occ-scan-line" aria-hidden="true" />
-
-      <div className="relative z-10 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        {/* 左側行控辨識標題 */}
-        <div className="flex shrink-0 items-center gap-2.5">
-          <span className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-cyan-400/45 bg-cyan-500/15 text-cyan-300">
-            <Activity className="h-4 w-4" aria-hidden="true" />
-            <span className="occ-radar-ring" aria-hidden="true" />
-          </span>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono-num text-[11px] font-extrabold tracking-widest text-cyan-300 uppercase">
-                MRT-OCC 2D TELEMETRY
-              </span>
-              <span className="font-mono-num rounded bg-emerald-500/20 px-1.5 py-px text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-400/35">
-                {dateLabel}
-              </span>
-            </div>
-            <p className="text-[11px] font-medium text-slate-400">
-              全線車隊即時閉塞監控 · 雙向軌道巡航動態
-            </p>
-          </div>
-        </div>
-
-        {/* 中央 2D 捷運路線雙軌巡航 SVG 動畫 */}
-        <div
-          className="relative h-14 flex-1 overflow-hidden rounded-xl border border-cyan-500/20 bg-slate-950/70 px-2"
-          aria-hidden="true"
+      {/* 2D 雙向貨車行駛示意軌道 */}
+      <div
+        className="relative h-[50px] w-full min-w-[230px] flex-1 overflow-hidden rounded-lg border border-cyan-500/20 bg-[#050d1a] px-1 sm:w-[310px] sm:flex-none"
+        aria-hidden="true"
+      >
+        <svg
+          viewBox="0 0 340 54"
+          className="h-full w-full"
+          fill="none"
         >
-          <svg
-            viewBox="0 0 680 64"
-            preserveAspectRatio="none"
-            className="h-full w-full"
-            fill="none"
-          >
-            <defs>
-              <linearGradient id="occRailCyan" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stopColor="#0891b2" stopOpacity="0.3" />
-                <stop offset="50%" stopColor="#22d3ee" stopOpacity="0.95" />
-                <stop offset="100%" stopColor="#0891b2" stopOpacity="0.3" />
-              </linearGradient>
-              <linearGradient id="occRailEmerald" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stopColor="#059669" stopOpacity="0.25" />
-                <stop offset="50%" stopColor="#34d399" stopOpacity="0.9" />
-                <stop offset="100%" stopColor="#059669" stopOpacity="0.25" />
-              </linearGradient>
-            </defs>
+          <defs>
+            <linearGradient id="occRailCyan" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#0891b2" stopOpacity="0.3" />
+              <stop offset="50%" stopColor="#22d3ee" stopOpacity="0.95" />
+              <stop offset="100%" stopColor="#0891b2" stopOpacity="0.3" />
+            </linearGradient>
+            <linearGradient id="occRailEmerald" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#059669" stopOpacity="0.25" />
+              <stop offset="50%" stopColor="#34d399" stopOpacity="0.9" />
+              <stop offset="100%" stopColor="#059669" stopOpacity="0.25" />
+            </linearGradient>
+          </defs>
 
-            {/* 背景等距刻線 */}
-            {[85, 170, 255, 340, 425, 510, 595].map((x) => (
-              <line
-                key={x}
-                x1={x}
-                y1="6"
-                x2={x}
-                y2="58"
-                stroke="#1e3a5f"
-                strokeOpacity="0.35"
-                strokeWidth="1"
-                strokeDasharray="2 4"
-              />
-            ))}
-
-            {/* 路線聯絡道斜接線（仿捷運轉乘折線） */}
-            <path
-              d="M 190 22 L 222 44 M 458 44 L 490 22"
-              stroke="#38bdf8"
+          {/* 背景微刻線 */}
+          {[85, 170, 255].map((x) => (
+            <line
+              key={x}
+              x1={x}
+              y1="4"
+              x2={x}
+              y2="50"
+              stroke="#1e3a5f"
               strokeOpacity="0.35"
-              strokeWidth="1.5"
+              strokeWidth="1"
+              strokeDasharray="2 3"
             />
+          ))}
 
-            {/* 上行主線（送出線・青藍線） */}
-            <line
-              x1="28"
-              y1="22"
-              x2="652"
-              y2="22"
-              stroke="url(#occRailCyan)"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            />
-            <line
-              x1="28"
-              y1="22"
-              x2="652"
-              y2="22"
-              stroke="#67e8f9"
-              strokeOpacity="0.5"
-              strokeWidth="1.5"
-              strokeDasharray="6 18"
-              className="occ-svg-dash-forward"
-            />
+          {/* 上行送出線（青藍） */}
+          <line
+            x1="14"
+            y1="22"
+            x2="326"
+            y2="22"
+            stroke="url(#occRailCyan)"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+          <line
+            x1="14"
+            y1="22"
+            x2="326"
+            y2="22"
+            stroke="#67e8f9"
+            strokeOpacity="0.55"
+            strokeWidth="1.4"
+            strokeDasharray="5 15"
+            className="occ-svg-dash-forward"
+          />
 
-            {/* 下行主線（回廠線・翡翠線） */}
-            <line
-              x1="28"
-              y1="44"
-              x2="652"
-              y2="44"
-              stroke="url(#occRailEmerald)"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            />
-            <line
-              x1="28"
-              y1="44"
-              x2="652"
-              y2="44"
-              stroke="#6ee7b7"
-              strokeOpacity="0.5"
-              strokeWidth="1.5"
-              strokeDasharray="6 18"
-              className="occ-svg-dash-reverse"
-            />
+          {/* 下行回廠線（翡翠綠） */}
+          <line
+            x1="14"
+            y1="46"
+            x2="326"
+            y2="46"
+            stroke="url(#occRailEmerald)"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+          <line
+            x1="14"
+            y1="46"
+            x2="326"
+            y2="46"
+            stroke="#6ee7b7"
+            strokeOpacity="0.55"
+            strokeWidth="1.4"
+            strokeDasharray="5 15"
+            className="occ-svg-dash-reverse"
+          />
 
-            {/* 沿線車站節點（台北捷運圓點風格） */}
-            {[
-              { x: 42, label: 'DEPOT' },
-              { x: 190, label: 'ZONE-A' },
-              { x: 340, label: 'HUB' },
-              { x: 490, label: 'ZONE-B' },
-              { x: 638, label: 'SITE' },
-            ].map((st, idx) => (
-              <g key={st.label}>
-                <circle
-                  cx={st.x}
-                  cy="22"
-                  r={idx === 0 || idx === 2 ? 4.5 : 3.5}
-                  fill="#071224"
-                  stroke="#22d3ee"
-                  strokeWidth="2"
-                />
-                <circle
-                  cx={st.x}
-                  cy="44"
-                  r={idx === 0 || idx === 2 ? 4.5 : 3.5}
-                  fill="#071224"
-                  stroke="#34d399"
-                  strokeWidth="2"
-                />
-                <text
-                  x={st.x}
-                  y="11"
-                  textAnchor="middle"
-                  fill="#7dd3fc"
-                  fontSize="7"
-                  fontFamily="JetBrains Mono, monospace"
-                  fontWeight="700"
-                  opacity="0.85"
-                >
-                  {st.label}
-                </text>
-              </g>
-            ))}
+          {/* 沿線站點 */}
+          {[
+            { x: 24, label: 'DEPOT' },
+            { x: 170, label: 'HUB' },
+            { x: 316, label: 'SITE' },
+          ].map((st, idx) => (
+            <g key={st.label}>
+              <circle
+                cx={st.x}
+                cy="22"
+                r={idx === 1 ? 3.5 : 3}
+                fill="#050d1a"
+                stroke="#22d3ee"
+                strokeWidth="1.8"
+              />
+              <circle
+                cx={st.x}
+                cy="46"
+                r={idx === 1 ? 3.5 : 3}
+                fill="#050d1a"
+                stroke="#34d399"
+                strokeWidth="1.8"
+              />
+              <text
+                x={st.x}
+                y="8"
+                textAnchor="middle"
+                fill="#7dd3fc"
+                fontSize="6.5"
+                fontFamily="JetBrains Mono, monospace"
+                fontWeight="700"
+                opacity="0.85"
+              >
+                {st.label}
+              </text>
+            </g>
+          ))}
 
-            {/* 2D 上行行控列車（由左往右巡航） */}
-            <g className="occ-svg-train-outbound">
+          {/* 2D 上行送出貨車（由左往右行駛） */}
+          <g className="occ-svg-truck-outbound">
+            <path
+              d="M 35 14 L 44 11.5 L 44 18.5 L 35 16.5 Z"
+              fill="#fef08a"
+              fillOpacity="0.32"
+              className="occ-headlight-cone"
+            />
+            <g className="occ-vehicle-body-bob">
               <rect
-                x="0"
-                y="15"
-                width="34"
-                height="13"
-                rx="4"
-                fill="#06b6d4"
+                x="2"
+                y="6"
+                width="21"
+                height="12"
+                rx="2"
+                fill="#0891b2"
                 stroke="#cffafe"
-                strokeWidth="1"
+                strokeWidth="0.9"
               />
-              <rect x="4" y="18" width="7" height="4" rx="1" fill="#083344" />
-              <rect x="13" y="18" width="7" height="4" rx="1" fill="#083344" />
-              <rect x="22" y="18" width="8" height="4" rx="1" fill="#ecfeff" />
-              <circle cx="33" cy="21.5" r="2" fill="#fde047" />
+              <line
+                x1="4"
+                y1="14"
+                x2="21"
+                y2="14"
+                stroke="#22d3ee"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              />
+              <line
+                x1="9"
+                y1="7.8"
+                x2="9"
+                y2="12.2"
+                stroke="#cffafe"
+                strokeOpacity="0.45"
+                strokeWidth="0.8"
+              />
+              <line
+                x1="15.5"
+                y1="7.8"
+                x2="15.5"
+                y2="12.2"
+                stroke="#cffafe"
+                strokeOpacity="0.45"
+                strokeWidth="0.8"
+              />
+              <rect x="1.6" y="14" width="1.4" height="2.4" rx="0.5" fill="#fb7185" />
+              <path
+                d="M 24 9 H 30.5 C 31.6 9 32.6 9.7 33.2 10.8 L 35 13.8 V 18 H 24 V 9 Z"
+                fill="#22d3ee"
+                stroke="#ecfeff"
+                strokeWidth="0.9"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M 25.8 10.3 H 30.2 L 32.4 13.3 H 25.8 V 10.3 Z"
+                fill="#082f49"
+                stroke="#bae6fd"
+                strokeWidth="0.6"
+              />
+              <circle cx="34.4" cy="15.2" r="1.2" fill="#fef08a" />
             </g>
+            <g className="occ-wheel-spin">
+              <circle cx="8.5" cy="19.5" r="2.8" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+              <line x1="6.9" y1="19.5" x2="10.1" y2="19.5" stroke="#38bdf8" strokeWidth="0.7" />
+              <line x1="8.5" y1="17.9" x2="8.5" y2="21.1" stroke="#38bdf8" strokeWidth="0.7" />
+            </g>
+            <g className="occ-wheel-spin">
+              <circle cx="29.5" cy="19.5" r="2.8" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+              <line x1="27.9" y1="19.5" x2="31.1" y2="19.5" stroke="#38bdf8" strokeWidth="0.7" />
+              <line x1="29.5" y1="17.9" x2="29.5" y2="21.1" stroke="#38bdf8" strokeWidth="0.7" />
+            </g>
+          </g>
 
-            {/* 2D 下行回廠專車（由右往左巡航） */}
-            <g className="occ-svg-train-return">
+          {/* 2D 下行回廠貨車（由右往左行駛，車頭朝左） */}
+          <g className="occ-svg-truck-return">
+            <path
+              d="M 9 38 L 0 35.5 L 0 42.5 L 9 40.5 Z"
+              fill="#fef08a"
+              fillOpacity="0.3"
+              className="occ-headlight-cone"
+            />
+            <g className="occ-vehicle-body-bob">
+              {/* 車頭駕駛艙（朝左） */}
+              <path
+                d="M 20 33 H 13.5 C 12.4 33 11.4 33.7 10.8 34.8 L 9 37.8 V 42 H 20 V 33 Z"
+                fill="#34d399"
+                stroke="#ecfdf5"
+                strokeWidth="0.9"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M 18.2 34.3 H 13.8 L 11.6 37.3 H 18.2 V 34.3 Z"
+                fill="#064e3b"
+                stroke="#a7f3d0"
+                strokeWidth="0.6"
+              />
+              <circle cx="9.6" cy="39.2" r="1.2" fill="#fef08a" />
+              {/* 貨斗箱體（右側） */}
               <rect
-                x="0"
-                y="37"
-                width="34"
-                height="13"
-                rx="4"
-                fill="#10b981"
+                x="21"
+                y="30"
+                width="21"
+                height="12"
+                rx="2"
+                fill="#059669"
                 stroke="#d1fae5"
-                strokeWidth="1"
+                strokeWidth="0.9"
               />
-              <rect x="4" y="40" width="8" height="4" rx="1" fill="#ecfdf5" />
-              <rect x="14" y="40" width="7" height="4" rx="1" fill="#064e3b" />
-              <rect x="23" y="40" width="7" height="4" rx="1" fill="#064e3b" />
-              <circle cx="1" cy="43.5" r="2" fill="#f9a8d4" />
+              <line
+                x1="23"
+                y1="38"
+                x2="40"
+                y2="38"
+                stroke="#34d399"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              />
+              <line
+                x1="28"
+                y1="31.8"
+                x2="28"
+                y2="36.2"
+                stroke="#d1fae5"
+                strokeOpacity="0.45"
+                strokeWidth="0.8"
+              />
+              <line
+                x1="34.5"
+                y1="31.8"
+                x2="34.5"
+                y2="36.2"
+                stroke="#d1fae5"
+                strokeOpacity="0.45"
+                strokeWidth="0.8"
+              />
+              <rect x="41" y="38" width="1.4" height="2.4" rx="0.5" fill="#fb7185" />
             </g>
-          </svg>
-        </div>
+            <g className="occ-wheel-spin">
+              <circle cx="14.5" cy="43.5" r="2.8" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+              <line x1="12.9" y1="43.5" x2="16.1" y2="43.5" stroke="#34d399" strokeWidth="0.7" />
+              <line x1="14.5" y1="41.9" x2="14.5" y2="45.1" stroke="#34d399" strokeWidth="0.7" />
+            </g>
+            <g className="occ-wheel-spin">
+              <circle cx="35.5" cy="43.5" r="2.8" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+              <line x1="33.9" y1="43.5" x2="37.1" y2="43.5" stroke="#34d399" strokeWidth="0.7" />
+              <line x1="35.5" y1="41.9" x2="35.5" y2="45.1" stroke="#34d399" strokeWidth="0.7" />
+            </g>
+          </g>
+        </svg>
+      </div>
 
-        {/* 右側精簡數據燈號 */}
-        <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
-          <div className="flex items-center gap-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5">
-            <span className="occ-beacon h-2 w-2 rounded-full bg-emerald-400" />
-            <span className="text-[11px] text-emerald-200/90">行駛中</span>
-            <strong className="font-mono-num text-sm font-black text-emerald-300">
-              {activeCount}
-            </strong>
-          </div>
-          <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5">
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
-            <span className="text-[11px] text-amber-200/90">待發</span>
-            <strong className="font-mono-num text-sm font-black text-amber-300">
-              {upcomingCount}
-            </strong>
-          </div>
-          <div className="flex items-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-1.5">
-            <span className="h-2 w-2 rounded-full bg-cyan-400" />
-            <span className="text-[11px] text-cyan-200/90">完成</span>
-            <strong className="font-mono-num text-sm font-black text-cyan-200">
-              {finishedCount}/{totalTrips}
-            </strong>
-          </div>
+      {/* 精簡即時狀態燈號 */}
+      <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
+        <div className="flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2 py-1">
+          <span className="occ-beacon h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          <span className="text-emerald-200/90">行駛</span>
+          <strong className="font-mono-num text-xs font-black text-emerald-300">
+            {activeCount}
+          </strong>
+        </div>
+        <div className="flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+          <span className="text-amber-200/90">待發</span>
+          <strong className="font-mono-num text-xs font-black text-amber-300">
+            {upcomingCount}
+          </strong>
+        </div>
+        <div className="flex items-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-2 py-1">
+          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+          <span className="text-cyan-200/90">完成</span>
+          <strong className="font-mono-num text-xs font-black text-cyan-200">
+            {finishedCount}/{totalTrips}
+          </strong>
         </div>
       </div>
     </div>

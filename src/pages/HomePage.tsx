@@ -706,16 +706,7 @@ export function HomePage() {
 
   return (
     <div className="space-y-6">
-      {/* 0. 捷運行控中心 2D 路線動態遙測條（雙向軌道巡航列車與即時燈號） */}
-      <OccTelemetryStrip2D
-        activeCount={kpi.activeCount}
-        upcomingCount={kpi.upcomingCount}
-        finishedCount={kpi.finishedCount}
-        totalTrips={kpi.selectedDayDispatches.length}
-        dateLabel={mimicDate}
-      />
-
-      {/* 1. OCC 主監視牆：車隊即時運行軌道模擬盤 (Mimic Track Board) */}
+      {/* 1. OCC 主監視牆：車隊即時運行軌道模擬盤（右上角合併整合雙向軌道貨車巡航動態） */}
       <section
         aria-label="車隊即時運行軌道模擬盤"
         className="occ-mimic-board occ-hud-corners relative overflow-hidden rounded-2xl"
@@ -723,10 +714,12 @@ export function HomePage() {
         <div className="occ-scan-line" aria-hidden="true" />
         {/* Top Mimic Header */}
         <div className="flex flex-col gap-3 border-b border-cyan-500/20 bg-slate-950/55 px-5 py-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* 第一列：左側標題 ＋ 右上角整合「雙向軌道貨車巡航動態」 */}
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
+              <span className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-400/45 bg-cyan-500/15 text-cyan-300">
                 <Radio className="h-4 w-4" aria-hidden="true" />
+                <span className="occ-radar-ring" aria-hidden="true" />
               </span>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -757,7 +750,17 @@ export function HomePage() {
               </div>
             </div>
 
-            {/* 切換檢視日期控制列 + 依車輛/依司機切換 + 快速動作 */}
+            {/* 右上角整合：雙向軌道貨車巡航動態與即時燈號 */}
+            <OccTelemetryStrip2D
+              activeCount={kpi.activeCount}
+              upcomingCount={kpi.upcomingCount}
+              finishedCount={kpi.finishedCount}
+              totalTrips={kpi.selectedDayDispatches.length}
+            />
+          </div>
+
+          {/* 第二列：分軌切換、日期切換與快速動作列 */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-cyan-500/15 pt-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <div
                 role="tablist"
@@ -832,7 +835,9 @@ export function HomePage() {
                   今天
                 </button>
               </div>
+            </div>
 
+            <div className="flex flex-wrap items-center gap-2">
               {permissions.dashboard.edit && (
                 <button
                   type="button"

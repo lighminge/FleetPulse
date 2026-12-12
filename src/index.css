@@ -554,12 +554,46 @@ html {
   }
 }
 
-.occ-svg-train-outbound {
-  transform: translateX(180px);
+@keyframes occ-truck-compact-right {
+  0% {
+    transform: translateX(12px);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(282px);
+    opacity: 0;
+  }
 }
 
-.occ-svg-train-return {
-  transform: translateX(430px);
+@keyframes occ-truck-compact-left {
+  0% {
+    transform: translateX(282px);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(12px);
+    opacity: 0;
+  }
+}
+
+.occ-svg-truck-outbound {
+  transform: translateX(96px);
+}
+
+.occ-svg-truck-return {
+  transform: translateX(198px);
 }
 
 .occ-svg-empty-scout {
@@ -597,14 +631,14 @@ html {
     animation: occ-svg-dash-move-rev 4.6s linear infinite;
   }
 
-  :root:not([data-occ-motion="paused"]) .occ-svg-train-outbound {
+  :root:not([data-occ-motion="paused"]) .occ-svg-truck-outbound {
     will-change: transform, opacity;
-    animation: occ-train-cruise-right 11s linear infinite;
+    animation: occ-truck-compact-right 8.5s linear infinite;
   }
 
-  :root:not([data-occ-motion="paused"]) .occ-svg-train-return {
+  :root:not([data-occ-motion="paused"]) .occ-svg-truck-return {
     will-change: transform, opacity;
-    animation: occ-train-cruise-left 13s linear infinite;
+    animation: occ-truck-compact-left 9.6s linear infinite;
   }
 
   :root:not([data-occ-motion="paused"]) .occ-svg-empty-scout {
@@ -846,36 +880,185 @@ html {
   }
 }
 
-@keyframes occ-signal-bar-bounce {
+/* 左側功能列各模組最右方插圖之專屬 2D 動畫（純 GPU transform + opacity，支援手動暫停） */
+@keyframes occ-icon-pulse-2d {
   0%, 100% {
-    transform: scaleY(0.35);
+    transform: scale(1) translateY(0);
   }
   50% {
-    transform: scaleY(1);
+    transform: scale(1.14) translateY(-1.5px);
   }
 }
 
-.occ-signal-bar {
-  transform-origin: bottom center;
-  transform: scaleY(0.7);
+@keyframes occ-icon-print-2d {
+  0%, 100% {
+    transform: translateY(0) scaleY(1);
+  }
+  40% {
+    transform: translateY(-2px) scaleY(1.06);
+  }
+  70% {
+    transform: translateY(1px) scaleY(0.96);
+  }
+}
+
+@keyframes occ-icon-swing-2d {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-10deg) scale(1.06);
+  }
+  75% {
+    transform: rotate(10deg) scale(1.06);
+  }
+}
+
+@keyframes occ-icon-bounce-2d {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  35% {
+    transform: translateY(-3px) scale(1.08);
+  }
+  65% {
+    transform: translateY(0.5px) scale(0.97);
+  }
+}
+
+@keyframes occ-icon-float-2d {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(-4deg);
+  }
+}
+
+@keyframes occ-icon-nod-2d {
+  0%, 100% {
+    transform: rotate(0deg) translateX(0);
+  }
+  35% {
+    transform: rotate(-7deg) translateY(-1px);
+  }
+  70% {
+    transform: rotate(6deg) translateY(0.5px);
+  }
+}
+
+@keyframes occ-icon-drive-2d {
+  0%, 100% {
+    transform: translateX(0) translateY(0);
+  }
+  30% {
+    transform: translateX(2.5px) translateY(-1px);
+  }
+  60% {
+    transform: translateX(1px) translateY(0.5px);
+  }
+  80% {
+    transform: translateX(-1.5px) translateY(-0.5px);
+  }
+}
+
+@keyframes occ-icon-chart-2d {
+  0%, 100% {
+    transform: scaleY(1) translateY(0);
+  }
+  50% {
+    transform: scaleY(1.16) translateY(-1.5px);
+  }
+}
+
+@keyframes occ-icon-wave-2d {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+  }
+  40% {
+    transform: scale(1.1) rotate(-6deg);
+  }
+  75% {
+    transform: scale(1.06) rotate(5deg);
+  }
+}
+
+@keyframes occ-icon-rise-2d {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.08);
+  }
+}
+
+@keyframes occ-icon-shield-2d {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 1;
+  }
+}
+
+.occ-nav-icon-2d {
+  transform-origin: center;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-occ-motion="paused"]) .occ-signal-bar-1 {
-    animation: occ-signal-bar-bounce 1.2s ease-in-out infinite;
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-pulse {
+    animation: occ-icon-pulse-2d 2.8s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
   }
-  :root:not([data-occ-motion="paused"]) .occ-signal-bar-2 {
-    animation: occ-signal-bar-bounce 1.2s ease-in-out 0.25s infinite;
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-print {
+    animation: occ-icon-print-2d 2.6s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
   }
-  :root:not([data-occ-motion="paused"]) .occ-signal-bar-3 {
-    animation: occ-signal-bar-bounce 1.2s ease-in-out 0.5s infinite;
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-swing {
+    animation: occ-icon-swing-2d 3s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
+  }
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-bounce {
+    animation: occ-icon-bounce-2d 2.5s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
+  }
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-float {
+    animation: occ-icon-float-2d 3.1s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
+  }
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-nod {
+    animation: occ-icon-nod-2d 2.9s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
+  }
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-drive {
+    animation: occ-icon-drive-2d 2.2s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
+  }
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-chart {
+    transform-origin: bottom center;
+    animation: occ-icon-chart-2d 2.7s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
+  }
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-wave {
+    animation: occ-icon-wave-2d 3.2s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
+  }
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-rise {
+    animation: occ-icon-rise-2d 2.9s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
+  }
+  :root:not([data-occ-motion="paused"]) .occ-icon-anim-shield {
+    animation: occ-icon-shield-2d 2.6s ease-in-out infinite;
+    animation-delay: var(--nav-icon-delay, 0s);
   }
 }
 
-/* 左側欄底部 2D 迷你巡航列車 */
+/* 左側欄底部 2D 迷你貨車行駛動畫 */
 @keyframes occ-sidebar-train-cruise {
   0% {
-    transform: translateX(14px);
+    transform: translateX(8px);
     opacity: 0;
   }
   10% {
@@ -885,19 +1068,19 @@ html {
     opacity: 1;
   }
   100% {
-    transform: translateX(182px);
+    transform: translateX(168px);
     opacity: 0;
   }
 }
 
 .occ-sidebar-mini-train {
-  transform: translateX(96px);
+  transform: translateX(86px);
 }
 
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-occ-motion="paused"]) .occ-sidebar-mini-train {
     will-change: transform, opacity;
-    animation: occ-sidebar-train-cruise 8.5s linear infinite;
+    animation: occ-sidebar-train-cruise 8s linear infinite;
   }
 }
 
