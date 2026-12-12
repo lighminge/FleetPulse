@@ -22,6 +22,11 @@ import {
   resolveSessionPermissions,
 } from '../lib/permissions';
 import { ThemeToggle } from '../components/ui/ThemeToggle';
+import {
+  OccLoginBackdrop2D,
+  OccMotionToggleButton,
+} from '../components/ui/OccMetro2DScene';
+import { useOccMotionPreference } from '../lib/occMotion';
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -36,6 +41,7 @@ export function LoginPage() {
   // 防止瀏覽器於載入登入畫面時自動帶入密碼（聚焦輸入時即解鎖可打字）
   const [passwordReadOnly, setPasswordReadOnly] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { motionPaused, toggleMotionPaused } = useOccMotionPreference();
 
   const handleAccountLogin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,9 +82,15 @@ export function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-dvh w-full flex-col justify-between overflow-x-hidden bg-slate-100 text-slate-900 dark:bg-[#050b16] dark:text-slate-100">
-      {/* 頂部行控多彩識別條 */}
-      <div className="grid h-1.5 w-full grid-cols-11 shrink-0" aria-hidden="true">
+    <div className="occ-canvas relative flex min-h-dvh w-full flex-col justify-between overflow-x-hidden bg-slate-100 text-slate-900 dark:bg-[#050b16] dark:text-slate-100">
+      {/* 2D 捷運行控路網動態背景 */}
+      <OccLoginBackdrop2D />
+
+      {/* 頂部行控多彩識別條（附柔和流光） */}
+      <div
+        className="occ-metro-strip relative z-10 grid h-1.5 w-full grid-cols-11 shrink-0"
+        aria-hidden="true"
+      >
         <div className="bg-cyan-500" />
         <div className="bg-yellow-500" />
         <div className="bg-blue-600" />
@@ -93,10 +105,11 @@ export function LoginPage() {
       </div>
 
       {/* 頂部狀態與主題切換列 */}
-      <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-4 pt-5 sm:px-6">
+      <header className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between px-4 pt-5 sm:px-6">
         <div className="flex items-center gap-3">
           <div className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-cyan-400/50 bg-slate-950 text-cyan-400 shadow-md shadow-cyan-500/20">
             <Radio className="h-5 w-5" aria-hidden="true" />
+            <span className="occ-radar-ring" aria-hidden="true" />
             <span
               className="occ-beacon absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 bg-emerald-400"
               aria-hidden="true"
@@ -137,17 +150,21 @@ export function LoginPage() {
               </>
             )}
           </span>
+          <OccMotionToggleButton
+            paused={motionPaused}
+            onToggle={toggleMotionPaused}
+          />
           <ThemeToggle />
         </div>
       </header>
 
       {/* 主登入卡片區 */}
-      <main className="mx-auto flex w-full max-w-5xl flex-1 items-center justify-center px-4 py-8 sm:px-6">
+      <main className="occ-page-enter relative z-10 mx-auto flex w-full max-w-5xl flex-1 items-center justify-center px-4 py-8 sm:px-6">
         <div className="grid w-full grid-cols-1 gap-6 lg:grid-cols-12">
           {/* 左側：系統人員帳號密碼登入 */}
           <section
             aria-label="系統帳號密碼登入"
-            className="occ-panel relative overflow-hidden rounded-3xl p-6 sm:p-8 lg:col-span-7"
+            className="occ-panel occ-hud-corners occ-card-lift relative overflow-hidden rounded-3xl p-6 backdrop-blur-md sm:p-8 lg:col-span-7"
           >
             <div
               className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600"
@@ -287,7 +304,7 @@ export function LoginPage() {
           {/* 右側：司機免帳號密碼快速登入專區 */}
           <section
             aria-label="司機免帳號密碼快速登入"
-            className="relative flex flex-col justify-between overflow-hidden rounded-3xl border-2 border-emerald-400/60 bg-gradient-to-br from-emerald-50 via-teal-50/90 to-cyan-50 p-6 shadow-xl shadow-emerald-900/5 sm:p-8 lg:col-span-5 dark:border-emerald-500/45 dark:from-[#06201b] dark:via-[#081c24] dark:to-[#071525]"
+            className="occ-card-lift relative flex flex-col justify-between overflow-hidden rounded-3xl border-2 border-emerald-400/60 bg-gradient-to-br from-emerald-50/95 via-teal-50/90 to-cyan-50/95 p-6 shadow-xl shadow-emerald-900/5 backdrop-blur-md sm:p-8 lg:col-span-5 dark:border-emerald-500/45 dark:from-[#06201b]/95 dark:via-[#081c24]/95 dark:to-[#071525]/95"
           >
             <div
               className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500"
@@ -345,7 +362,7 @@ export function LoginPage() {
       </main>
 
       {/* 底部版權資訊 */}
-      <footer className="pb-5 text-center text-[11px] font-medium text-slate-400 dark:text-slate-500">
+      <footer className="relative z-10 pb-5 text-center text-[11px] font-medium text-slate-400 dark:text-slate-500">
         FleetPulse OCC 企業派車管理系統 · 權限控管與即時行控平台
       </footer>
     </div>

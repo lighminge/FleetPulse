@@ -153,7 +153,7 @@ html {
   letter-spacing: 0.04em;
 }
 
-/* 狀態 LED 燈號呼吸動畫 */
+/* 狀態 LED 燈號呼吸動畫（opt-in 動態並支援手動暫停，頻率低於 1Hz 符合 WCAG 2.3.1） */
 @keyframes occ-beacon-pulse {
   0%, 100% {
     opacity: 1;
@@ -165,13 +165,465 @@ html {
   }
 }
 
-.occ-beacon {
-  animation: occ-beacon-pulse 1.8s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-beacon {
+    animation: occ-beacon-pulse 2.2s ease-in-out infinite;
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .occ-beacon {
-    animation: none;
+/* ==================== 捷運行控中心 2D 動態視覺系統 (Compositor-Only) ==================== */
+
+/* 1. 頁面切換順滑進場（僅使用 opacity + transform） */
+@keyframes occ-page-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-page-enter {
+    animation: occ-page-fade-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+/* 2. 行控機箱邊角科技飾線 (HUD Corner Reticles) + 精緻懸停微浮升 */
+.occ-hud-corners::before,
+.occ-hud-corners::after {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+  z-index: 2;
+  border-color: rgba(34, 211, 238, 0.55);
+}
+
+.occ-hud-corners::before {
+  top: 6px;
+  left: 6px;
+  border-top: 2px solid;
+  border-left: 2px solid;
+  border-top-left-radius: 4px;
+}
+
+.occ-hud-corners::after {
+  right: 6px;
+  bottom: 6px;
+  border-right: 2px solid;
+  border-bottom: 2px solid;
+  border-bottom-right-radius: 4px;
+}
+
+.occ-card-lift {
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    border-color 0.22s ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-card-lift:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px -12px rgba(2, 132, 199, 0.28);
+  }
+}
+
+/* 3. 深色行控監視牆極淡 2D 雷達掃描光束 */
+@keyframes occ-radar-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(480%);
+  }
+}
+
+.occ-scan-line {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 24%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(34, 211, 238, 0.08) 50%,
+    transparent 100%
+  );
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-scan-line {
+    opacity: 1;
+    will-change: transform;
+    animation: occ-radar-sweep 7.5s linear infinite;
+  }
+}
+
+/* 4. 品牌無線電與即時時間探頭 2D 電波擴散圓環 */
+@keyframes occ-radar-ripple {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.7;
+  }
+  80%, 100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.occ-radar-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 1.5px solid rgba(34, 211, 238, 0.65);
+  pointer-events: none;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-radar-ring {
+    animation: occ-radar-ripple 2.8s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+  }
+}
+
+/* 5. 軌道模擬盤車道線 2D 閉塞電流光束流動 */
+@keyframes occ-track-signal-flow {
+  0% {
+    transform: translateX(-120%);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateX(760%);
+    opacity: 0;
+  }
+}
+
+.occ-track-flow {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 14%;
+  height: 2px;
+  transform: translateY(-50%) translateX(-120%);
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(34, 211, 238, 0.9),
+    rgba(52, 211, 153, 0.95),
+    transparent
+  );
+  pointer-events: none;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-track-flow {
+    will-change: transform, opacity;
+    animation: occ-track-signal-flow var(--track-flow-duration, 5.2s) linear infinite;
+    animation-delay: var(--track-flow-delay, 0s);
+  }
+}
+
+/* 6. 行控即時時間游標頂部 2D 雷達脈衝點 */
+@keyframes occ-cursor-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.8);
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+}
+
+.occ-now-cursor-ring {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  border: 1.5px solid rgba(251, 113, 133, 0.9);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-now-cursor-ring {
+    animation: occ-cursor-ripple 2.4s ease-out infinite;
+  }
+}
+
+/* 7. 已發車／行駛中車次方塊的 2D 邊緣光澤流過效果 */
+@keyframes occ-train-sheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(340%) skewX(-18deg);
+  }
+}
+
+.occ-train-sheen {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 36%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.16),
+    transparent
+  );
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-train-sheen {
+    opacity: 1;
+    animation: occ-train-sheen 3.8s ease-in-out infinite;
+  }
+}
+
+/* 8. 頂部捷運多色識別條微妙流光 */
+@keyframes occ-strip-glint {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(500%);
+  }
+}
+
+.occ-metro-strip {
+  position: relative;
+  overflow: hidden;
+}
+
+.occ-metro-strip::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 22%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.55),
+    transparent
+  );
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-metro-strip::after {
+    opacity: 1;
+    animation: occ-strip-glint 6s linear infinite;
+  }
+}
+
+/* 9. 2D SVG 捷運行控路線虛線電流與列車巡航（GPU transform + stroke-dashoffset） */
+@keyframes occ-svg-dash-move {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -48;
+  }
+}
+
+@keyframes occ-svg-dash-move-rev {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 48;
+  }
+}
+
+@keyframes occ-train-cruise-right {
+  0% {
+    transform: translateX(34px);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(612px);
+    opacity: 0;
+  }
+}
+
+@keyframes occ-train-cruise-left {
+  0% {
+    transform: translateX(612px);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(34px);
+    opacity: 0;
+  }
+}
+
+@keyframes occ-empty-scout-move {
+  0% {
+    transform: translateX(52px);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.95;
+  }
+  90% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(480px);
+    opacity: 0;
+  }
+}
+
+@keyframes occ-login-train-top-move {
+  0% {
+    transform: translateX(410px);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.9;
+  }
+  90% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(995px);
+    opacity: 0;
+  }
+}
+
+@keyframes occ-login-train-bottom-move {
+  0% {
+    transform: translateX(935px);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.9;
+  }
+  90% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(380px);
+    opacity: 0;
+  }
+}
+
+@keyframes occ-svg-ring-pulse {
+  0% {
+    opacity: 0.75;
+    transform: scale(0.75);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+.occ-svg-train-outbound {
+  transform: translateX(180px);
+}
+
+.occ-svg-train-return {
+  transform: translateX(430px);
+}
+
+.occ-svg-empty-scout {
+  transform: translateX(160px);
+}
+
+.occ-login-train-top {
+  transform: translateX(680px);
+}
+
+.occ-login-train-bottom {
+  transform: translateX(620px);
+}
+
+.occ-svg-pulse-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0.35;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-svg-dash-forward {
+    animation: occ-svg-dash-move 2.4s linear infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-svg-dash-reverse {
+    animation: occ-svg-dash-move-rev 2.6s linear infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-svg-dash-slow {
+    animation: occ-svg-dash-move 4.2s linear infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-svg-dash-reverse-slow {
+    animation: occ-svg-dash-move-rev 4.6s linear infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-svg-train-outbound {
+    will-change: transform, opacity;
+    animation: occ-train-cruise-right 11s linear infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-svg-train-return {
+    will-change: transform, opacity;
+    animation: occ-train-cruise-left 13s linear infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-svg-empty-scout {
+    will-change: transform, opacity;
+    animation: occ-empty-scout-move 8s ease-in-out infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-login-train-top {
+    will-change: transform, opacity;
+    animation: occ-login-train-top-move 12s linear infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-login-train-bottom {
+    will-change: transform, opacity;
+    animation: occ-login-train-bottom-move 14s linear infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-svg-pulse-ring {
+    animation: occ-svg-ring-pulse 2.6s ease-out infinite;
   }
 }
 
@@ -273,16 +725,63 @@ html {
   font-variant-numeric: tabular-nums;
 }
 
-/* 原生 <dialog> 滾動隔離與頂層顯示規則 (遵循 modern-web-guidance dialog 規範) */
+/* 原生 <dialog> 滾動隔離與頂層平滑進出場動畫 (遵循 modern-web-guidance animate-to-from-top-layer 規範) */
 dialog:modal {
   overscroll-behavior: contain;
 }
 
+dialog {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-behavior: allow-discrete;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(0.96) translateY(8px);
+  }
+}
+
+dialog[open] {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(1) translateY(0);
+
+    @starting-style {
+      transform: scale(0.96) translateY(8px);
+    }
+  }
+}
+
 dialog::backdrop {
-  background: rgba(4, 10, 22, 0.72);
+  background-color: rgba(4, 10, 22, 0);
   backdrop-filter: blur(6px);
   overflow: hidden;
   overscroll-behavior: contain;
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog[open]::backdrop {
+  background-color: rgba(4, 10, 22, 0.72);
+
+  @starting-style {
+    background-color: rgba(4, 10, 22, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog,
+  dialog::backdrop {
+    transition-duration: 0.1s;
+  }
 }
 
 /* 響應式資料表容器 (遵循 modern-web-guidance responsive-table 規範) */

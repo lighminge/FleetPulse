@@ -1489,7 +1489,7 @@ export function DailyDispatchPage() {
                           );
                         })}
 
-                        {/* 當下即時時間垂直線（與行控儀表板軌道模擬盤同步） */}
+                        {/* 當下即時時間垂直線（與行控儀表板軌道模擬盤同步，含 2D 雷達波紋探頭） */}
                         {driverScheduleOverview.nowPercent !== null && (
                           <span
                             style={{
@@ -1497,7 +1497,10 @@ export function DailyDispatchPage() {
                             }}
                             aria-hidden="true"
                             className="pointer-events-none absolute inset-y-0 z-30 w-0.5 bg-rose-500/90 shadow-sm shadow-rose-500/60"
-                          />
+                          >
+                            <span className="occ-now-cursor-ring" />
+                            <span className="absolute top-0 left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-rose-400 shadow-sm shadow-rose-400" />
+                          </span>
                         )}
 
                         {/* 休假特別顯示區塊 */}

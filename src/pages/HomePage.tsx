@@ -32,6 +32,10 @@ import { useFleetStore } from '../store/useFleetStore';
 import { ReturnToFactoryModal } from '../components/dispatch/ReturnToFactoryModal';
 import { WeatherIcon } from '../components/ui/WeatherBadge';
 import {
+  OccEmptyTrack2D,
+  OccTelemetryStrip2D,
+} from '../components/ui/OccMetro2DScene';
+import {
   calculateActualDuration,
   formatLocalDate,
   getCurrentMonthString,
@@ -698,11 +702,21 @@ export function HomePage() {
 
   return (
     <div className="space-y-6">
+      {/* 0. 捷運行控中心 2D 路線動態遙測條（雙向軌道巡航列車與即時燈號） */}
+      <OccTelemetryStrip2D
+        activeCount={kpi.activeCount}
+        upcomingCount={kpi.upcomingCount}
+        finishedCount={kpi.finishedCount}
+        totalTrips={kpi.selectedDayDispatches.length}
+        dateLabel={mimicDate}
+      />
+
       {/* 1. OCC 主監視牆：車隊即時運行軌道模擬盤 (Mimic Track Board) */}
       <section
         aria-label="車隊即時運行軌道模擬盤"
-        className="occ-mimic-board overflow-hidden rounded-2xl"
+        className="occ-mimic-board occ-hud-corners relative overflow-hidden rounded-2xl"
       >
+        <div className="occ-scan-line" aria-hidden="true" />
         {/* Top Mimic Header */}
         <div className="flex flex-col gap-3 border-b border-cyan-500/20 bg-slate-950/55 px-5 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -934,31 +948,7 @@ export function HomePage() {
         <div className="px-5 py-4">
           {mimicData.lanes.length === 0 ? (
             <div className="rounded-xl border border-dashed border-cyan-500/30 bg-slate-950/45 px-6 py-7 text-center">
-              <div
-                className="mx-auto mb-4 flex max-w-xl items-center justify-between gap-2"
-                aria-hidden="true"
-              >
-                <div className="flex flex-col items-center gap-1">
-                  <span className="h-3.5 w-3.5 rounded-full border-2 border-cyan-400 bg-slate-950" />
-                  <span className="font-mono-num text-[10px] text-cyan-300/80">
-                    DEPOT 調度站
-                  </span>
-                </div>
-                <div className="h-0.5 flex-1 bg-gradient-to-r from-cyan-400/70 via-emerald-400/50 to-cyan-400/70" />
-                <div className="flex flex-col items-center gap-1">
-                  <span className="occ-beacon h-3.5 w-3.5 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/60" />
-                  <span className="font-mono-num text-[10px] font-bold text-emerald-300">
-                    LINE CLEAR
-                  </span>
-                </div>
-                <div className="h-0.5 flex-1 bg-gradient-to-r from-cyan-400/70 via-emerald-400/50 to-cyan-400/70" />
-                <div className="flex flex-col items-center gap-1">
-                  <span className="h-3.5 w-3.5 rounded-full border-2 border-cyan-400 bg-slate-950" />
-                  <span className="font-mono-num text-[10px] text-cyan-300/80">
-                    VENDORS 各廠站
-                  </span>
-                </div>
-              </div>
+              <OccEmptyTrack2D />
               <p className="text-sm font-semibold text-slate-200">
                 {mimicData.isToday ? '今日' : mimicData.isFuture ? '預排日' : '歷史日'}
                 （{mimicDate}）全線軌道淨空 · 尚無排定派車車次
@@ -1144,9 +1134,17 @@ export function HomePage() {
                         }`}
                       >
                         <div
-                          className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-slate-700/80"
+                          className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 overflow-hidden bg-slate-700/80"
                           aria-hidden="true"
-                        />
+                        >
+                          <span
+                            className="occ-track-flow"
+                            style={{
+                              ['--track-flow-duration' as string]: `${5.2 + (laneIdx % 3) * 0.9}s`,
+                              ['--track-flow-delay' as string]: `${(laneIdx % 4) * 0.85}s`,
+                            }}
+                          />
+                        </div>
 
                         {mimicData.ticks.map((h) => {
                           const leftPct =
@@ -1167,7 +1165,10 @@ export function HomePage() {
                             style={{ left: `${mimicData.nowPercent}%` }}
                             className="pointer-events-none absolute -top-2 -bottom-2 z-20 w-0.5 bg-rose-500/85 shadow-sm shadow-rose-500/60"
                             aria-hidden="true"
-                          />
+                          >
+                            <span className="occ-now-cursor-ring" />
+                            <span className="absolute -top-1 left-1/2 h-2 w-2 -translate-x-1/2 rounded-full bg-rose-400 shadow-sm shadow-rose-400" />
+                          </span>
                         )}
 
                         {/* Dispatch Train Blocks + 不重疊浮貼印章（窄方塊自動並排隔開、寬方塊左右分列） */}
@@ -1370,6 +1371,14 @@ export function HomePage() {
                                   splitCargo.hasAny ? 'pt-1 pb-4.5' : 'py-1'
                                 } ${blockStyle}`}
                               >
+                                {(!d.returnedToFactoryAt &&
+                                  !d.arrivedAt &&
+                                  (Boolean(d.departedAt) || status === 'active')) && (
+                                  <span
+                                    className="occ-train-sheen"
+                                    aria-hidden="true"
+                                  />
+                                )}
                                 <div className="flex min-w-0 flex-col justify-center gap-0.5 leading-tight">
                                   <div className="flex w-full min-w-0 items-center gap-1 text-[11px]">
                                     <span
@@ -1863,7 +1872,7 @@ export function HomePage() {
         {kpiViewMode === 'fleet' ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           {/* KPI 1：今日／指定日派車任務（含已完成，與軌道模擬盤日期同步） */}
-          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
+          <div className="occ-panel occ-card-lift relative overflow-hidden rounded-2xl p-4 sm:p-5">
             <div
               className="absolute inset-x-0 top-0 h-1 bg-cyan-500"
               aria-hidden="true"
@@ -1908,7 +1917,7 @@ export function HomePage() {
           </div>
 
           {/* KPI 2：今日送出物料（取代服役可用編組，與軌道模擬盤日期同步） */}
-          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
+          <div className="occ-panel occ-card-lift relative overflow-hidden rounded-2xl p-4 sm:p-5">
             <div
               className="absolute inset-x-0 top-0 h-1 bg-orange-500"
               aria-hidden="true"
@@ -1960,7 +1969,7 @@ export function HomePage() {
           </div>
 
           {/* KPI 3：今日回廠物料（置於今日送出物料右方，與軌道模擬盤日期同步） */}
-          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
+          <div className="occ-panel occ-card-lift relative overflow-hidden rounded-2xl p-4 sm:p-5">
             <div
               className="absolute inset-x-0 top-0 h-1 bg-pink-600"
               aria-hidden="true"
@@ -2012,7 +2021,7 @@ export function HomePage() {
           </div>
 
           {/* KPI 4：本月加油支出 */}
-          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
+          <div className="occ-panel occ-card-lift relative overflow-hidden rounded-2xl p-4 sm:p-5">
             <div
               className="absolute inset-x-0 top-0 h-1 bg-emerald-500"
               aria-hidden="true"
@@ -2048,7 +2057,7 @@ export function HomePage() {
           </div>
 
           {/* KPI 5：本月維保支出 */}
-          <div className="occ-panel relative overflow-hidden rounded-2xl p-4 sm:p-5">
+          <div className="occ-panel occ-card-lift relative overflow-hidden rounded-2xl p-4 sm:p-5">
             <div
               className="absolute inset-x-0 top-0 h-1 bg-amber-500"
               aria-hidden="true"

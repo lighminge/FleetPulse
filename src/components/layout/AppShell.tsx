@@ -43,6 +43,8 @@ import {
 import type { AppModuleKey } from '../../types/fleet';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { WeatherIcon } from '../ui/WeatherBadge';
+import { OccMotionToggleButton } from '../ui/OccMetro2DScene';
+import { useOccMotionPreference } from '../../lib/occMotion';
 
 interface NavItem {
   moduleKey: AppModuleKey;
@@ -205,6 +207,7 @@ const NAV_ITEMS: NavItem[] = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
+  const { motionPaused, toggleMotionPaused } = useOccMotionPreference();
   const [now, setNow] = useState(() => new Date());
   const [localWeather, setLocalWeather] = useState<LocalStartupWeather | null>(
     () => loadCachedStartupLocalWeather()
@@ -381,8 +384,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           collapsed ? 'w-[78px]' : 'w-64'
         }`}
       >
-        {/* Top MRT Multi-Line Accent Strip */}
-        <div className="grid h-1 w-full grid-cols-11 shrink-0" aria-hidden="true">
+        {/* Top MRT Multi-Line Accent Strip（含柔和 2D 行控流光） */}
+        <div
+          className="occ-metro-strip grid h-1 w-full grid-cols-11 shrink-0"
+          aria-hidden="true"
+        >
           <div className="bg-cyan-500" />
           <div className="bg-yellow-500" />
           <div className="bg-blue-600" />
@@ -404,6 +410,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-400/40 bg-slate-950 text-cyan-400 shadow-sm shadow-cyan-500/20">
               <Radio className="h-5 w-5" aria-hidden="true" />
+              <span className="occ-radar-ring" aria-hidden="true" />
               <span
                 className="occ-beacon absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-slate-950 bg-emerald-400"
                 aria-hidden="true"
@@ -705,13 +712,17 @@ export function AppShell({ children }: { children: ReactNode }) {
                 輛
               </span>
               <span className="hidden items-center gap-1 lg:inline-flex" aria-hidden="true">
-                <span className="h-2 w-2 rounded-xs bg-cyan-500" />
+                <span className="occ-beacon h-2 w-2 rounded-xs bg-cyan-500" />
                 <span className="h-2 w-2 rounded-xs bg-amber-500" />
                 <span className="h-2 w-2 rounded-xs bg-blue-500" />
                 <span className="h-2 w-2 rounded-xs bg-violet-500" />
-                <span className="h-2 w-2 rounded-xs bg-emerald-500" />
+                <span className="occ-beacon h-2 w-2 rounded-xs bg-emerald-500" />
                 <span className="h-2 w-2 rounded-xs bg-orange-500" />
               </span>
+              <OccMotionToggleButton
+                paused={motionPaused}
+                onToggle={toggleMotionPaused}
+              />
             </div>
           </div>
         </header>
@@ -732,7 +743,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
             </div>
           )}
-          {children}
+          <div key={location.pathname} className="occ-page-enter">
+            {children}
+          </div>
         </main>
       </div>
 
