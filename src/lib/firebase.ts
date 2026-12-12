@@ -1,5 +1,9 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { initializeApp, getApps, getApp, deleteApp } from 'firebase/app';
+import {
+  getAuth,
+  createUserWithEmailAndPassword,
+  signOut,
+} from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 
@@ -83,3 +87,40 @@ export function ensureAppCheck(): void {
 
 export const auth = getAuth(app);
 export const db = getFirestore(app);
+
+/**
+ * 透過獨立的次要 Firebase App 實例建立新人員的 Firebase Auth Email/Password 帳號，
+ * 不影響主系統目前管理員的登入階段，並回傳新建之 Firebase UID 供同步 userRoles/{uid}。
+ */
+export async function provisionStaffAuthAccount(
+  email: string,
+  plainPassword: string
+): Promise<{ ok: true; uid: string } | { ok: false; code?: string }> {
+  const tempName = `fleetpulse-provision-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const secondaryApp = initializeApp(firebaseConfig, tempName);
+  try {
+    try {
+      initializeAppCheck(secondaryApp, {
+        provider: new ReCaptchaV3Provider(RECAPTCHA_SITE_KEY),
+        isTokenAutoRefreshEnabled: true,
+      });
+    } catch {
+      // 若瀏覽器環境已快取或略過 App Check，仍繼續嘗試建立
+    }
+    const secondaryAuth = getAuth(secondaryApp);
+    const cred = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      email,
+      plainPassword
+    );
+    const uid = cred.user.uid;
+    await signOut(secondaryAuth).catch(() => undefined);
+    return { ok: true, uid };
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    console.warn('建立 Firebase Auth 人員帳號略過或失敗:', code || err);
+    return { ok: false, code };
+  } finally {
+    await deleteApp(secondaryApp).catch(() => undefined);
+  }
+}

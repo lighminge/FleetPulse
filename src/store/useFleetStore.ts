@@ -20,6 +20,7 @@ import {
   auth,
   db,
   ensureAppCheck,
+  provisionStaffAuthAccount,
   resolveAccountAuthEmail,
 } from '../lib/firebase';
 import {
@@ -1032,6 +1033,19 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
       if (authenticatedViaFirebase) {
         startSnapshotListeners();
+        // 若管理員已透過 Firebase Auth 登入，同步確保伺服器端 userRoles/{uid} 與 Custom Claims 一致
+        if (firebaseUser?.uid && isProtectedAdminAccount(resolvedAccount)) {
+          setDoc(doc(db, 'userRoles', firebaseUser.uid), {
+            role: 'admin',
+            active: true,
+            username: resolvedAccount.username,
+            accountId: resolvedAccount.id,
+            displayName: resolvedAccount.displayName || '系統管理員',
+            email: authEmail,
+            permissions: createFullPermissions(),
+            updatedAt: formatClockString(new Date()),
+          }).catch((e) => console.warn('同步管理員 userRoles 略過:', e));
+        }
       }
 
       if (resolvedAccount.driverId) {
@@ -1138,6 +1152,29 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
       const isAdmin = isProtectedAdminAccount(existing || account);
 
+      // 若為線上模式新增（或尚未綁定 Firebase UID 且輸入新明文密碼）之人員帳號，
+      // 自動建立對應之 Firebase Auth Email/Password 帳號以銜接伺服器端 Firestore Rules
+      let resolvedFirebaseUid = account.firebaseUid || existing?.firebaseUid || '';
+      if (
+        !isAdmin &&
+        !resolvedFirebaseUid &&
+        account.password &&
+        !isPasswordHashed(account.password) &&
+        get().connectionStatus !== 'offline'
+      ) {
+        const staffEmail = resolveAccountAuthEmail(
+          trimmedUsername,
+          account.email
+        );
+        const prov = await provisionStaffAuthAccount(
+          staffEmail,
+          account.password
+        );
+        if (prov.ok) {
+          resolvedFirebaseUid = prov.uid;
+        }
+      }
+
       // 密碼處理：編輯且留空時沿用既有雜湊；否則使用 PBKDF2-SHA256 加鹽雜湊
       let finalPasswordHash: string;
       if (account.password) {
@@ -1161,9 +1198,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
         driverId: account.driverId || '',
         phone: account.phone?.trim() || '',
         email: account.email?.trim() || '',
-        ...(account.firebaseUid || existing?.firebaseUid
-          ? { firebaseUid: account.firebaseUid || existing?.firebaseUid }
-          : {}),
+        ...(resolvedFirebaseUid ? { firebaseUid: resolvedFirebaseUid } : {}),
         notes: account.notes?.trim() || '',
         active: isAdmin ? true : Boolean(account.active),
         isSystemAdmin: isAdmin,
@@ -1242,6 +1277,10 @@ export const useFleetStore = create<FleetState>((set, get) => {
       if (get().connectionStatus !== 'offline') {
         try {
           await deleteDoc(doc(db, 'systemAccounts', id));
+          // 同步移除伺服器端 userRoles/{uid}，立即撤銷該帳號於 Firestore Rules 之權限
+          if (target.firebaseUid) {
+            await deleteDoc(doc(db, 'userRoles', target.firebaseUid));
+          }
         } catch (e) {
           console.warn('systemAccounts 雲端刪除僅套用本機:', e);
         }

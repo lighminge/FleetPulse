@@ -7,7 +7,12 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "firebase:login": "npx -y firebase-tools@latest login",
+    "firebase:deploy:auth": "npx -y firebase-tools@latest deploy --only auth --project github-car",
+    "firebase:deploy:rules": "npx -y firebase-tools@latest deploy --only firestore:rules --project github-car",
+    "firebase:deploy:hosting": "npm run build && npx -y firebase-tools@latest deploy --only hosting --project github-car",
+    "firebase:deploy": "npm run build && npx -y firebase-tools@latest deploy --project github-car"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
