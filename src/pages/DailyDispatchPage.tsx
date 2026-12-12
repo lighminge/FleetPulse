@@ -1862,7 +1862,7 @@ export function DailyDispatchPage() {
             </p>
           </div>
           <div className="hidden text-right text-xs text-slate-600 print:block print:text-black">
-            列印時間：{formatClockString(new Date())}
+            列印時間：{formatClockString(now)}
           </div>
         </div>
 

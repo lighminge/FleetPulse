@@ -1,20 +1,8 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, type ReactNode } from 'react';
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { ShieldAlert, LogOut } from 'lucide-react';
 import { AppShell } from './components/layout/AppShell';
-import { LoginPage } from './pages/LoginPage';
-import { HomePage } from './pages/HomePage';
-import { DailyDispatchPage } from './pages/DailyDispatchPage';
-import { DispatchSchedulePage } from './pages/DispatchSchedulePage';
-import { OutsourcedReturnsPage } from './pages/OutsourcedReturnsPage';
-import { MaterialsPage } from './pages/MaterialsPage';
-import { DispatchManagementPage } from './pages/DispatchManagementPage';
-import { VehiclesPage } from './pages/VehiclesPage';
-import { StatisticsPage } from './pages/StatisticsPage';
-import { DriversPage } from './pages/DriversPage';
-import { VendorsPage } from './pages/VendorsPage';
-import { SystemManagementPage } from './pages/SystemManagementPage';
 import { useFleetStore } from './store/useFleetStore';
 import {
   ALL_MODULE_KEYS,
@@ -22,6 +10,67 @@ import {
   resolveSessionPermissions,
 } from './lib/permissions';
 import type { AccountPermissions, AppModuleKey } from './types/fleet';
+
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const HomePage = lazy(() =>
+  import('./pages/HomePage').then((m) => ({ default: m.HomePage }))
+);
+const DailyDispatchPage = lazy(() =>
+  import('./pages/DailyDispatchPage').then((m) => ({
+    default: m.DailyDispatchPage,
+  }))
+);
+const DispatchSchedulePage = lazy(() =>
+  import('./pages/DispatchSchedulePage').then((m) => ({
+    default: m.DispatchSchedulePage,
+  }))
+);
+const OutsourcedReturnsPage = lazy(() =>
+  import('./pages/OutsourcedReturnsPage').then((m) => ({
+    default: m.OutsourcedReturnsPage,
+  }))
+);
+const MaterialsPage = lazy(() =>
+  import('./pages/MaterialsPage').then((m) => ({ default: m.MaterialsPage }))
+);
+const DispatchManagementPage = lazy(() =>
+  import('./pages/DispatchManagementPage').then((m) => ({
+    default: m.DispatchManagementPage,
+  }))
+);
+const VehiclesPage = lazy(() =>
+  import('./pages/VehiclesPage').then((m) => ({ default: m.VehiclesPage }))
+);
+const StatisticsPage = lazy(() =>
+  import('./pages/StatisticsPage').then((m) => ({ default: m.StatisticsPage }))
+);
+const DriversPage = lazy(() =>
+  import('./pages/DriversPage').then((m) => ({ default: m.DriversPage }))
+);
+const VendorsPage = lazy(() =>
+  import('./pages/VendorsPage').then((m) => ({ default: m.VendorsPage }))
+);
+const SystemManagementPage = lazy(() =>
+  import('./pages/SystemManagementPage').then((m) => ({
+    default: m.SystemManagementPage,
+  }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="flex min-h-[40vh] items-center justify-center p-6">
+      <div className="flex items-center gap-3 rounded-2xl border border-cyan-500/30 bg-white/80 px-5 py-3 text-sm font-bold text-slate-700 shadow-sm backdrop-blur-md dark:bg-slate-900/80 dark:text-cyan-200">
+        <span
+          className="h-4 w-4 animate-spin rounded-full border-2 border-cyan-500 border-t-transparent"
+          aria-hidden="true"
+        />
+        模組載入中…
+      </div>
+    </div>
+  );
+}
 
 function ModuleRouteGuard({
   moduleKey,
@@ -88,10 +137,12 @@ export default function App() {
       />
 
       {!authSession ? (
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="*" element={<LoginPage />} />
-        </Routes>
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="*" element={<LoginPage />} />
+          </Routes>
+        </Suspense>
       ) : !hasAnyAllowedModule ? (
         <div className="flex min-h-dvh items-center justify-center bg-slate-100 p-6 dark:bg-[#050b16]">
           <div className="occ-panel max-w-md rounded-2xl p-6 text-center">
@@ -117,7 +168,8 @@ export default function App() {
         </div>
       ) : (
         <AppShell>
-          <Routes>
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <Routes>
             <Route
               path="/"
               element={
@@ -251,7 +303,8 @@ export default function App() {
               }
             />
             <Route path="*" element={<Navigate to={firstAllowedPath} replace />} />
-          </Routes>
+            </Routes>
+          </Suspense>
         </AppShell>
       )}
     </HashRouter>

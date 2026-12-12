@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -207,27 +207,32 @@ export function VehiclesPage() {
     });
   }, [vehicles, searchKeyword, statusFilter]);
 
+  const toVehicleForm = (v: Vehicle) => ({
+    plate: v.plate || '',
+    type: v.type || '貨車',
+    brand: v.brand || '',
+    model: v.model || '',
+    purchaseDate: v.purchaseDate || '',
+    purchaseCost: v.purchaseCost ?? '',
+    fuelType: v.fuelType || '柴油',
+    totalMileage: v.totalMileage ?? '',
+    isScrapped: v.isScrapped || '否',
+    scrapDate: v.scrapDate || '',
+    notes: v.notes || '',
+  });
+
   const syncFormWithVehicle = (v: Vehicle) => {
-    setRegForm({
-      plate: v.plate || '',
-      type: v.type || '貨車',
-      brand: v.brand || '',
-      model: v.model || '',
-      purchaseDate: v.purchaseDate || '',
-      purchaseCost: v.purchaseCost ?? '',
-      fuelType: v.fuelType || '柴油',
-      totalMileage: v.totalMileage ?? '',
-      isScrapped: v.isScrapped || '否',
-      scrapDate: v.scrapDate || '',
-      notes: v.notes || '',
-    });
+    setRegForm(toVehicleForm(v));
   };
 
-  // 當外部資料更新（例如新增加油後更新總里程），非編輯狀態下同步更新表單
-  useEffect(() => {
-    if (isCreating || isEditingReg || !selectedVehicle) return;
-    syncFormWithVehicle(selectedVehicle);
-  }, [selectedVehicle, isCreating, isEditingReg]);
+  // 非編輯狀態下直接由最新車輛資料推導顯示值（避免 effect 內同步 setState）
+  const displayedRegForm = useMemo(
+    () =>
+      !isCreating && !isEditingReg && selectedVehicle
+        ? toVehicleForm(selectedVehicle)
+        : regForm,
+    [isCreating, isEditingReg, selectedVehicle, regForm]
+  );
 
   const openVehicleDetail = (v: Vehicle, tab: VehicleTab) => {
     setIsCreating(false);
@@ -1033,7 +1038,10 @@ export function VehiclesPage() {
           {!isEditingReg && !isCreating && activeTab === 'reg' && (
             <button
               type="button"
-              onClick={() => setIsEditingReg(true)}
+              onClick={() => {
+                if (selectedVehicle) syncFormWithVehicle(selectedVehicle);
+                setIsEditingReg(true);
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-700 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-500/25 cursor-pointer"
             >
               <Edit3 className="h-4 w-4" aria-hidden="true" />
@@ -1124,7 +1132,7 @@ export function VehiclesPage() {
               <input
                 type="text"
                 disabled={!isEditingReg}
-                value={regForm.plate}
+                value={displayedRegForm.plate}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, plate: e.target.value }))
                 }
@@ -1139,7 +1147,7 @@ export function VehiclesPage() {
               </label>
               <select
                 disabled={!isEditingReg}
-                value={regForm.type}
+                value={displayedRegForm.type}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, type: e.target.value }))
                 }
@@ -1157,7 +1165,7 @@ export function VehiclesPage() {
               <input
                 type="text"
                 disabled={!isEditingReg}
-                value={regForm.brand}
+                value={displayedRegForm.brand}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, brand: e.target.value }))
                 }
@@ -1172,7 +1180,7 @@ export function VehiclesPage() {
               <input
                 type="text"
                 disabled={!isEditingReg}
-                value={regForm.model}
+                value={displayedRegForm.model}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, model: e.target.value }))
                 }
@@ -1187,7 +1195,7 @@ export function VehiclesPage() {
               <input
                 type="date"
                 disabled={!isEditingReg}
-                value={regForm.purchaseDate}
+                value={displayedRegForm.purchaseDate}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, purchaseDate: e.target.value }))
                 }
@@ -1202,7 +1210,7 @@ export function VehiclesPage() {
               <input
                 type="number"
                 disabled={!isEditingReg}
-                value={regForm.purchaseCost}
+                value={displayedRegForm.purchaseCost}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, purchaseCost: e.target.value }))
                 }
@@ -1217,7 +1225,7 @@ export function VehiclesPage() {
               </label>
               <select
                 disabled={!isEditingReg}
-                value={regForm.fuelType}
+                value={displayedRegForm.fuelType}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, fuelType: e.target.value }))
                 }
@@ -1237,7 +1245,7 @@ export function VehiclesPage() {
               <input
                 type="number"
                 disabled={!isEditingReg}
-                value={regForm.totalMileage}
+                value={displayedRegForm.totalMileage}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, totalMileage: e.target.value }))
                 }
@@ -1251,7 +1259,7 @@ export function VehiclesPage() {
               </label>
               <select
                 disabled={!isEditingReg}
-                value={regForm.isScrapped}
+                value={displayedRegForm.isScrapped}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, isScrapped: e.target.value }))
                 }
@@ -1269,7 +1277,7 @@ export function VehiclesPage() {
               <input
                 type="date"
                 disabled={!isEditingReg}
-                value={regForm.scrapDate}
+                value={displayedRegForm.scrapDate}
                 onChange={(e) =>
                   setRegForm((f) => ({ ...f, scrapDate: e.target.value }))
                 }
@@ -1285,7 +1293,7 @@ export function VehiclesPage() {
                 <textarea
                   rows={3}
                   disabled={!isEditingReg}
-                  value={regForm.notes}
+                  value={displayedRegForm.notes}
                   onChange={(e) =>
                     setRegForm((f) => ({ ...f, notes: e.target.value }))
                   }

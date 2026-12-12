@@ -568,8 +568,8 @@ export function DispatchManagementPage() {
   ]);
 
   // 動態年份與當月天數選項（同時涵蓋發車時間與抵達時間）
+  const [baseYear] = useState(() => new Date().getFullYear());
   const arrivalYearOptions = useMemo(() => {
-    const baseYear = new Date().getFullYear();
     const set = new Set<string>();
     for (let y = baseYear - 3; y <= baseYear + 2; y++) {
       set.add(String(y));
@@ -582,7 +582,13 @@ export function DispatchManagementPage() {
       if (/^\d{4}$/.test(y)) set.add(y);
     }
     return Array.from(set).sort();
-  }, [departureParts.year, arrivalParts.year, returnFactoryParts.year, editDate]);
+  }, [
+    baseYear,
+    departureParts.year,
+    arrivalParts.year,
+    returnFactoryParts.year,
+    editDate,
+  ]);
 
   const departureDayOptions = useMemo(() => {
     const maxDay = getDaysInMonth(departureParts.year, departureParts.month);

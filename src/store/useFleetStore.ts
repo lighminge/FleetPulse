@@ -3,6 +3,7 @@ import {
   signInAnonymously,
   signInWithEmailAndPassword,
   signOut,
+  updatePassword,
   onAuthStateChanged,
   type User,
 } from 'firebase/auth';
@@ -1172,6 +1173,34 @@ export const useFleetStore = create<FleetState>((set, get) => {
         );
         if (prov.ok) {
           resolvedFirebaseUid = prov.uid;
+        }
+      }
+
+      // 若線上模式修改「目前登入者本人」的密碼，同步更新 Firebase Auth 雲端密碼
+      const curSessionBeforeSave = get().authSession;
+      if (
+        existing &&
+        account.password &&
+        !isPasswordHashed(account.password) &&
+        get().connectionStatus !== 'offline' &&
+        auth.currentUser &&
+        !auth.currentUser.isAnonymous &&
+        (auth.currentUser.uid === resolvedFirebaseUid ||
+          (curSessionBeforeSave?.mode === 'account' &&
+            curSessionBeforeSave.accountId === existing.id))
+      ) {
+        try {
+          await updatePassword(auth.currentUser, account.password);
+        } catch (pwErr) {
+          const code = (pwErr as { code?: string })?.code;
+          if (code === 'auth/requires-recent-login') {
+            return {
+              ok: false,
+              error:
+                '為了確保帳號安全，修改本人雲端密碼需重新登入後再進行變更',
+            };
+          }
+          console.warn('同步更新 Firebase Auth 密碼略過:', code || pwErr);
         }
       }
 
