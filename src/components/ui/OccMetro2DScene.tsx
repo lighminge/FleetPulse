@@ -550,7 +550,7 @@ interface OccTelemetryStrip2DProps {
 
 /**
  * 雙向軌道貨車巡航動態（整合於「車隊即時運行軌道模擬盤」右上角）
- * 以純 SVG + GPU transform 呈現上行送出／下行回廠雙向 2D 貨車行駛動畫與即時燈號
+ * 精巧縮小尺寸，確保「行駛／待發／完成」狀態燈號固定顯示於貨車動畫右方
  */
 export function OccTelemetryStrip2D({
   activeCount,
@@ -561,11 +561,11 @@ export function OccTelemetryStrip2D({
   return (
     <div
       aria-label="雙向軌道貨車巡航動態"
-      className="flex flex-wrap items-center gap-2.5 rounded-xl border border-cyan-500/30 bg-slate-950/80 px-3 py-1.5 shadow-inner shadow-cyan-950/50"
+      className="inline-flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto rounded-xl border border-cyan-500/30 bg-slate-950/80 px-2.5 py-1.5 shadow-inner shadow-cyan-950/50 no-scrollbar"
     >
-      {/* 2D 雙向貨車行駛示意軌道 */}
+      {/* 精巧縮小版 2D 雙向貨車行駛軌道 */}
       <div
-        className="relative h-[50px] w-full min-w-[230px] flex-1 overflow-hidden rounded-lg border border-cyan-500/20 bg-[#050d1a] px-1 sm:w-[310px] sm:flex-none"
+        className="relative h-[38px] w-[170px] shrink-0 overflow-hidden rounded-lg border border-cyan-500/20 bg-[#050d1a] px-1 sm:w-[196px]"
         aria-hidden="true"
       >
         <svg
@@ -608,7 +608,7 @@ export function OccTelemetryStrip2D({
             x2="326"
             y2="22"
             stroke="url(#occRailCyan)"
-            strokeWidth="2"
+            strokeWidth="2.2"
             strokeLinecap="round"
           />
           <line
@@ -618,7 +618,7 @@ export function OccTelemetryStrip2D({
             y2="22"
             stroke="#67e8f9"
             strokeOpacity="0.55"
-            strokeWidth="1.4"
+            strokeWidth="1.5"
             strokeDasharray="5 15"
             className="occ-svg-dash-forward"
           />
@@ -630,7 +630,7 @@ export function OccTelemetryStrip2D({
             x2="326"
             y2="46"
             stroke="url(#occRailEmerald)"
-            strokeWidth="2"
+            strokeWidth="2.2"
             strokeLinecap="round"
           />
           <line
@@ -640,7 +640,7 @@ export function OccTelemetryStrip2D({
             y2="46"
             stroke="#6ee7b7"
             strokeOpacity="0.55"
-            strokeWidth="1.4"
+            strokeWidth="1.5"
             strokeDasharray="5 15"
             className="occ-svg-dash-reverse"
           />
@@ -668,18 +668,6 @@ export function OccTelemetryStrip2D({
                 stroke="#34d399"
                 strokeWidth="1.8"
               />
-              <text
-                x={st.x}
-                y="8"
-                textAnchor="middle"
-                fill="#7dd3fc"
-                fontSize="6.5"
-                fontFamily="JetBrains Mono, monospace"
-                fontWeight="700"
-                opacity="0.85"
-              >
-                {st.label}
-              </text>
             </g>
           ))}
 
@@ -688,7 +676,7 @@ export function OccTelemetryStrip2D({
             <path
               d="M 35 14 L 44 11.5 L 44 18.5 L 35 16.5 Z"
               fill="#fef08a"
-              fillOpacity="0.32"
+              fillOpacity="0.34"
               className="occ-headlight-cone"
             />
             <g className="occ-vehicle-body-bob">
@@ -700,7 +688,7 @@ export function OccTelemetryStrip2D({
                 rx="2"
                 fill="#0891b2"
                 stroke="#cffafe"
-                strokeWidth="0.9"
+                strokeWidth="1"
               />
               <line
                 x1="4"
@@ -708,52 +696,34 @@ export function OccTelemetryStrip2D({
                 x2="21"
                 y2="14"
                 stroke="#22d3ee"
-                strokeWidth="1.4"
+                strokeWidth="1.5"
                 strokeLinecap="round"
               />
-              <line
-                x1="9"
-                y1="7.8"
-                x2="9"
-                y2="12.2"
-                stroke="#cffafe"
-                strokeOpacity="0.45"
-                strokeWidth="0.8"
-              />
-              <line
-                x1="15.5"
-                y1="7.8"
-                x2="15.5"
-                y2="12.2"
-                stroke="#cffafe"
-                strokeOpacity="0.45"
-                strokeWidth="0.8"
-              />
-              <rect x="1.6" y="14" width="1.4" height="2.4" rx="0.5" fill="#fb7185" />
+              <rect x="1.6" y="14" width="1.6" height="2.4" rx="0.5" fill="#fb7185" />
               <path
                 d="M 24 9 H 30.5 C 31.6 9 32.6 9.7 33.2 10.8 L 35 13.8 V 18 H 24 V 9 Z"
                 fill="#22d3ee"
                 stroke="#ecfeff"
-                strokeWidth="0.9"
+                strokeWidth="1"
                 strokeLinejoin="round"
               />
               <path
                 d="M 25.8 10.3 H 30.2 L 32.4 13.3 H 25.8 V 10.3 Z"
                 fill="#082f49"
                 stroke="#bae6fd"
-                strokeWidth="0.6"
+                strokeWidth="0.7"
               />
-              <circle cx="34.4" cy="15.2" r="1.2" fill="#fef08a" />
+              <circle cx="34.4" cy="15.2" r="1.3" fill="#fef08a" />
             </g>
             <g className="occ-wheel-spin">
-              <circle cx="8.5" cy="19.5" r="2.8" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
-              <line x1="6.9" y1="19.5" x2="10.1" y2="19.5" stroke="#38bdf8" strokeWidth="0.7" />
-              <line x1="8.5" y1="17.9" x2="8.5" y2="21.1" stroke="#38bdf8" strokeWidth="0.7" />
+              <circle cx="8.5" cy="19.5" r="2.9" fill="#0f172a" stroke="#cbd5e1" strokeWidth="1" />
+              <line x1="6.9" y1="19.5" x2="10.1" y2="19.5" stroke="#38bdf8" strokeWidth="0.8" />
+              <line x1="8.5" y1="17.9" x2="8.5" y2="21.1" stroke="#38bdf8" strokeWidth="0.8" />
             </g>
             <g className="occ-wheel-spin">
-              <circle cx="29.5" cy="19.5" r="2.8" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
-              <line x1="27.9" y1="19.5" x2="31.1" y2="19.5" stroke="#38bdf8" strokeWidth="0.7" />
-              <line x1="29.5" y1="17.9" x2="29.5" y2="21.1" stroke="#38bdf8" strokeWidth="0.7" />
+              <circle cx="29.5" cy="19.5" r="2.9" fill="#0f172a" stroke="#cbd5e1" strokeWidth="1" />
+              <line x1="27.9" y1="19.5" x2="31.1" y2="19.5" stroke="#38bdf8" strokeWidth="0.8" />
+              <line x1="29.5" y1="17.9" x2="29.5" y2="21.1" stroke="#38bdf8" strokeWidth="0.8" />
             </g>
           </g>
 
@@ -762,26 +732,24 @@ export function OccTelemetryStrip2D({
             <path
               d="M 9 38 L 0 35.5 L 0 42.5 L 9 40.5 Z"
               fill="#fef08a"
-              fillOpacity="0.3"
+              fillOpacity="0.32"
               className="occ-headlight-cone"
             />
             <g className="occ-vehicle-body-bob">
-              {/* 車頭駕駛艙（朝左） */}
               <path
                 d="M 20 33 H 13.5 C 12.4 33 11.4 33.7 10.8 34.8 L 9 37.8 V 42 H 20 V 33 Z"
                 fill="#34d399"
                 stroke="#ecfdf5"
-                strokeWidth="0.9"
+                strokeWidth="1"
                 strokeLinejoin="round"
               />
               <path
                 d="M 18.2 34.3 H 13.8 L 11.6 37.3 H 18.2 V 34.3 Z"
                 fill="#064e3b"
                 stroke="#a7f3d0"
-                strokeWidth="0.6"
+                strokeWidth="0.7"
               />
-              <circle cx="9.6" cy="39.2" r="1.2" fill="#fef08a" />
-              {/* 貨斗箱體（右側） */}
+              <circle cx="9.6" cy="39.2" r="1.3" fill="#fef08a" />
               <rect
                 x="21"
                 y="30"
@@ -790,7 +758,7 @@ export function OccTelemetryStrip2D({
                 rx="2"
                 fill="#059669"
                 stroke="#d1fae5"
-                strokeWidth="0.9"
+                strokeWidth="1"
               />
               <line
                 x1="23"
@@ -798,61 +766,43 @@ export function OccTelemetryStrip2D({
                 x2="40"
                 y2="38"
                 stroke="#34d399"
-                strokeWidth="1.4"
+                strokeWidth="1.5"
                 strokeLinecap="round"
               />
-              <line
-                x1="28"
-                y1="31.8"
-                x2="28"
-                y2="36.2"
-                stroke="#d1fae5"
-                strokeOpacity="0.45"
-                strokeWidth="0.8"
-              />
-              <line
-                x1="34.5"
-                y1="31.8"
-                x2="34.5"
-                y2="36.2"
-                stroke="#d1fae5"
-                strokeOpacity="0.45"
-                strokeWidth="0.8"
-              />
-              <rect x="41" y="38" width="1.4" height="2.4" rx="0.5" fill="#fb7185" />
+              <rect x="41" y="38" width="1.6" height="2.4" rx="0.5" fill="#fb7185" />
             </g>
             <g className="occ-wheel-spin">
-              <circle cx="14.5" cy="43.5" r="2.8" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
-              <line x1="12.9" y1="43.5" x2="16.1" y2="43.5" stroke="#34d399" strokeWidth="0.7" />
-              <line x1="14.5" y1="41.9" x2="14.5" y2="45.1" stroke="#34d399" strokeWidth="0.7" />
+              <circle cx="14.5" cy="43.5" r="2.9" fill="#0f172a" stroke="#cbd5e1" strokeWidth="1" />
+              <line x1="12.9" y1="43.5" x2="16.1" y2="43.5" stroke="#34d399" strokeWidth="0.8" />
+              <line x1="14.5" y1="41.9" x2="14.5" y2="45.1" stroke="#34d399" strokeWidth="0.8" />
             </g>
             <g className="occ-wheel-spin">
-              <circle cx="35.5" cy="43.5" r="2.8" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
-              <line x1="33.9" y1="43.5" x2="37.1" y2="43.5" stroke="#34d399" strokeWidth="0.7" />
-              <line x1="35.5" y1="41.9" x2="35.5" y2="45.1" stroke="#34d399" strokeWidth="0.7" />
+              <circle cx="35.5" cy="43.5" r="2.9" fill="#0f172a" stroke="#cbd5e1" strokeWidth="1" />
+              <line x1="33.9" y1="43.5" x2="37.1" y2="43.5" stroke="#34d399" strokeWidth="0.8" />
+              <line x1="35.5" y1="41.9" x2="35.5" y2="45.1" stroke="#34d399" strokeWidth="0.8" />
             </g>
           </g>
         </svg>
       </div>
 
-      {/* 精簡即時狀態燈號 */}
-      <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
+      {/* 右方緊鄰顯示：行駛、待發、完成狀態燈號 */}
+      <div className="flex shrink-0 flex-nowrap items-center gap-1.5 text-[11px] whitespace-nowrap">
         <div className="flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2 py-1">
-          <span className="occ-beacon h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          <span className="occ-beacon h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
           <span className="text-emerald-200/90">行駛</span>
           <strong className="font-mono-num text-xs font-black text-emerald-300">
             {activeCount}
           </strong>
         </div>
         <div className="flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
           <span className="text-amber-200/90">待發</span>
           <strong className="font-mono-num text-xs font-black text-amber-300">
             {upcomingCount}
           </strong>
         </div>
         <div className="flex items-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-2 py-1">
-          <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400" />
           <span className="text-cyan-200/90">完成</span>
           <strong className="font-mono-num text-xs font-black text-cyan-200">
             {finishedCount}/{totalTrips}

@@ -47,6 +47,7 @@ import {
   OccMotionToggleButton,
   OccSidebarMiniTrack2D,
 } from '../ui/OccMetro2DScene';
+import { OccAnimatedNavIcon } from '../ui/OccAnimatedNavIcons';
 import { useOccMotionPreference } from '../../lib/occMotion';
 
 interface NavItem {
@@ -57,7 +58,6 @@ interface NavItem {
   shortLabel: string;
   subtitle: string;
   icon: typeof LayoutDashboard;
-  iconAnimClass: string;
   badgeBg: string;
   activeRing: string;
   barColor: string;
@@ -72,7 +72,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '行控',
     subtitle: '車隊即時運行軌道模擬盤、營運 KPI 與路線總控入口',
     icon: LayoutDashboard,
-    iconAnimClass: 'occ-icon-anim-pulse',
     badgeBg: 'bg-cyan-600 text-white dark:bg-cyan-500 dark:text-slate-950',
     activeRing:
       'bg-cyan-50/90 text-cyan-900 ring-1 ring-cyan-500/30 dark:bg-cyan-500/15 dark:text-cyan-200 dark:ring-cyan-400/35',
@@ -86,7 +85,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '派車單',
     subtitle: '當日車次執行追蹤、回到廠區回報、司機加油與 A4 列印',
     icon: Printer,
-    iconAnimClass: 'occ-icon-anim-print',
     badgeBg: 'bg-yellow-500 text-slate-950 dark:bg-yellow-400 dark:text-slate-950',
     activeRing:
       'bg-yellow-50/95 text-yellow-950 ring-1 ring-yellow-500/40 dark:bg-yellow-500/15 dark:text-yellow-200 dark:ring-yellow-400/40',
@@ -100,7 +98,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '排程',
     subtitle: '月曆閉塞區間排班、同車時段衝突與維修車輛鎖定偵測',
     icon: CalendarClock,
-    iconAnimClass: 'occ-icon-anim-swing',
     badgeBg: 'bg-blue-600 text-white dark:bg-blue-500 dark:text-white',
     activeRing:
       'bg-blue-50/90 text-blue-900 ring-1 ring-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200 dark:ring-blue-400/35',
@@ -114,7 +111,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '物料回廠',
     subtitle: '託外完工登錄、空檔派車、司機回廠與倉管物料入庫管理',
     icon: PackageCheck,
-    iconAnimClass: 'occ-icon-anim-bounce',
     badgeBg: 'bg-pink-600 text-white dark:bg-pink-500 dark:text-white',
     activeRing:
       'bg-pink-50/90 text-pink-900 ring-1 ring-pink-500/30 dark:bg-pink-500/15 dark:text-pink-200 dark:ring-pink-400/35',
@@ -128,7 +124,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '物料',
     subtitle: '物料主檔維護、PCS／KG 雙計量管理、預設容器與庫存查詢',
     icon: Boxes,
-    iconAnimClass: 'occ-icon-anim-float',
     badgeBg: 'bg-lime-600 text-white dark:bg-lime-500 dark:text-slate-950',
     activeRing:
       'bg-lime-50/90 text-lime-950 ring-1 ring-lime-500/35 dark:bg-lime-500/15 dark:text-lime-200 dark:ring-lime-400/35',
@@ -142,7 +137,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '管理',
     subtitle: '全域派車紀錄查詢、日期區間篩選與抵達時間校時',
     icon: ClipboardList,
-    iconAnimClass: 'occ-icon-anim-nod',
     badgeBg: 'bg-violet-600 text-white dark:bg-violet-500 dark:text-white',
     activeRing:
       'bg-violet-50/90 text-violet-900 ring-1 ring-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200 dark:ring-violet-400/35',
@@ -156,7 +150,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '車輛',
     subtitle: '車隊編組檔案、留廠維修管制、加油與保養紀錄管理',
     icon: Car,
-    iconAnimClass: 'occ-icon-anim-drive',
     badgeBg: 'bg-amber-800 text-white dark:bg-amber-700 dark:text-white',
     activeRing:
       'bg-amber-50/90 text-amber-950 ring-1 ring-amber-700/35 dark:bg-amber-700/20 dark:text-amber-200 dark:ring-amber-500/40',
@@ -170,7 +163,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '統計',
     subtitle: '油料能耗、維保項目與沿線站點廠商多維度營運分析',
     icon: BarChart3,
-    iconAnimClass: 'occ-icon-anim-chart',
     badgeBg: 'bg-emerald-700 text-white dark:bg-emerald-600 dark:text-white',
     activeRing:
       'bg-emerald-50/90 text-emerald-900 ring-1 ring-emerald-600/30 dark:bg-emerald-600/15 dark:text-emerald-200 dark:ring-emerald-400/35',
@@ -184,7 +176,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '司機',
     subtitle: '部門司機員編制、請假行事曆與執照健康管理',
     icon: Users,
-    iconAnimClass: 'occ-icon-anim-wave',
     badgeBg: 'bg-slate-700 text-white dark:bg-slate-500 dark:text-white',
     activeRing:
       'bg-slate-100 text-slate-900 ring-1 ring-slate-500/35 dark:bg-slate-700/40 dark:text-slate-100 dark:ring-slate-400/40',
@@ -198,7 +189,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '廠商',
     subtitle: '沿線站點配合廠商窗口、統編與郵遞區號地址建檔',
     icon: Building2,
-    iconAnimClass: 'occ-icon-anim-rise',
     badgeBg: 'bg-orange-500 text-white dark:bg-orange-500 dark:text-slate-950',
     activeRing:
       'bg-orange-50/90 text-orange-900 ring-1 ring-orange-500/30 dark:bg-orange-500/15 dark:text-orange-200 dark:ring-orange-400/35',
@@ -212,7 +202,6 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: '系統',
     subtitle: '系統登入帳號維護、司機對應與各功能權限維護',
     icon: ShieldCheck,
-    iconAnimClass: 'occ-icon-anim-shield',
     badgeBg: 'bg-red-700 text-white dark:bg-red-600 dark:text-white',
     activeRing:
       'bg-red-50/90 text-red-900 ring-1 ring-red-600/30 dark:bg-red-600/15 dark:text-red-200 dark:ring-red-400/35',
@@ -488,8 +477,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="occ-sidebar-rail-pulse" />
           </div>
 
-          {visibleNavItems.map((item, navIdx) => {
-            const Icon = item.icon;
+          {visibleNavItems.map((item) => {
             return (
               <NavLink
                 key={item.to}
@@ -535,19 +523,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                           )}
                         <span
                           aria-hidden="true"
-                          style={{
-                            ['--nav-icon-delay' as string]: `${(navIdx * 0.28).toFixed(2)}s`,
-                          }}
-                          className={`occ-nav-icon-2d ${item.iconAnimClass} inline-flex shrink-0 items-center justify-center`}
+                          className={`inline-flex shrink-0 items-center justify-center transition-opacity duration-200 ${
+                            isActive
+                              ? 'opacity-100'
+                              : 'opacity-75 group-hover:opacity-100'
+                          }`}
                         >
-                          <Icon
-                            className={`h-4 w-4 transition-opacity duration-200 ${
-                              isActive
-                                ? 'opacity-100'
-                                : 'opacity-65 group-hover:opacity-100'
-                            }`}
-                            aria-hidden="true"
-                          />
+                          <OccAnimatedNavIcon moduleKey={item.moduleKey} />
                         </span>
                       </>
                     )}
