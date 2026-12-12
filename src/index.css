@@ -627,6 +627,280 @@ html {
   }
 }
 
+/* ==================== 10. 軌道模擬盤 2D 車輛運行與左側功能列 2D 行控動畫 ==================== */
+
+/* 車輛行駛中的 2D 軌道水平巡航（純 GPU transform + opacity，支援任意寬度派車區段） */
+@keyframes occ-vehicle-drive-track {
+  0% {
+    transform: translateX(-52px);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+/* 車身行駛微幅懸吊起伏與車輪 2D 旋轉 */
+@keyframes occ-vehicle-bob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-0.8px);
+  }
+}
+
+@keyframes occ-wheel-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes occ-headlight-glow {
+  0%, 100% {
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 0.52;
+  }
+}
+
+.occ-vehicle-carrier {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  /* 暫停動態或減少動態偏好時，車輛穩妥停靠於起點位置保持可見 */
+  transform: translateX(4px);
+  opacity: 0.92;
+}
+
+.occ-wheel-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.occ-vehicle-body-bob {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.occ-headlight-cone {
+  opacity: 0.2;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-vehicle-carrier {
+    will-change: transform, opacity;
+    animation: occ-vehicle-drive-track var(--vehicle-drive-duration, 6.5s) linear infinite;
+    animation-delay: var(--vehicle-drive-delay, 0s);
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-vehicle-body-bob {
+    animation: occ-vehicle-bob 0.65s ease-in-out infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-wheel-spin {
+    animation: occ-wheel-rotate 0.85s linear infinite;
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-headlight-cone {
+    animation: occ-headlight-glow 2s ease-in-out infinite;
+  }
+}
+
+/* 左側功能列 2D 捷運垂直軌道主幹線與訊號光點巡航 */
+@keyframes occ-sidebar-pulse-down {
+  0% {
+    transform: translateY(-30px);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(420px);
+    opacity: 0;
+  }
+}
+
+.occ-sidebar-rail-pulse {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 44px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(34, 211, 238, 0.95) 55%,
+    rgba(52, 211, 153, 0.9) 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-sidebar-rail-pulse {
+    will-change: transform, opacity;
+    animation: occ-sidebar-pulse-down 4.8s linear infinite;
+  }
+}
+
+/* 左側功能列單一按鈕 2D 懸停底線導引與徽章流光 */
+.occ-nav-item {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.occ-nav-item::after {
+  content: "";
+  position: absolute;
+  right: 0.75rem;
+  bottom: 2px;
+  left: 0.75rem;
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(34, 211, 238, 0.75),
+    transparent
+  );
+  transform: scaleX(0);
+  transform-origin: left center;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-nav-item:hover {
+    transform: translateX(3px);
+  }
+
+  :root:not([data-occ-motion="paused"]) .occ-nav-item:hover::after {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+/* 左側功能列選中項目 2D 徽章微光掃過與三柱遙測訊號波 */
+@keyframes occ-badge-sheen-sweep {
+  0%, 65% {
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-20deg);
+  }
+}
+
+.occ-nav-badge-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.occ-nav-badge-sheen::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 55%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.45),
+    transparent
+  );
+  transform: translateX(-140%) skewX(-20deg);
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-nav-badge-sheen::after {
+    opacity: 1;
+    animation: occ-badge-sheen-sweep 4.2s ease-in-out infinite;
+  }
+}
+
+@keyframes occ-signal-bar-bounce {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.occ-signal-bar {
+  transform-origin: bottom center;
+  transform: scaleY(0.7);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-signal-bar-1 {
+    animation: occ-signal-bar-bounce 1.2s ease-in-out infinite;
+  }
+  :root:not([data-occ-motion="paused"]) .occ-signal-bar-2 {
+    animation: occ-signal-bar-bounce 1.2s ease-in-out 0.25s infinite;
+  }
+  :root:not([data-occ-motion="paused"]) .occ-signal-bar-3 {
+    animation: occ-signal-bar-bounce 1.2s ease-in-out 0.5s infinite;
+  }
+}
+
+/* 左側欄底部 2D 迷你巡航列車 */
+@keyframes occ-sidebar-train-cruise {
+  0% {
+    transform: translateX(14px);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(182px);
+    opacity: 0;
+  }
+}
+
+.occ-sidebar-mini-train {
+  transform: translateX(96px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-occ-motion="paused"]) .occ-sidebar-mini-train {
+    will-change: transform, opacity;
+    animation: occ-sidebar-train-cruise 8.5s linear infinite;
+  }
+}
+
 /* 行控分頁底線指示器（以偽元素 border 繪製，確保高對比模式可見且不改變尺寸） */
 .occ-tab {
   position: relative;

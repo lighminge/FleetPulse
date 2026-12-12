@@ -34,6 +34,8 @@ import { WeatherIcon } from '../components/ui/WeatherBadge';
 import {
   OccEmptyTrack2D,
   OccTelemetryStrip2D,
+  OccVehicle2DSprite,
+  type OccVehicleAccent,
 } from '../components/ui/OccMetro2DScene';
 import {
   calculateActualDuration,
@@ -340,6 +342,7 @@ export function HomePage() {
         laneKey: string;
         primaryLabel: string;
         secondaryLabel: string;
+        vehicleType?: string;
         trips: Dispatch[];
       }
     >();
@@ -384,6 +387,7 @@ export function HomePage() {
           laneKey: key,
           primaryLabel: veh?.plate || '未指派車輛',
           secondaryLabel: veh?.brand || '',
+          vehicleType: veh?.type || '貨車',
           trips: [],
         };
         existing.trips.push(d);
@@ -1101,8 +1105,9 @@ export function HomePage() {
                     return (
                     <div
                       key={lane.laneKey}
-                      className="flex items-center rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2.5"
+                      className="flex flex-col gap-1.5 rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-2.5"
                     >
+                      <div className="flex items-center">
                       {/* Left Track / Vehicle or Driver ID */}
                       <div className="flex w-32 shrink-0 items-center gap-2 pr-2.5 pt-2">
                         <span
@@ -1119,11 +1124,16 @@ export function HomePage() {
                           <div className="occ-plate-tag truncate text-xs font-bold text-white">
                             {lane.primaryLabel}
                           </div>
-                          {lane.secondaryLabel && (
-                            <div className="truncate text-[10px] text-slate-400">
-                              {lane.secondaryLabel}
-                            </div>
-                          )}
+                          <div className="flex items-center gap-1 truncate text-[10px] text-slate-400">
+                            {lane.secondaryLabel && (
+                              <span className="truncate">{lane.secondaryLabel}</span>
+                            )}
+                            {mimicGroupBy === 'vehicle' && lane.vehicleType && (
+                              <span className="shrink-0 rounded bg-slate-800 px-1 py-px text-[9px] font-bold text-cyan-300 ring-1 ring-cyan-500/30">
+                                {lane.vehicleType}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -1464,6 +1474,185 @@ export function HomePage() {
                           );
                         })}
                       </div>
+                      </div>
+
+                      {/* 2D 車輛運行軌跡道（有派車且啟用動態時，依車輛資料之車輛類型呈現貨車／小客車 2D 運行動畫） */}
+                      {lane.trips.length > 0 && (
+                        <div className="flex items-center border-t border-slate-800/80 pt-1.5">
+                          <div className="flex w-32 shrink-0 items-center gap-1.5 pr-2.5">
+                            <span
+                              className="occ-beacon h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400"
+                              aria-hidden="true"
+                            />
+                            <span className="font-mono-num truncate text-[9px] font-bold tracking-wider text-cyan-300/85">
+                              {mimicGroupBy === 'vehicle'
+                                ? `${lane.vehicleType || '貨車'}動態`
+                                : '依車型運行'}
+                            </span>
+                          </div>
+
+                          <div className="relative h-7 flex-1 rounded-md bg-slate-900/70">
+                            {/* 2D 道路／軌道中心虛線 */}
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-x-1 top-1/2 -translate-y-1/2 border-t border-dashed border-cyan-500/25"
+                            />
+
+                            {/* 對齊上方時段刻線 */}
+                            {mimicData.ticks.map((h) => {
+                              const leftPct =
+                                ((h - mimicData.startWindow) /
+                                  mimicData.spanHours) *
+                                100;
+                              return (
+                                <span
+                                  key={`runway-tick-${h}`}
+                                  style={{ left: `${leftPct}%` }}
+                                  className="pointer-events-none absolute inset-y-1 w-px bg-slate-800/75"
+                                  aria-hidden="true"
+                                />
+                              );
+                            })}
+
+                            {/* 即時時間紅線延伸至 2D 車道 */}
+                            {mimicData.nowPercent !== null && (
+                              <span
+                                style={{ left: `${mimicData.nowPercent}%` }}
+                                className="pointer-events-none absolute inset-y-0 z-20 w-0.5 bg-rose-500/80"
+                                aria-hidden="true"
+                              />
+                            )}
+
+                            {/* 依每筆派車時段與車輛類型繪製 2D 運行車輛 */}
+                            {lane.trips.map((d, tripIdx) => {
+                              const sh = parseHour(d.startTime);
+                              let eh = parseHour(d.endTime);
+                              if (eh <= sh) {
+                                eh = Math.min(24, sh + Number(d.hours || 1));
+                              }
+                              const clampedStart = Math.max(
+                                mimicData.startWindow,
+                                sh
+                              );
+                              const clampedEnd = Math.min(
+                                mimicData.endWindow,
+                                eh
+                              );
+                              const leftPct =
+                                ((clampedStart - mimicData.startWindow) /
+                                  mimicData.spanHours) *
+                                100;
+                              const widthPct = Math.max(
+                                7,
+                                ((clampedEnd - clampedStart) /
+                                  mimicData.spanHours) *
+                                  100
+                              );
+                              const safeWidthPct = Math.min(
+                                100 - leftPct,
+                                widthPct
+                              );
+
+                              const vehObj = vehicles.find(
+                                (v) => v.id === d.vehicleId
+                              );
+                              const vehType = vehObj?.type || '貨車';
+                              const status = getDispatchLiveStatus(
+                                d.date,
+                                d.startTime,
+                                d.endTime,
+                                now
+                              );
+
+                              let vehicleAccent: OccVehicleAccent = 'ended';
+                              let railTint = 'bg-slate-400/50';
+                              if (d.returnedToFactoryAt) {
+                                vehicleAccent = 'finished';
+                                railTint = 'bg-lime-400/75';
+                              } else if (d.arrivedAt) {
+                                vehicleAccent = 'arrived';
+                                railTint = 'bg-cyan-400/75';
+                              } else if (d.departedAt) {
+                                vehicleAccent = 'departed';
+                                railTint = 'bg-blue-400/85';
+                              } else if (mimicData.isFuture) {
+                                vehicleAccent = 'future';
+                                railTint = 'bg-indigo-400/75';
+                              } else if (status === 'active') {
+                                vehicleAccent = 'active';
+                                railTint = 'bg-emerald-400/85';
+                              } else if (status === 'upcoming') {
+                                vehicleAccent = 'upcoming';
+                                railTint = 'bg-amber-400/75';
+                              }
+
+                              const driveSec = Math.max(
+                                4.4,
+                                Math.min(10.5, safeWidthPct * 0.14 + 3.4)
+                              );
+                              const driveDelay = (
+                                (laneIdx * 0.65 + tripIdx * 0.9) %
+                                3.2
+                              ).toFixed(2);
+                              const targetUrl =
+                                mimicGroupBy === 'driver' && d.driverId
+                                  ? `/daily?date=${encodeURIComponent(
+                                      d.date
+                                    )}&tab=driver&driver=${encodeURIComponent(
+                                      d.driverId
+                                    )}&highlight=${encodeURIComponent(d.id)}`
+                                  : `/daily?date=${encodeURIComponent(
+                                      d.date
+                                    )}&highlight=${encodeURIComponent(d.id)}`;
+
+                              return (
+                                <Link
+                                  key={`runway-${d.id}`}
+                                  to={targetUrl}
+                                  title={`${vehObj?.plate || '未指派車輛'}（${vehType}）｜${d.startTime}-${d.endTime}｜點擊檢視派車單`}
+                                  style={{
+                                    left: `${leftPct}%`,
+                                    width: `${safeWidthPct}%`,
+                                  }}
+                                  className="absolute inset-y-0 z-10 overflow-hidden rounded-sm transition hover:bg-cyan-500/10"
+                                >
+                                  {/* 該派車區段底軌與起訖節點 */}
+                                  <span
+                                    aria-hidden="true"
+                                    className={`pointer-events-none absolute right-0.5 bottom-1 left-0.5 h-0.5 rounded-full ${railTint}`}
+                                  />
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute bottom-0.5 left-0.5 h-1.5 w-1.5 rounded-full bg-cyan-300"
+                                  />
+                                  <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute right-0.5 bottom-0.5 h-1.5 w-1.5 rounded-full bg-emerald-300"
+                                  />
+
+                                  {/* 2D 運行車輛載體（依車輛類型自動切換貨車／小客車 SVG） */}
+                                  <div
+                                    className="occ-vehicle-carrier"
+                                    style={{
+                                      ['--vehicle-drive-duration' as string]: `${driveSec.toFixed(2)}s`,
+                                      ['--vehicle-drive-delay' as string]: `${driveDelay}s`,
+                                    }}
+                                  >
+                                    <OccVehicle2DSprite
+                                      vehicleType={vehType}
+                                      accent={vehicleAccent}
+                                      size="md"
+                                      showBeam={
+                                        !d.returnedToFactoryAt && !d.arrivedAt
+                                      }
+                                    />
+                                  </div>
+                                </Link>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                     );
                   })}

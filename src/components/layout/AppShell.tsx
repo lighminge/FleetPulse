@@ -43,7 +43,10 @@ import {
 import type { AppModuleKey } from '../../types/fleet';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { WeatherIcon } from '../ui/WeatherBadge';
-import { OccMotionToggleButton } from '../ui/OccMetro2DScene';
+import {
+  OccMotionToggleButton,
+  OccSidebarMiniTrack2D,
+} from '../ui/OccMetro2DScene';
 import { useOccMotionPreference } from '../../lib/occMotion';
 
 interface NavItem {
@@ -458,11 +461,21 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
 
-        {/* MRT Line Navigation Links */}
+        {/* MRT Line Navigation Links（含 2D 垂直捷運軌道訊號流與站點動態） */}
         <nav
           aria-label="行控中心主導覽"
-          className="flex-1 space-y-1 overflow-y-auto px-2.5 py-2 custom-scrollbar"
+          className="relative flex-1 space-y-1 overflow-y-auto px-2.5 py-2 custom-scrollbar"
         >
+          {/* 2D 縱向捷運軌道主幹線與訊號光點 */}
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-4 bottom-4 w-0.5 overflow-hidden rounded-full bg-slate-200/90 dark:bg-cyan-950/90 ${
+              collapsed ? 'left-1/2 -translate-x-1/2' : 'left-[37px]'
+            }`}
+          >
+            <span className="occ-sidebar-rail-pulse" />
+          </div>
+
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -474,7 +487,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   collapsed ? `${item.lineCode} ${item.label}` : undefined
                 }
                 className={({ isActive }) =>
-                  `group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-sm font-semibold transition ${
+                  `occ-nav-item group relative z-10 flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-sm font-semibold ${
                     isActive
                       ? item.activeRing
                       : 'text-slate-600 hover:bg-slate-100/90 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white'
@@ -485,14 +498,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <>
                     {isActive && (
                       <span
-                        className={`absolute top-2 bottom-2 left-0 w-1 rounded-r-full ${item.barColor}`}
+                        className={`occ-beacon absolute top-2 bottom-2 left-0 w-1 rounded-r-full ${item.barColor}`}
                         aria-hidden="true"
                       />
                     )}
                     <span
-                      className={`occ-line-badge h-6 shrink-0 text-[10px] shadow-xs ${
-                        item.badgeBg
-                      } ${collapsed ? 'w-9' : 'w-9'}`}
+                      className={`occ-line-badge relative z-10 h-6 w-9 shrink-0 text-[10px] shadow-xs transition-transform duration-200 group-hover:scale-105 ${
+                        isActive ? 'occ-nav-badge-sheen ring-2 ring-white/30 dark:ring-cyan-300/30' : ''
+                      } ${item.badgeBg}`}
                     >
                       {item.lineCode}
                     </span>
@@ -503,16 +516,26 @@ export function AppShell({ children }: { children: ReactNode }) {
                           outsourcedAlertCount > 0 && (
                             <span
                               title="待派車與待倉管入庫合計筆數"
-                              className="font-mono-num rounded-full bg-pink-600 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white"
+                              className="occ-beacon font-mono-num rounded-full bg-pink-600 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white shadow-xs shadow-pink-600/40"
                             >
                               {outsourcedAlertCount}
                             </span>
                           )}
+                        {isActive && (
+                          <span
+                            aria-hidden="true"
+                            className="inline-flex h-3.5 items-end gap-[2px] pr-0.5"
+                          >
+                            <span className="occ-signal-bar occ-signal-bar-1 h-2 w-[2px] rounded-full bg-current opacity-85" />
+                            <span className="occ-signal-bar occ-signal-bar-2 h-3 w-[2px] rounded-full bg-current opacity-95" />
+                            <span className="occ-signal-bar occ-signal-bar-3 h-2.5 w-[2px] rounded-full bg-current opacity-85" />
+                          </span>
+                        )}
                         <Icon
-                          className={`h-4 w-4 shrink-0 transition ${
+                          className={`h-4 w-4 shrink-0 transition-all duration-200 ${
                             isActive
-                              ? 'opacity-100'
-                              : 'opacity-45 group-hover:opacity-85'
+                              ? 'scale-105 opacity-100'
+                              : 'opacity-45 group-hover:translate-x-0.5 group-hover:scale-105 group-hover:opacity-90'
                           }`}
                           aria-hidden="true"
                         />
@@ -524,6 +547,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             );
           })}
         </nav>
+
+        {/* 左側功能列底部 2D 極簡捷運行控軌道飾條 */}
+        <OccSidebarMiniTrack2D collapsed={collapsed} />
       </aside>
 
       {/* Main Content Area */}

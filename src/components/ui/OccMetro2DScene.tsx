@@ -37,6 +37,432 @@ export function OccMotionToggleButton({
   );
 }
 
+export type OccVehicleAccent =
+  | 'active'
+  | 'departed'
+  | 'upcoming'
+  | 'future'
+  | 'arrived'
+  | 'finished'
+  | 'ended';
+
+const VEHICLE_ACCENT_COLORS: Record<
+  OccVehicleAccent,
+  { body: string; roof: string; stroke: string; glow: string }
+> = {
+  departed: {
+    body: '#2563eb',
+    roof: '#60a5fa',
+    stroke: '#bfdbfe',
+    glow: '#93c5fd',
+  },
+  active: {
+    body: '#10b981',
+    roof: '#34d399',
+    stroke: '#d1fae5',
+    glow: '#6ee7b7',
+  },
+  upcoming: {
+    body: '#d97706',
+    roof: '#fbbf24',
+    stroke: '#fef3c7',
+    glow: '#fcd34d',
+  },
+  future: {
+    body: '#4f46e5',
+    roof: '#818cf8',
+    stroke: '#e0e7ff',
+    glow: '#a5b4fc',
+  },
+  arrived: {
+    body: '#0891b2',
+    roof: '#22d3ee',
+    stroke: '#cffafe',
+    glow: '#67e8f9',
+  },
+  finished: {
+    body: '#65a30d',
+    roof: '#a3e635',
+    stroke: '#ecfccb',
+    glow: '#bef264',
+  },
+  ended: {
+    body: '#475569',
+    roof: '#94a3b8',
+    stroke: '#cbd5e1',
+    glow: '#94a3b8',
+  },
+};
+
+function isTruckVehicleType(vehicleType?: string): boolean {
+  const t = (vehicleType || '').trim();
+  if (!t) return true;
+  if (t.includes('小客') || t.includes('轎') || t.includes('休旅') || t.includes('房車')) {
+    return false;
+  }
+  return true;
+}
+
+interface OccVehicle2DSpriteProps {
+  vehicleType?: string;
+  accent?: OccVehicleAccent;
+  direction?: 'right' | 'left';
+  size?: 'sm' | 'md';
+  showBeam?: boolean;
+  className?: string;
+}
+
+/**
+ * 依車輛資料之「車輛類型（貨車／小客車）」繪製的 2D 捷運行控風格車輛向量圖示
+ * 內含車頭照明光束、尾跡流光與 2D 旋轉車輪
+ */
+export function OccVehicle2DSprite({
+  vehicleType,
+  accent = 'active',
+  direction = 'right',
+  size = 'md',
+  showBeam = true,
+  className = '',
+}: OccVehicle2DSpriteProps) {
+  const isTruck = isTruckVehicleType(vehicleType);
+  const palette = VEHICLE_ACCENT_COLORS[accent];
+  const dims = size === 'sm' ? 'h-4 w-10' : 'h-[22px] w-[54px]';
+  const flipStyle =
+    direction === 'left' ? { transform: 'scaleX(-1)' } : undefined;
+
+  if (isTruck) {
+    return (
+      <svg
+        viewBox="0 0 64 26"
+        style={flipStyle}
+        className={`${dims} shrink-0 overflow-visible ${className}`}
+        fill="none"
+        aria-hidden="true"
+      >
+        {/* 車尾速度流光尾跡 */}
+        <line
+          x1="1"
+          y1="10"
+          x2="8"
+          y2="10"
+          stroke={palette.glow}
+          strokeOpacity="0.65"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+        />
+        <line
+          x1="3"
+          y1="14.5"
+          x2="9"
+          y2="14.5"
+          stroke={palette.glow}
+          strokeOpacity="0.4"
+          strokeWidth="1.2"
+          strokeLinecap="round"
+        />
+
+        {/* 車頭照明光束（僅於運行時微微閃耀） */}
+        {showBeam && (
+          <path
+            d="M 52 13 L 64 9 L 64 19 L 52 16 Z"
+            fill="#fef08a"
+            fillOpacity="0.28"
+            className="occ-headlight-cone"
+          />
+        )}
+
+        {/* 2D 貨車車身（含車身細微懸吊微動） */}
+        <g className="occ-vehicle-body-bob">
+          {/* 貨斗主箱體 */}
+          <rect
+            x="9"
+            y="4"
+            width="28"
+            height="14.5"
+            rx="2.2"
+            fill={palette.body}
+            stroke={palette.stroke}
+            strokeWidth="1.1"
+          />
+          {/* 貨斗科技飾條與筋條 */}
+          <line
+            x1="11"
+            y1="13.5"
+            x2="35"
+            y2="13.5"
+            stroke={palette.roof}
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+          <line
+            x1="18"
+            y1="6"
+            x2="18"
+            y2="11.5"
+            stroke={palette.stroke}
+            strokeOpacity="0.45"
+            strokeWidth="1"
+          />
+          <line
+            x1="27"
+            y1="6"
+            x2="27"
+            y2="11.5"
+            stroke={palette.stroke}
+            strokeOpacity="0.45"
+            strokeWidth="1"
+          />
+          {/* 車斗尾燈 */}
+          <rect x="8.5" y="14" width="1.6" height="3" rx="0.6" fill="#fb7185" />
+
+          {/* 車頭駕駛艙 */}
+          <path
+            d="M 38 7.5 H 46.5 C 48 7.5 49.4 8.5 50.2 10 L 52.5 13.5 V 18.5 H 38 V 7.5 Z"
+            fill={palette.roof}
+            stroke={palette.stroke}
+            strokeWidth="1.1"
+            strokeLinejoin="round"
+          />
+          {/* 駕駛艙前擋風玻璃 */}
+          <path
+            d="M 40.5 9.2 H 46.2 L 49.2 13 H 40.5 V 9.2 Z"
+            fill="#082f49"
+            stroke="#bae6fd"
+            strokeWidth="0.7"
+          />
+          {/* 車頭大燈 */}
+          <circle cx="51.8" cy="15.2" r="1.4" fill="#fef08a" />
+          {/* 底盤樑 */}
+          <rect
+            x="10"
+            y="18.2"
+            width="42"
+            height="1.6"
+            rx="0.8"
+            fill="#0f172a"
+          />
+        </g>
+
+        {/* 後輪與前輪（2D 旋轉輪輻） */}
+        <g className="occ-wheel-spin">
+          <circle
+            cx="18"
+            cy="20.5"
+            r="3.8"
+            fill="#0f172a"
+            stroke="#cbd5e1"
+            strokeWidth="1.1"
+          />
+          <line x1="15.8" y1="20.5" x2="20.2" y2="20.5" stroke="#38bdf8" strokeWidth="0.9" />
+          <line x1="18" y1="18.3" x2="18" y2="22.7" stroke="#38bdf8" strokeWidth="0.9" />
+        </g>
+        <g className="occ-wheel-spin">
+          <circle
+            cx="45"
+            cy="20.5"
+            r="3.8"
+            fill="#0f172a"
+            stroke="#cbd5e1"
+            strokeWidth="1.1"
+          />
+          <line x1="42.8" y1="20.5" x2="47.2" y2="20.5" stroke="#38bdf8" strokeWidth="0.9" />
+          <line x1="45" y1="18.3" x2="45" y2="22.7" stroke="#38bdf8" strokeWidth="0.9" />
+        </g>
+      </svg>
+    );
+  }
+
+  // 小客車 2D 流線車型
+  return (
+    <svg
+      viewBox="0 0 64 26"
+      style={flipStyle}
+      className={`${dims} shrink-0 overflow-visible ${className}`}
+      fill="none"
+      aria-hidden="true"
+    >
+      {/* 車尾流光尾跡 */}
+      <line
+        x1="2"
+        y1="13"
+        x2="9"
+        y2="13"
+        stroke={palette.glow}
+        strokeOpacity="0.65"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+      />
+      <line
+        x1="4"
+        y1="16.5"
+        x2="10"
+        y2="16.5"
+        stroke={palette.glow}
+        strokeOpacity="0.4"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+
+      {/* 車頭照明光束 */}
+      {showBeam && (
+        <path
+          d="M 52 13.5 L 64 10 L 64 19 L 52 16.5 Z"
+          fill="#fef08a"
+          fillOpacity="0.28"
+          className="occ-headlight-cone"
+        />
+      )}
+
+      {/* 2D 小客車流線車身 */}
+      <g className="occ-vehicle-body-bob">
+        {/* 下層車體與引擎蓋 */}
+        <path
+          d="M 10 14.5 C 10 12.8 11.4 12 13.5 11.8 L 18 11.4 L 23.5 6.8 C 25.2 5.6 27.2 5.2 30 5.2 H 36.5 C 39 5.2 41 6.2 42.8 8 L 46.5 11.6 L 51 12.4 C 52.5 12.8 53.2 14 53.2 15.6 V 18.8 H 10 V 14.5 Z"
+          fill={palette.body}
+          stroke={palette.stroke}
+          strokeWidth="1.1"
+          strokeLinejoin="round"
+        />
+        {/* 流線側腰飾條 */}
+        <line
+          x1="13"
+          y1="15.2"
+          x2="49"
+          y2="15.2"
+          stroke={palette.roof}
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+        {/* 雙格流線車窗 */}
+        <path
+          d="M 21.5 11.2 L 25.2 7.4 H 31.8 V 11.2 H 21.5 Z"
+          fill="#082f49"
+          stroke="#bae6fd"
+          strokeWidth="0.7"
+        />
+        <path
+          d="M 33.4 7.4 H 37.8 C 39.2 7.4 40.5 8 41.8 9.4 L 43.6 11.2 H 33.4 V 7.4 Z"
+          fill="#082f49"
+          stroke="#bae6fd"
+          strokeWidth="0.7"
+        />
+        {/* 尾燈與頭燈 */}
+        <rect x="9.6" y="13.5" width="1.8" height="2.6" rx="0.6" fill="#fb7185" />
+        <circle cx="52" cy="15" r="1.4" fill="#fef08a" />
+      </g>
+
+      {/* 後輪與前輪（2D 旋轉輪輻） */}
+      <g className="occ-wheel-spin">
+        <circle
+          cx="19.5"
+          cy="20.2"
+          r="3.7"
+          fill="#0f172a"
+          stroke="#cbd5e1"
+          strokeWidth="1.1"
+        />
+        <line x1="17.4" y1="20.2" x2="21.6" y2="20.2" stroke="#38bdf8" strokeWidth="0.9" />
+        <line x1="19.5" y1="18.1" x2="19.5" y2="22.3" stroke="#38bdf8" strokeWidth="0.9" />
+      </g>
+      <g className="occ-wheel-spin">
+        <circle
+          cx="44"
+          cy="20.2"
+          r="3.7"
+          fill="#0f172a"
+          stroke="#cbd5e1"
+          strokeWidth="1.1"
+        />
+        <line x1="41.9" y1="20.2" x2="46.1" y2="20.2" stroke="#38bdf8" strokeWidth="0.9" />
+        <line x1="44" y1="18.1" x2="44" y2="22.3" stroke="#38bdf8" strokeWidth="0.9" />
+      </g>
+    </svg>
+  );
+}
+
+/**
+ * 左側功能列底部 2D 極簡捷運行控軌道飾條（純視覺動態，不含已移除的文字統計區塊）
+ */
+export function OccSidebarMiniTrack2D({ collapsed }: { collapsed: boolean }) {
+  if (collapsed) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex items-center justify-center border-t border-slate-200/80 py-3 dark:border-slate-800/90"
+      >
+        <span className="relative flex h-3 w-3 items-center justify-center rounded-full bg-cyan-500/20">
+          <span className="occ-radar-ring" />
+          <span className="occ-beacon h-1.5 w-1.5 rounded-full bg-cyan-400" />
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      className="shrink-0 border-t border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800/90 dark:bg-[#060c18]/80"
+    >
+      <svg viewBox="0 0 220 26" className="h-6 w-full" fill="none">
+        {/* 2D 軌道基線 */}
+        <line
+          x1="12"
+          y1="14"
+          x2="208"
+          y2="14"
+          stroke="#06b6d4"
+          strokeOpacity="0.3"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+        <line
+          x1="12"
+          y1="14"
+          x2="208"
+          y2="14"
+          stroke="#22d3ee"
+          strokeOpacity="0.8"
+          strokeWidth="2"
+          strokeDasharray="6 18"
+          strokeLinecap="round"
+          className="occ-svg-dash-forward"
+        />
+
+        {/* 三座捷運站點節點 */}
+        {[18, 110, 202].map((cx, i) => (
+          <circle
+            key={cx}
+            cx={cx}
+            cy="14"
+            r={i === 1 ? 4 : 3.2}
+            fill="currentColor"
+            className="text-white dark:text-[#060c18]"
+            stroke={i === 1 ? '#10b981' : '#06b6d4'}
+            strokeWidth="2"
+          />
+        ))}
+
+        {/* 2D 迷你行控列車於底部軌道順暢巡航 */}
+        <g className="occ-sidebar-mini-train">
+          <rect
+            x="0"
+            y="8.5"
+            width="24"
+            height="10.5"
+            rx="3.5"
+            fill="#0284c7"
+            stroke="#bae6fd"
+            strokeWidth="0.9"
+          />
+          <rect x="3" y="11" width="5" height="3" rx="0.8" fill="#e0f2fe" />
+          <rect x="10" y="11" width="5" height="3" rx="0.8" fill="#e0f2fe" />
+          <rect x="17" y="11" width="4" height="3" rx="0.8" fill="#fef08a" />
+        </g>
+      </svg>
+    </div>
+  );
+}
+
 interface OccTelemetryStrip2DProps {
   activeCount: number;
   upcomingCount: number;
