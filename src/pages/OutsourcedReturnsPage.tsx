@@ -101,6 +101,14 @@ function getContainerBadgeStyle(type: MaterialContainerType): string {
   return getContainerBadgeClass(type);
 }
 
+function createOutsourcedReturnId(): string {
+  return `OR-${Date.now()}`;
+}
+
+function getCurrentClockStamp(): string {
+  return formatClockString(new Date());
+}
+
 function hasDriverDispatchConflict(
   dispatches: Dispatch[],
   driverId: string,
@@ -724,7 +732,7 @@ export function OutsourcedReturnsPage() {
       : undefined;
 
     const payload: OutsourcedReturn = {
-      id: existing ? existing.id : `OR-${Date.now()}`,
+      id: existing ? existing.id : createOutsourcedReturnId(),
       vendorId: entryVendorId,
       materialName:
         finalItems.length === 1
@@ -734,7 +742,7 @@ export function OutsourcedReturnsPage() {
       containerQty: summary.totalQty,
       items: finalItems,
       notes: notes.trim(),
-      createdAt: existing ? existing.createdAt : formatClockString(new Date()),
+      createdAt: existing ? existing.createdAt : getCurrentClockStamp(),
       status: existing?.status || 'pending',
       ...(finalItems.length === 1 && firstItem.materialId
         ? { materialId: firstItem.materialId }
@@ -1797,15 +1805,19 @@ export function OutsourcedReturnsPage() {
           </div>
         </div>
 
-        {/* 待派車卡片批次勾選操作列（於「待派車」分頁顯示） */}
-        {activeTab === 'pending' && filteredReturns.length > 0 && (() => {
+        {/* 待派車卡片批次勾選操作列（於「待派車」分頁或於「全部」分頁有勾選待派車項目時顯示） */}
+        {filteredReturns.length > 0 && (() => {
           const pendingItemsInView = filteredReturns
             .filter((r) => r.effectiveStatus === 'pending')
             .map((r) => r.item);
+          if (pendingItemsInView.length === 0) return null;
           const pendingIdSet = new Set(pendingItemsInView.map((x) => x.id));
           const checkedPendingItems = pendingItemsInView.filter((x) =>
             selectedPendingIds.includes(x.id)
           );
+          if (activeTab !== 'pending' && checkedPendingItems.length === 0) {
+            return null;
+          }
           const allPendingChecked =
             pendingItemsInView.length > 0 &&
             checkedPendingItems.length === pendingItemsInView.length;
@@ -1850,7 +1862,7 @@ export function OutsourcedReturnsPage() {
                   </button>
                 )}
                 <span className="font-semibold text-slate-600 dark:text-slate-300">
-                  點選下方待派車卡片任意處即可勾選／取消（已勾選{' '}
+                  點選待派車卡片任意處即可勾選／取消（已勾選{' '}
                   <strong className="font-mono-num text-amber-700 dark:text-amber-300">
                     {checkedPendingItems.length}
                   </strong>{' '}
@@ -1911,177 +1923,8 @@ export function OutsourcedReturnsPage() {
           </div>
         )}
 
-        {activeTab === 'pending' ? (
-          <div className="p-5">
-            {filteredReturns.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-14 text-center">
-                <Package
-                  className="h-10 w-10 text-slate-300 dark:text-slate-700"
-                  aria-hidden="true"
-                />
-                <p className="mt-3 text-sm font-semibold text-slate-500 dark:text-slate-400">
-                  目前沒有待派車的託外回廠物料
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {paginatedReturns.map(({ item }, idx) => {
-                  const serialNumber = listStartIdx + idx + 1;
-                  const ven = vendors.find((v) => v.id === item.vendorId);
-                  const region = getVendorRegionLabel(ven);
-                  const isChecked = selectedPendingIds.includes(item.id);
-                  const subItems = getOutsourcedReturnItems(item);
-                  const subSummary = summarizeCargoItems(subItems);
-                  const checkedPendingList = filteredReturns
-                    .filter(
-                      (r) =>
-                        r.effectiveStatus === 'pending' &&
-                        selectedPendingIds.includes(r.item.id)
-                    )
-                    .map((r) => r.item);
-
-                  return (
-                    <div
-                      key={item.id}
-                      role="checkbox"
-                      aria-checked={isChecked}
-                      tabIndex={0}
-                      onClick={() => togglePendingSelect(item.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === ' ' || e.key === 'Enter') {
-                          e.preventDefault();
-                          togglePendingSelect(item.id);
-                        }
-                      }}
-                      className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 transition select-none cursor-pointer ${
-                        isChecked
-                          ? 'border-pink-500 bg-pink-50/85 ring-2 ring-pink-400/35 dark:border-pink-400 dark:bg-pink-950/35'
-                          : 'border-slate-200 bg-white hover:border-amber-400 hover:bg-amber-50/30 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-amber-500/45'
-                      }`}
-                    >
-                      <div className="space-y-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex min-w-0 items-start gap-2">
-                            {isChecked ? (
-                              <CheckSquare className="mt-0.5 h-5 w-5 shrink-0 text-pink-600 dark:text-pink-400" />
-                            ) : (
-                              <Square className="mt-0.5 h-5 w-5 shrink-0 text-slate-400" />
-                            )}
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-mono-num rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                  #{String(serialNumber).padStart(2, '0')}
-                                </span>
-                                <span className="inline-flex items-center gap-1 truncate text-sm font-extrabold text-slate-900 dark:text-white">
-                                  <Building2
-                                    className="h-3.5 w-3.5 shrink-0 text-orange-500"
-                                    aria-hidden="true"
-                                  />
-                                  <span className="truncate">
-                                    {ven?.name || '未知廠商'}
-                                  </span>
-                                </span>
-                              </div>
-                              {region && (
-                                <span className="mt-0.5 inline-block text-[11px] font-semibold text-sky-600 dark:text-sky-400">
-                                  {region}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <span className="font-mono-num shrink-0 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                            共 {subSummary.totalQty} 件
-                          </span>
-                        </div>
-
-                        <div className="flex flex-wrap gap-1.5">
-                          {subItems.map((sub) => (
-                            <span
-                              key={sub.id}
-                              className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-bold ${getContainerBadgeStyle(
-                                sub.containerType
-                              )}`}
-                            >
-                              <Package className="h-3 w-3 shrink-0" />
-                              <span className="font-sans">
-                                {sub.materialName}
-                              </span>
-                              <span>
-                                {sub.containerType} × {sub.containerQty}
-                              </span>
-                            </span>
-                          ))}
-                        </div>
-
-                        {item.notes && (
-                          <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                            備註：{item.notes}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
-                        <span className="font-mono-num text-[10px] text-slate-400">
-                          登錄：{item.createdAt}
-                        </span>
-                        <div
-                          className="flex items-center gap-1.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (
-                                checkedPendingList.length > 0 &&
-                                checkedPendingList.some((x) => x.id === item.id)
-                              ) {
-                                handleOpenBatchPendingDispatch(
-                                  checkedPendingList
-                                );
-                              } else {
-                                openDispatchPlanner(item);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 rounded-xl bg-pink-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-pink-700 cursor-pointer"
-                          >
-                            <Truck className="h-3.5 w-3.5" aria-hidden="true" />
-                            {isChecked && checkedPendingList.length > 1
-                              ? `安排派車 (${checkedPendingList.length})`
-                              : '安排派車'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openEditEntryModal(item);
-                            }}
-                            aria-label="編輯待回廠物料"
-                            className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeleteTarget(item);
-                            }}
-                            aria-label="刪除待回廠物料"
-                            className="rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-700 transition hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        ) : (
-        <div className="divide-y divide-slate-200/80 dark:divide-slate-800/90">
+        {/* 全狀態統一卡片清單（待派車／已派車／已回廠待入庫／已入庫／全部） */}
+        <div className="p-5">
           {filteredReturns.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-14 text-center">
               <Package
@@ -2089,314 +1932,410 @@ export function OutsourcedReturnsPage() {
                 aria-hidden="true"
               />
               <p className="mt-3 text-sm font-semibold text-slate-500 dark:text-slate-400">
-                {activeTab === 'dispatched'
-                  ? '尚無已派車運送中的託外物料'
-                  : activeTab === 'returned'
-                    ? '目前沒有待倉管入庫的已回廠物料（司機點選「回到廠區」後將自動匯入此處）'
-                    : activeTab === 'warehoused'
-                      ? '尚無已完成入庫的物料紀錄'
-                      : '尚無託外物料回廠紀錄，請點選上方廠商卡片登打物料'}
+                {activeTab === 'pending'
+                  ? '目前沒有待派車的託外回廠物料'
+                  : activeTab === 'dispatched'
+                    ? '尚無已派車運送中的託外物料'
+                    : activeTab === 'returned'
+                      ? '目前沒有待倉管入庫的已回廠物料（司機點選「回到廠區」後將自動匯入此處）'
+                      : activeTab === 'warehoused'
+                        ? '尚無已完成入庫的物料紀錄'
+                        : '尚無託外物料回廠紀錄，請點選上方廠商卡片登打物料'}
               </p>
             </div>
           ) : (
-            paginatedReturns.map(({ item, linkedDispatch, effectiveStatus }, idx) => {
-              const serialNumber = listStartIdx + idx + 1;
-              const ven = vendors.find((v) => v.id === item.vendorId);
-              const region = getVendorRegionLabel(ven);
-              const drvId =
-                item.returnedByDriverId ||
-                linkedDispatch?.driverId ||
-                item.dispatchedDriverId;
-              const drv = drvId
-                ? drivers.find((d) => d.id === drvId)
-                : undefined;
-              const vehId =
-                linkedDispatch?.vehicleId || item.dispatchedVehicleId;
-              const veh = vehId
-                ? vehicles.find((v) => v.id === vehId)
-                : undefined;
-              const isReturnedSelected = selectedWarehouseIds.includes(item.id);
-              const subItems = getOutsourcedReturnItems(item);
-              const subSummary = summarizeCargoItems(subItems);
+            (() => {
+              const checkedPendingList = filteredReturns
+                .filter(
+                  (r) =>
+                    r.effectiveStatus === 'pending' &&
+                    selectedPendingIds.includes(r.item.id)
+                )
+                .map((r) => r.item);
 
               return (
-                <div
-                  key={item.id}
-                  className={`flex flex-col gap-4 px-5 py-4 transition lg:flex-row lg:items-center lg:justify-between ${
-                    isReturnedSelected
-                      ? 'bg-pink-50/50 dark:bg-pink-950/20'
-                      : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/35'
-                  }`}
-                >
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    {/* 前置序號 */}
-                    <span className="font-mono-num mt-0.5 inline-flex h-6 min-w-[2rem] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 px-1.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                      {String(serialNumber).padStart(2, '0')}
-                    </span>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {paginatedReturns.map(
+                    ({ item, linkedDispatch, effectiveStatus }, idx) => {
+                      const serialNumber = listStartIdx + idx + 1;
+                      const ven = vendors.find((v) => v.id === item.vendorId);
+                      const region = getVendorRegionLabel(ven);
+                      const drvId =
+                        item.returnedByDriverId ||
+                        linkedDispatch?.driverId ||
+                        item.dispatchedDriverId;
+                      const drv = drvId
+                        ? drivers.find((d) => d.id === drvId)
+                        : undefined;
+                      const vehId =
+                        linkedDispatch?.vehicleId || item.dispatchedVehicleId;
+                      const veh = vehId
+                        ? vehicles.find((v) => v.id === vehId)
+                        : undefined;
+                      const subItems = getOutsourcedReturnItems(item);
+                      const subSummary = summarizeCargoItems(subItems);
 
-                    {/* 倉管勾選框（僅已回廠待入庫顯示） */}
-                    {effectiveStatus === 'returned' && (
-                      <button
-                        type="button"
-                        onClick={() => toggleWarehouseSelect(item.id)}
-                        aria-label={`選取 ${item.materialName} 進行批次入庫`}
-                        className="mt-1 shrink-0 text-pink-600 dark:text-pink-400 cursor-pointer"
-                      >
-                        {isReturnedSelected ? (
-                          <CheckSquare className="h-5 w-5" />
-                        ) : (
-                          <Square className="h-5 w-5 text-slate-400" />
-                        )}
-                      </button>
-                    )}
+                      const isPending = effectiveStatus === 'pending';
+                      const isReturned = effectiveStatus === 'returned';
+                      const isSelectable = isPending || isReturned;
+                      const isChecked = isPending
+                        ? selectedPendingIds.includes(item.id)
+                        : isReturned
+                          ? selectedWarehouseIds.includes(item.id)
+                          : false;
 
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {effectiveStatus === 'pending' && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
-                            <Clock className="h-3 w-3" aria-hidden="true" />
-                            待派車（等待空檔）
-                          </span>
-                        )}
-                        {effectiveStatus === 'dispatched' && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-bold text-blue-700 dark:text-blue-300">
-                            <Truck className="h-3 w-3" aria-hidden="true" />
-                            已派車（運送中）
-                          </span>
-                        )}
-                        {effectiveStatus === 'returned' && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-pink-500/45 bg-pink-500/15 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:text-pink-300">
-                            <Home className="h-3 w-3" aria-hidden="true" />
-                            已回廠・待倉管入庫
-                          </span>
-                        )}
-                        {effectiveStatus === 'warehoused' && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                            <CheckCircle2
-                              className="h-3 w-3"
-                              aria-hidden="true"
-                            />
-                            已完成入庫
-                          </span>
-                        )}
+                      const handleCardToggle = () => {
+                        if (isPending) {
+                          togglePendingSelect(item.id);
+                        } else if (isReturned) {
+                          toggleWarehouseSelect(item.id);
+                        }
+                      };
 
-                        <span className="inline-flex items-center gap-1 text-sm font-bold text-slate-900 dark:text-white">
-                          <Building2
-                            className="h-3.5 w-3.5 text-orange-500"
-                            aria-hidden="true"
-                          />
-                          {ven?.name || '未知廠商'}
-                          {region && (
-                            <span className="text-xs font-semibold text-sky-600 dark:text-sky-400">
-                              ({region})
-                            </span>
-                          )}
-                        </span>
+                      const cardBorderClass = isChecked
+                        ? isPending
+                          ? 'border-pink-500 bg-pink-50/85 ring-2 ring-pink-400/35 dark:border-pink-400 dark:bg-pink-950/35'
+                          : 'border-emerald-500 bg-emerald-50/75 ring-2 ring-emerald-400/35 dark:border-emerald-400 dark:bg-emerald-950/30'
+                        : effectiveStatus === 'pending'
+                          ? 'border-slate-200 bg-white hover:border-amber-400 hover:bg-amber-50/30 dark:border-slate-800 dark:bg-slate-900/75 dark:hover:border-amber-500/45'
+                          : effectiveStatus === 'dispatched'
+                            ? 'border-blue-200/80 bg-white hover:border-blue-400 hover:bg-blue-50/20 dark:border-blue-500/25 dark:bg-slate-900/75 dark:hover:border-blue-400/50'
+                            : effectiveStatus === 'returned'
+                              ? 'border-pink-200/80 bg-white hover:border-pink-400 hover:bg-pink-50/25 dark:border-pink-500/25 dark:bg-slate-900/75 dark:hover:border-pink-400/50'
+                              : 'border-emerald-200/80 bg-white hover:border-emerald-400 hover:bg-emerald-50/20 dark:border-emerald-500/25 dark:bg-slate-900/75 dark:hover:border-emerald-400/50';
 
-                        <span className="font-mono-num text-[11px] text-slate-400">
-                          登錄：{item.createdAt}
-                        </span>
-                      </div>
-
-                      {subItems.length <= 1 ? (
-                        <div className="flex flex-wrap items-center gap-2.5 text-sm">
-                          <span className="font-bold text-slate-800 dark:text-slate-100">
-                            {subItems[0]?.materialName || item.materialName}
-                          </span>
-                          <span
-                            className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-xs font-bold ${getContainerBadgeStyle(
-                              subItems[0]?.containerType || item.containerType
-                            )}`}
-                          >
-                            <Package className="h-3 w-3" aria-hidden="true" />
-                            {subItems[0]?.containerType || item.containerType} ×{' '}
-                            {subItems[0]?.containerQty || item.containerQty}
-                          </span>
-                          {item.notes && (
-                            <span className="text-xs text-slate-500 dark:text-slate-400">
-                              備註：{item.notes}
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {subItems.map((sub, idx) => (
-                              <span
-                                key={sub.id}
-                                className={`font-mono-num inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-xs font-bold ${getContainerBadgeStyle(
-                                  sub.containerType
-                                )}`}
-                              >
-                                <span className="opacity-70">
-                                  {String(idx + 1).padStart(2, '0')}
-                                </span>
-                                <span className="font-sans">
-                                  {sub.materialName}
-                                </span>
-                                <span>
-                                  {sub.containerType} × {sub.containerQty}
-                                </span>
+                      return (
+                        <div
+                          key={item.id}
+                          role={isSelectable ? 'checkbox' : undefined}
+                          aria-checked={isSelectable ? isChecked : undefined}
+                          tabIndex={isSelectable ? 0 : undefined}
+                          onClick={isSelectable ? handleCardToggle : undefined}
+                          onKeyDown={
+                            isSelectable
+                              ? (e) => {
+                                  if (e.key === ' ' || e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleCardToggle();
+                                  }
+                                }
+                              : undefined
+                          }
+                          className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 transition ${
+                            isSelectable ? 'select-none cursor-pointer' : ''
+                          } ${cardBorderClass}`}
+                        >
+                          <div className="space-y-2.5">
+                            {/* 頂部列：勾選框（待派車／待入庫）＋ 序號 ＋ 狀態標籤 ＋ 總件數 */}
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex min-w-0 items-start gap-2">
+                                {isSelectable &&
+                                  (isChecked ? (
+                                    <CheckSquare
+                                      className={`mt-0.5 h-5 w-5 shrink-0 ${
+                                        isPending
+                                          ? 'text-pink-600 dark:text-pink-400'
+                                          : 'text-emerald-600 dark:text-emerald-400'
+                                      }`}
+                                    />
+                                  ) : (
+                                    <Square className="mt-0.5 h-5 w-5 shrink-0 text-slate-400" />
+                                  ))}
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-mono-num rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                      #{String(serialNumber).padStart(2, '0')}
+                                    </span>
+                                    {effectiveStatus === 'pending' && (
+                                      <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                        <Clock
+                                          className="h-2.5 w-2.5"
+                                          aria-hidden="true"
+                                        />
+                                        待派車
+                                      </span>
+                                    )}
+                                    {effectiveStatus === 'dispatched' && (
+                                      <span className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 dark:text-blue-300">
+                                        <Truck
+                                          className="h-2.5 w-2.5"
+                                          aria-hidden="true"
+                                        />
+                                        已派車
+                                      </span>
+                                    )}
+                                    {effectiveStatus === 'returned' && (
+                                      <span className="inline-flex items-center gap-1 rounded-md border border-pink-500/45 bg-pink-500/15 px-1.5 py-0.5 text-[10px] font-bold text-pink-700 dark:text-pink-300">
+                                        <Home
+                                          className="h-2.5 w-2.5"
+                                          aria-hidden="true"
+                                        />
+                                        已回廠待入庫
+                                      </span>
+                                    )}
+                                    {effectiveStatus === 'warehoused' && (
+                                      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/45 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                        <CheckCircle2
+                                          className="h-2.5 w-2.5"
+                                          aria-hidden="true"
+                                        />
+                                        已入庫
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                    <span className="inline-flex items-center gap-1 truncate text-sm font-extrabold text-slate-900 dark:text-white">
+                                      <Building2
+                                        className="h-3.5 w-3.5 shrink-0 text-orange-500"
+                                        aria-hidden="true"
+                                      />
+                                      <span className="truncate">
+                                        {ven?.name || '未知廠商'}
+                                      </span>
+                                    </span>
+                                    {region && (
+                                      <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                                        ({region})
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                              <span className="font-mono-num shrink-0 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                共 {subSummary.totalQty} 件
                               </span>
-                            ))}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="font-mono-num rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-amber-300 dark:bg-slate-800">
-                              合計 {subSummary.itemCount} 項 · 總數量{' '}
-                              {subSummary.totalQty}
-                            </span>
+                            </div>
+
+                            {/* 物料容器清單標籤 */}
+                            <div className="flex flex-wrap gap-1.5">
+                              {subItems.map((sub) => (
+                                <span
+                                  key={sub.id}
+                                  className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-bold ${getContainerBadgeStyle(
+                                    sub.containerType
+                                  )}`}
+                                >
+                                  <Package className="h-3 w-3 shrink-0" />
+                                  <span className="font-sans">
+                                    {sub.materialName}
+                                  </span>
+                                  <span>
+                                    {sub.containerType} × {sub.containerQty}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+
                             {item.notes && (
-                              <span className="text-slate-500 dark:text-slate-400">
+                              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                                 備註：{item.notes}
-                              </span>
+                              </p>
+                            )}
+
+                            {/* 派車 / 回廠 / 倉管入庫時間軸摘要（已派車、已回廠待入庫、已入庫顯示） */}
+                            {(linkedDispatch ||
+                              item.dispatchedDate ||
+                              item.returnedAt ||
+                              item.warehousedAt) && (
+                              <div className="space-y-1.5 rounded-xl border border-slate-200/90 bg-slate-50/85 p-2.5 text-[11px] dark:border-slate-800 dark:bg-slate-950/60">
+                                {(linkedDispatch ||
+                                  item.dispatchedDate ||
+                                  drv ||
+                                  veh) && (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {(linkedDispatch ||
+                                      item.dispatchedDate) && (
+                                      <span className="font-mono-num inline-flex items-center gap-1 font-bold text-cyan-800 dark:text-cyan-300">
+                                        <CalendarClock className="h-3 w-3 shrink-0" />
+                                        {linkedDispatch?.date ||
+                                          item.dispatchedDate}{' '}
+                                        {linkedDispatch?.startTime ||
+                                          item.dispatchedStartTime}
+                                        -
+                                        {linkedDispatch?.endTime ||
+                                          item.dispatchedEndTime}
+                                      </span>
+                                    )}
+                                    {drv && (
+                                      <span className="inline-flex items-center gap-0.5 font-semibold text-slate-700 dark:text-slate-200">
+                                        <Users className="h-3 w-3 text-teal-600 dark:text-teal-400" />
+                                        {drv.name}
+                                      </span>
+                                    )}
+                                    {veh && (
+                                      <span className="occ-plate-tag inline-flex items-center gap-0.5 rounded border border-slate-200 bg-white px-1.5 py-px text-[10px] font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-300">
+                                        <Car className="h-2.5 w-2.5 text-sky-500" />
+                                        {veh.plate}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+
+                                {(item.returnedAt ||
+                                  linkedDispatch?.returnedToFactoryAt) && (
+                                  <div className="font-mono-num inline-flex items-center gap-1 rounded-md border border-pink-400/40 bg-pink-50 px-2 py-0.5 text-[10px] font-bold text-pink-700 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300">
+                                    <Home className="h-3 w-3 shrink-0" />
+                                    司機回廠：
+                                    {item.returnedAt ||
+                                      linkedDispatch?.returnedToFactoryAt}
+                                  </div>
+                                )}
+
+                                {item.warehousedAt && (
+                                  <div className="font-mono-num inline-flex flex-wrap items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                    <Warehouse className="h-3 w-3 shrink-0" />
+                                    <span>倉管入庫：{item.warehousedAt}</span>
+                                    {item.warehouseNote && (
+                                      <span className="font-sans">
+                                        （{item.warehouseNote}）
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </div>
+
+                          {/* 卡片底部：登錄時間與依狀態操作按鈕 */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
+                            <span className="font-mono-num text-[10px] text-slate-400">
+                              登錄：{item.createdAt}
+                            </span>
+                            <div
+                              className="flex flex-wrap items-center gap-1.5"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {effectiveStatus === 'pending' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (
+                                      checkedPendingList.length > 0 &&
+                                      checkedPendingList.some(
+                                        (x) => x.id === item.id
+                                      )
+                                    ) {
+                                      handleOpenBatchPendingDispatch(
+                                        checkedPendingList
+                                      );
+                                    } else {
+                                      openDispatchPlanner(item);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-xl bg-pink-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-pink-700 cursor-pointer"
+                                >
+                                  <Truck
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  {isChecked && checkedPendingList.length > 1
+                                    ? `安排派車 (${checkedPendingList.length})`
+                                    : '安排派車'}
+                                </button>
+                              )}
+
+                              {effectiveStatus === 'dispatched' && (
+                                <>
+                                  {linkedDispatch && (
+                                    <Link
+                                      to={`/daily?date=${encodeURIComponent(
+                                        linkedDispatch.date
+                                      )}&highlight=${encodeURIComponent(
+                                        linkedDispatch.id
+                                      )}`}
+                                      className="inline-flex items-center gap-1 rounded-xl border border-cyan-300 bg-cyan-50 px-2.5 py-1.5 text-xs font-bold text-cyan-800 transition hover:bg-cyan-100 dark:border-cyan-500/35 dark:bg-cyan-500/15 dark:text-cyan-300"
+                                    >
+                                      <ExternalLink
+                                        className="h-3 w-3"
+                                        aria-hidden="true"
+                                      />
+                                      派車單
+                                    </Link>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openDispatchPlanner(item);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-bold text-blue-700 transition hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 cursor-pointer"
+                                  >
+                                    調整派車
+                                  </button>
+                                </>
+                              )}
+
+                              {effectiveStatus === 'returned' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openWarehouseConfirm([item.id]);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 cursor-pointer"
+                                >
+                                  <Warehouse
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden="true"
+                                  />
+                                  物料入庫
+                                </button>
+                              )}
+
+                              {effectiveStatus === 'warehoused' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRevertWarehouse(item);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                                  title="退回待入庫狀態"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  撤銷入庫
+                                </button>
+                              )}
+
+                              {effectiveStatus !== 'warehoused' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEditEntryModal(item);
+                                  }}
+                                  aria-label="修改物料內容"
+                                  title="修改物料內容"
+                                  className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteTarget(item);
+                                }}
+                                aria-label="刪除此筆紀錄"
+                                title="刪除此筆紀錄"
+                                className="rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-700 transition hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                      )}
-
-                      {/* 派車 / 回廠 / 倉管入庫完整時間軸條 */}
-                      {(linkedDispatch ||
-                        item.returnedAt ||
-                        item.warehousedAt) && (
-                        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-                          {(linkedDispatch || item.dispatchedDate) && (
-                            <span className="font-mono-num inline-flex items-center gap-1 font-bold text-cyan-800 dark:text-cyan-300">
-                              <CalendarClock className="h-3.5 w-3.5" />
-                              {linkedDispatch?.date || item.dispatchedDate}{' '}
-                              {linkedDispatch?.startTime ||
-                                item.dispatchedStartTime}
-                              -
-                              {linkedDispatch?.endTime ||
-                                item.dispatchedEndTime}
-                            </span>
-                          )}
-                          {drv && (
-                            <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
-                              <Users className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-                              {drv.name}
-                            </span>
-                          )}
-                          {veh && (
-                            <span className="occ-plate-tag inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-sky-300">
-                              <Car className="h-3 w-3 text-sky-500" />
-                              {veh.plate}
-                            </span>
-                          )}
-                          {(item.returnedAt ||
-                            linkedDispatch?.returnedToFactoryAt) && (
-                            <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-pink-400/40 bg-pink-50 px-2 py-0.5 text-[11px] font-bold text-pink-700 dark:border-pink-500/35 dark:bg-pink-500/15 dark:text-pink-300">
-                              <Home className="h-3 w-3" />
-                              司機回廠：
-                              {item.returnedAt ||
-                                linkedDispatch?.returnedToFactoryAt}
-                            </span>
-                          )}
-                          {item.warehousedAt && (
-                            <span className="font-mono-num inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300">
-                              <Warehouse className="h-3 w-3" />
-                              倉管入庫：{item.warehousedAt}
-                              {item.warehouseNote
-                                ? `（${item.warehouseNote}）`
-                                : ''}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 右側依階段動態操作按鈕 */}
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {effectiveStatus === 'pending' && (
-                      <button
-                        type="button"
-                        onClick={() => openDispatchPlanner(item)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-pink-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-pink-700 cursor-pointer"
-                      >
-                        <Truck className="h-3.5 w-3.5" aria-hidden="true" />
-                        安排派車
-                      </button>
-                    )}
-
-                    {effectiveStatus === 'dispatched' && (
-                      <>
-                        {linkedDispatch && (
-                          <Link
-                            to={`/daily?date=${encodeURIComponent(
-                              linkedDispatch.date
-                            )}&highlight=${encodeURIComponent(
-                              linkedDispatch.id
-                            )}`}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-300 bg-cyan-50 px-3 py-2 text-xs font-bold text-cyan-800 transition hover:bg-cyan-100 dark:border-cyan-500/35 dark:bg-cyan-500/15 dark:text-cyan-300"
-                          >
-                            <ExternalLink
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            檢視派車單
-                          </Link>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => openDispatchPlanner(item)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300 cursor-pointer"
-                        >
-                          調整派車
-                        </button>
-                      </>
-                    )}
-
-                    {effectiveStatus === 'returned' && (
-                      <button
-                        type="button"
-                        onClick={() => openWarehouseConfirm([item.id])}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm shadow-emerald-500/25 transition hover:bg-emerald-700 cursor-pointer"
-                      >
-                        <Warehouse className="h-4 w-4" aria-hidden="true" />
-                        物料入庫
-                      </button>
-                    )}
-
-                    {effectiveStatus === 'warehoused' && (
-                      <button
-                        type="button"
-                        onClick={() => handleRevertWarehouse(item)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
-                        title="退回待入庫狀態"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        撤銷入庫
-                      </button>
-                    )}
-
-                    {effectiveStatus !== 'warehoused' && (
-                      <button
-                        type="button"
-                        onClick={() => openEditEntryModal(item)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                        title="修改物料內容"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                        編輯
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(item)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white cursor-pointer"
-                      title="刪除此筆紀錄"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      刪除
-                    </button>
-                  </div>
+                      );
+                    }
+                  )}
                 </div>
               );
-            })
+            })()
           )}
         </div>
-        )}
 
         {/* 分頁控制列（以 10 的倍數下拉選擇每頁筆數） */}
         {filteredReturns.length > 0 && (

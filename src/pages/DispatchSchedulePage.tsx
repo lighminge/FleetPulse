@@ -137,6 +137,7 @@ export function DispatchSchedulePage() {
   const [driverId, setDriverId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
   const [vendorId, setVendorId] = useState('');
+  const [vendorKeyword, setVendorKeyword] = useState('');
   const [date, setDate] = useState(() => getTodayString());
   const [startHour, setStartHour] = useState('09');
   const [endHour, setEndHour] = useState('10');
@@ -490,6 +491,7 @@ export function DispatchSchedulePage() {
         : firstAvailableVehicle?.id || '';
     setVehicleId(initVehicleId);
     setVendorId(vendors[0]?.id || '');
+    setVendorKeyword('');
     const freeSlot = findFirstFreeSlotForDriver(initDriverId, targetDateStr, null);
     setStartHour(freeSlot.start);
     setEndHour(freeSlot.end);
@@ -535,6 +537,7 @@ export function DispatchSchedulePage() {
     );
     setVehicleId(firstAvailableVehicle?.id || '');
     setVendorId(prefilledVendorId);
+    setVendorKeyword('');
     const freeSlot = findFirstFreeSlotForDriver(initDriverId, defaultDate, null);
     setStartHour(freeSlot.start);
     setEndHour(freeSlot.end);
@@ -620,6 +623,7 @@ export function DispatchSchedulePage() {
     setStartHour((d.startTime || '09:00').split(':')[0]);
     setEndHour((d.endTime || '10:00').split(':')[0]);
     setVendorId(d.vendorId);
+    setVendorKeyword('');
 
     const linkedPoIds = pendingOutbounds
       .filter(
@@ -939,6 +943,66 @@ export function DispatchSchedulePage() {
       ) ?? null
     );
   }, [modalOpen, date, driverId, startHour, endHour, selectedDriverBookedSlots]);
+
+  // 目的地廠商關鍵字查詢結果（支援廠商名稱、縣市、鄉鎮市區、郵遞區號、地址、電話、聯絡人、統編）
+  const filteredModalVendors = useMemo(() => {
+    const q = vendorKeyword.trim().toLowerCase();
+    if (!q) return vendors;
+    return vendors.filter((v) =>
+      [
+        v.name,
+        v.city || '',
+        v.district || '',
+        v.postalCode || '',
+        v.address1 || '',
+        v.phone1 || '',
+        v.contact || '',
+        v.taxId || '',
+        v.nature || '',
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [vendors, vendorKeyword]);
+
+  // 計算在目前所選 (日期 + 起迄時段) 內，每一位司機的已排程衝突紀錄（讓司機標籤即時顯示「空檔／已排 HH:MM-HH:MM」）
+  const driverSlotConflictMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: string;
+        startTime: string;
+        endTime: string;
+        vendorName: string;
+      }
+    >();
+    if (!date) return map;
+    const shNum = parseInt(startHour, 10);
+    let ehNum = parseInt(endHour, 10);
+    if (Number.isNaN(shNum) || Number.isNaN(ehNum)) return map;
+    if (ehNum <= shNum) ehNum += 24;
+
+    for (const d of dispatches) {
+      if (d.date !== date) continue;
+      if (editingId && d.id === editingId) continue;
+      const dSh = parseInt((d.startTime || '00:00').split(':')[0], 10);
+      let dEh = parseInt((d.endTime || '01:00').split(':')[0], 10);
+      if (dEh <= dSh) dEh += 24;
+      if (Math.max(shNum, dSh) < Math.min(ehNum, dEh)) {
+        if (!map.has(d.driverId)) {
+          map.set(d.driverId, {
+            id: d.id,
+            startTime: d.startTime,
+            endTime: d.endTime,
+            vendorName:
+              vendors.find((x) => x.id === d.vendorId)?.name || '未知廠商',
+          });
+        }
+      }
+    }
+    return map;
+  }, [dispatches, date, startHour, endHour, editingId, vendors]);
 
   // 計算在目前所選 (日期 + 起迄時段) 內，每一輛車的已排程衝突紀錄（直接顯示於「派車車輛」欄位）
   const vehicleSlotConflictMap = useMemo(() => {
@@ -2286,46 +2350,112 @@ export function DispatchSchedulePage() {
               </div>
             )}
 
-            {/* ===== 第二行：目的地、選擇司機（標籤）、派車車輛（標籤）（三欄同行） ===== */}
-            <div className="flex flex-col rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-              <label
-                htmlFor="disp-modal-vendor"
-                className="mb-2 flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200"
-              >
-                <span>
+            {/* ===== 第二行：目的地（關鍵字查詢＋點選）、選擇司機（狀態標籤）、派車車輛（狀態標籤）（三欄同行） ===== */}
+            <div
+              className={`flex flex-col rounded-xl border p-3 ${
+                selectedPendingOutboundIds.length > 0 && !vendorId
+                  ? 'border-orange-400 bg-orange-50/40 ring-1 ring-orange-400/25 dark:border-orange-500/60 dark:bg-orange-950/20'
+                  : 'border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/60'
+              }`}
+            >
+              <div className="mb-2 flex items-center justify-between gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                <label htmlFor="disp-modal-vendor-search">
                   4. 目的地 (廠商) <span className="text-rose-500">*</span>
-                </span>
-                {selectedPendingOutboundIds.length > 0 && !vendorId && (
+                </label>
+                {vendorId ? (
+                  <span className="max-w-[58%] truncate rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-300">
+                    已選：{vendors.find((v) => v.id === vendorId)?.name}
+                  </span>
+                ) : selectedPendingOutboundIds.length > 0 ? (
                   <span className="font-bold text-orange-600 dark:text-orange-400">
                     請先選取廠商
                   </span>
+                ) : null}
+              </div>
+
+              {/* 目的地關鍵字查詢框 */}
+              <div className="relative mb-2">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  id="disp-modal-vendor-search"
+                  type="text"
+                  value={vendorKeyword}
+                  onChange={(e) => setVendorKeyword(e.target.value)}
+                  placeholder="關鍵字查詢廠商名稱／縣市／區域／電話..."
+                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pr-7 pl-8 text-xs font-semibold text-slate-900 outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                />
+                {vendorKeyword && (
+                  <button
+                    type="button"
+                    onClick={() => setVendorKeyword('')}
+                    aria-label="清除廠商關鍵字"
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
                 )}
-              </label>
-              <select
-                id="disp-modal-vendor"
-                required
-                value={vendorId}
-                onChange={(e) => {
-                  setModalError(null);
-                  setVendorId(e.target.value);
-                }}
-                className={`w-full rounded-xl border bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:bg-slate-900 dark:text-slate-100 ${
-                  selectedPendingOutboundIds.length > 0 && !vendorId
-                    ? 'border-orange-400 ring-2 ring-orange-400/25 dark:border-orange-500'
-                    : 'border-slate-300 dark:border-slate-700'
-                }`}
-              >
-                <option value="">-- 請選擇目的地廠商 --</option>
-                {vendors.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                  </option>
-                ))}
-              </select>
+              </div>
+
+              {/* 符合條件之廠商點選標籤清單 */}
+              {filteredModalVendors.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white/70 px-2.5 py-4 text-center text-[11px] text-slate-500 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-400">
+                  <span>找不到符合「{vendorKeyword}」的廠商</span>
+                  <button
+                    type="button"
+                    onClick={() => setVendorKeyword('')}
+                    className="mt-1.5 rounded-md bg-indigo-50 px-2 py-0.5 font-bold text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                  >
+                    顯示全部廠商（{vendors.length}）
+                  </button>
+                </div>
+              ) : (
+                <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
+                  {filteredModalVendors.map((v) => {
+                    const isSelected = vendorId === v.id;
+                    const regionTag = [v.city, v.district]
+                      .filter(Boolean)
+                      .join('/');
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => {
+                          setModalError(null);
+                          setVendorId(v.id);
+                        }}
+                        title={`${v.name}${regionTag ? ` (${regionTag})` : ''}${v.address1 ? `｜${v.address1}` : ''}`}
+                        className={`inline-flex max-w-full items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                          isSelected
+                            ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-400/40'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-400 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-400'
+                        }`}
+                      >
+                        <span className="truncate">{v.name}</span>
+                        {regionTag && (
+                          <span
+                            className={`shrink-0 rounded px-1 py-px text-[9px] font-bold ${
+                              isSelected
+                                ? 'bg-white/25 text-white'
+                                : 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
+                            }`}
+                          >
+                            {regionTag}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {(() => {
                 const pickedVendor = vendors.find((v) => v.id === vendorId);
                 if (!pickedVendor) return null;
                 const addr = [
+                  pickedVendor.postalCode,
                   pickedVendor.city,
                   pickedVendor.district,
                   pickedVendor.address1,
@@ -2333,7 +2463,7 @@ export function DispatchSchedulePage() {
                   .filter(Boolean)
                   .join(' ');
                 return (
-                  <div className="mt-2 space-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="mt-2 space-y-0.5 border-t border-slate-200/80 pt-1.5 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     {addr && <div className="truncate">地址：{addr}</div>}
                     {pickedVendor.phone1 && (
                       <div className="font-mono-num">
@@ -2345,14 +2475,14 @@ export function DispatchSchedulePage() {
               })()}
             </div>
 
-            {/* 5. 選擇司機（標籤點選區） */}
+            {/* 5. 選擇司機（與託外回廠統一的狀態標籤點選：請假 / 已排時段 / 空檔） */}
             <div className="flex flex-col rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
               <div className="mb-2 flex items-center justify-between gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
                 <span>
                   5. 選擇司機 <span className="text-rose-500">*</span>
                 </span>
                 {driverId && (
-                  <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[10px] font-bold text-teal-800 dark:bg-teal-500/20 dark:text-teal-300">
+                  <span className="rounded bg-pink-100 px-1.5 py-0.5 text-[10px] font-bold text-pink-700 dark:bg-pink-500/20 dark:text-pink-300">
                     已選：{drivers.find((d) => d.id === driverId)?.name}
                   </span>
                 )}
@@ -2363,17 +2493,12 @@ export function DispatchSchedulePage() {
                   當日所有司機皆請假，無可指派人員
                 </div>
               ) : (
-                <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
+                <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
                   {drivers.map((d) => {
                     const leaves = getDriverLeavesOnDate(d, date);
                     const isOnLeave = leaves.length > 0;
+                    const conflict = driverSlotConflictMap.get(d.id);
                     const isSelected = driverId === d.id;
-                    const dayTripsCount = dispatches.filter(
-                      (x) =>
-                        x.date === date &&
-                        x.driverId === d.id &&
-                        (!editingId || x.id !== editingId)
-                    ).length;
 
                     return (
                       <button
@@ -2413,17 +2538,19 @@ export function DispatchSchedulePage() {
                         }}
                         title={
                           isOnLeave
-                            ? `請假：${formatLeaveSummary(leaves)}（不可派車）`
-                            : dayTripsCount > 0
-                              ? `${d.name} 當日已排 ${dayTripsCount} 趟`
-                              : `${d.name} 當日空檔`
+                            ? `請假中：${formatLeaveSummary(leaves)}（不可派車）`
+                            : conflict
+                              ? `${conflict.startTime}-${conflict.endTime} 已有排程（${conflict.vendorName}）`
+                              : '此時段空檔，點擊選取'
                         }
-                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
                           isOnLeave
                             ? 'cursor-not-allowed border-rose-200 bg-rose-50/80 text-rose-400 line-through dark:border-rose-500/30 dark:bg-rose-950/30 dark:text-rose-400/75'
                             : isSelected
-                              ? 'border-teal-600 bg-teal-600 text-white shadow-sm ring-2 ring-teal-400/40 cursor-pointer'
-                              : 'border-slate-200 bg-white text-slate-700 hover:border-teal-400 hover:text-teal-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-teal-400 cursor-pointer'
+                              ? 'border-pink-600 bg-pink-600 text-white shadow-sm ring-2 ring-pink-400/40 cursor-pointer'
+                              : conflict
+                                ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-500 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200 cursor-pointer'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-pink-400 hover:text-pink-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-pink-400 cursor-pointer'
                         }`}
                       >
                         <span>{d.name}</span>
@@ -2431,17 +2558,27 @@ export function DispatchSchedulePage() {
                           <span className="rounded bg-rose-600 px-1 py-px text-[9px] font-black text-white no-underline">
                             請假
                           </span>
-                        ) : dayTripsCount > 0 ? (
+                        ) : conflict ? (
                           <span
                             className={`font-mono-num rounded px-1 py-px text-[9px] font-bold ${
                               isSelected
                                 ? 'bg-white/25 text-white'
-                                : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                                : 'bg-amber-200/90 text-amber-950 dark:bg-amber-500/30 dark:text-amber-200'
                             }`}
                           >
-                            {dayTripsCount}趟
+                            已排 {conflict.startTime}-{conflict.endTime}
                           </span>
-                        ) : null}
+                        ) : (
+                          <span
+                            className={`rounded px-1 py-px text-[9px] font-bold ${
+                              isSelected
+                                ? 'bg-white/25 text-white'
+                                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                            }`}
+                          >
+                            空檔
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -2449,7 +2586,7 @@ export function DispatchSchedulePage() {
               )}
             </div>
 
-            {/* 6. 派車車輛（標籤點選區 ＋ 目前時段已派車輛摘要） */}
+            {/* 6. 派車車輛（與託外回廠統一的狀態標籤點選：維修中 / 報廢 / 已占用 / 可用 ＋ 已派車輛摘要） */}
             <div
               className={`flex flex-col rounded-xl border p-3 ${
                 selectedVehicleConflicts.length > 0
@@ -2474,7 +2611,7 @@ export function DispatchSchedulePage() {
                 )}
               </div>
 
-              <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
+              <div className="flex max-h-44 flex-wrap gap-1.5 overflow-y-auto pr-0.5 custom-scrollbar">
                 {vehicles.map((v) => {
                   const inMain = isVehicleInMaintenance(v);
                   const isScrapped = v.isScrapped === '是';
@@ -2492,21 +2629,21 @@ export function DispatchSchedulePage() {
                         setModalError(null);
                         setVehicleId(v.id);
                       }}
-                      title={`${v.plate} (${v.brand || ''})${
+                      title={`${v.plate} ${v.brand || ''} ${v.model || ''}${
                         inMain
-                          ? '｜維修中・留廠檢修不可派車'
+                          ? '（維修中不可派車）'
                           : isScrapped
-                            ? '｜已報廢不可派車'
+                            ? '（已報廢）'
                             : isBusy
-                              ? `｜此時段已排：${slotConflicts
+                              ? `（此時段已占用：${slotConflicts
                                   .map(
                                     (c) =>
                                       `${c.startTime}-${c.endTime} ${c.driverName}`
                                   )
-                                  .join('、')}`
-                              : '｜此時段空檔可用'
+                                  .join('、')}）`
+                              : '（空檔可用）'
                       }`}
-                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
                         disabled
                           ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 line-through dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-500'
                           : isSelected
@@ -2534,16 +2671,25 @@ export function DispatchSchedulePage() {
                         </span>
                       ) : isBusy ? (
                         <span
-                          className={`font-mono-num rounded px-1 py-px text-[9px] font-black ${
+                          className={`rounded px-1 py-px text-[9px] font-black ${
                             isSelected
                               ? 'bg-white/25 text-white'
                               : 'bg-rose-600 text-white'
                           }`}
                         >
-                          已排 {slotConflicts[0].startTime}-
-                          {slotConflicts[0].endTime}
+                          已占用
                         </span>
-                      ) : null}
+                      ) : (
+                        <span
+                          className={`rounded px-1 py-px text-[9px] font-bold ${
+                            isSelected
+                              ? 'bg-white/25 text-white'
+                              : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          }`}
+                        >
+                          可用
+                        </span>
+                      )}
                     </button>
                   );
                 })}
