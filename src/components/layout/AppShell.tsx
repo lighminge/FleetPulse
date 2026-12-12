@@ -431,7 +431,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </span>
                 </div>
                 <div className="truncate text-[11px] font-semibold tracking-wide text-slate-500 dark:text-cyan-300/75">
-                  捷運行控調度中心
+                  企業行控調度中心
                 </div>
               </div>
             )}

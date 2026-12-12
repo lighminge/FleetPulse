@@ -241,6 +241,7 @@ interface CachedPayload {
   maintenancePresets?: MaintenancePreset[];
   materials?: Material[];
   containerTypes?: string[];
+  containerQuantities?: Record<string, number>;
   systemAccounts?: SystemAccount[];
   pendingOutbounds?: PendingOutbound[];
   dailyWeatherRecords?: Record<string, DailyWeatherRecord>;
@@ -281,6 +282,7 @@ interface FleetState {
   maintenancePresets: MaintenancePreset[];
   materials: Material[];
   containerTypes: string[];
+  containerQuantities: Record<string, number>;
   systemAccounts: SystemAccount[];
   pendingOutbounds: PendingOutbound[];
   dailyWeatherRecords: Record<string, DailyWeatherRecord>;
@@ -341,11 +343,17 @@ interface FleetState {
   saveMaterial: (material: Material) => Promise<void>;
   deleteMaterial: (id: string) => Promise<void>;
   addContainerType: (
-    name: string
+    name: string,
+    initialQty?: number
   ) => Promise<{ ok: boolean; error?: string }>;
   renameContainerType: (
     oldName: string,
-    newName: string
+    newName: string,
+    nextBaseQty?: number
+  ) => Promise<{ ok: boolean; error?: string }>;
+  updateContainerQuantity: (
+    name: string,
+    baseQty: number
   ) => Promise<{ ok: boolean; error?: string }>;
   deleteContainerType: (
     name: string
@@ -375,6 +383,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
       maintenancePresets,
       materials,
       containerTypes,
+      containerQuantities,
       systemAccounts,
       pendingOutbounds,
       dailyWeatherRecords,
@@ -388,6 +397,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
       maintenancePresets,
       materials,
       containerTypes,
+      containerQuantities,
       systemAccounts,
       pendingOutbounds,
       dailyWeatherRecords,
@@ -569,20 +579,41 @@ export const useFleetStore = create<FleetState>((set, get) => {
     );
     unsubscribers.push(unsubMaterials);
 
-    // 物料容器主檔：優先雲端同步；若規則未開放則維持本機持久化
+    // 物料容器主檔（含各容器基準數量）：優先雲端同步；若規則未開放則維持本機持久化
     const unsubContainers = onSnapshot(
       doc(db, 'materialContainers', 'list'),
       (snap) => {
         if (snap.exists()) {
-          const data = snap.data() as { items?: unknown };
+          const data = snap.data() as {
+            items?: unknown;
+            quantities?: unknown;
+          };
+          const patch: Partial<FleetState> = {};
           if (Array.isArray(data.items) && data.items.length > 0) {
             const cleaned = data.items
               .map((x) => String(x || '').trim())
               .filter(Boolean);
             if (cleaned.length > 0) {
-              set({ containerTypes: cleaned });
-              persistCache();
+              patch.containerTypes = cleaned;
             }
+          }
+          if (
+            data.quantities &&
+            typeof data.quantities === 'object' &&
+            !Array.isArray(data.quantities)
+          ) {
+            const cleanedQty: Record<string, number> = {};
+            for (const [k, v] of Object.entries(
+              data.quantities as Record<string, unknown>
+            )) {
+              const num = Math.max(0, Math.floor(Number(v) || 0));
+              if (k.trim()) cleanedQty[k.trim()] = num;
+            }
+            patch.containerQuantities = cleanedQty;
+          }
+          if (Object.keys(patch).length > 0) {
+            set(patch);
+            persistCache();
           }
         }
       },
@@ -667,6 +698,11 @@ export const useFleetStore = create<FleetState>((set, get) => {
       Array.isArray(cached.containerTypes) && cached.containerTypes.length > 0
         ? cached.containerTypes
         : [...DEFAULT_CONTAINER_TYPES],
+    containerQuantities:
+      cached.containerQuantities &&
+      typeof cached.containerQuantities === 'object'
+        ? cached.containerQuantities
+        : {},
     systemAccounts: ensureAdminAccount(cached.systemAccounts),
     pendingOutbounds: cached.pendingOutbounds || [],
     dailyWeatherRecords: cached.dailyWeatherRecords || {},
@@ -1527,7 +1563,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
       }
     },
 
-    addContainerType: async (rawName) => {
+    addContainerType: async (rawName, initialQty = 0) => {
       if (!guardPermission(['materials'], 'create')) {
         return { ok: false, error: '權限不足，無法新增物料容器' };
       }
@@ -1537,13 +1573,22 @@ export const useFleetStore = create<FleetState>((set, get) => {
       if (current.includes(name)) {
         return { ok: false, error: `容器「${name}」已存在` };
       }
+      const safeQty = Math.max(0, Math.floor(Number(initialQty) || 0));
       const nextList = [...current, name];
-      set({ containerTypes: nextList });
+      const nextQuantities = {
+        ...get().containerQuantities,
+        [name]: safeQty,
+      };
+      set({
+        containerTypes: nextList,
+        containerQuantities: nextQuantities,
+      });
       persistCache();
       if (get().connectionStatus !== 'offline') {
         try {
           await setDoc(doc(db, 'materialContainers', 'list'), {
             items: nextList,
+            quantities: nextQuantities,
           });
         } catch (e) {
           console.warn('materialContainers 雲端寫入改存本機:', e);
@@ -1552,42 +1597,82 @@ export const useFleetStore = create<FleetState>((set, get) => {
       return { ok: true };
     },
 
-    renameContainerType: async (oldName, rawNewName) => {
+    renameContainerType: async (oldName, rawNewName, nextBaseQty) => {
       if (!guardPermission(['materials'], 'edit')) {
         return { ok: false, error: '權限不足，無法修改物料容器' };
       }
       const newName = rawNewName.trim();
       if (!newName) return { ok: false, error: '請輸入新的物料容器名稱' };
       const current = get().containerTypes;
-      if (oldName === newName) return { ok: true };
-      if (current.includes(newName)) {
+      if (oldName !== newName && current.includes(newName)) {
         return { ok: false, error: `容器「${newName}」已存在` };
       }
       const nextList = current.map((c) => (c === oldName ? newName : c));
-      set({ containerTypes: nextList });
+      const nextQuantities = { ...get().containerQuantities };
+      const existingQty = nextQuantities[oldName] ?? 0;
+      if (oldName !== newName) {
+        delete nextQuantities[oldName];
+      }
+      nextQuantities[newName] =
+        nextBaseQty !== undefined
+          ? Math.max(0, Math.floor(Number(nextBaseQty) || 0))
+          : existingQty;
+
+      set({
+        containerTypes: nextList,
+        containerQuantities: nextQuantities,
+      });
       persistCache();
 
       if (get().connectionStatus !== 'offline') {
         try {
           await setDoc(doc(db, 'materialContainers', 'list'), {
             items: nextList,
+            quantities: nextQuantities,
           });
         } catch (e) {
           console.warn('materialContainers 雲端更新改存本機:', e);
         }
       }
 
-      // 同步更新使用舊容器名稱的物料主檔
-      const affectedMaterials = get().materials.filter(
-        (m) => m.defaultContainerType === oldName
-      );
-      for (const mat of affectedMaterials) {
-        await get().saveMaterial({
-          ...mat,
-          defaultContainerType: newName,
-        });
+      // 若名稱異動，同步更新使用舊容器名稱的物料主檔
+      if (oldName !== newName) {
+        const affectedMaterials = get().materials.filter(
+          (m) => m.defaultContainerType === oldName
+        );
+        for (const mat of affectedMaterials) {
+          await get().saveMaterial({
+            ...mat,
+            defaultContainerType: newName,
+          });
+        }
       }
 
+      return { ok: true };
+    },
+
+    updateContainerQuantity: async (name, baseQty) => {
+      if (!guardPermission(['materials'], 'edit')) {
+        return { ok: false, error: '權限不足，無法修改容器數量' };
+      }
+      const safeQty = Math.max(0, Math.floor(Number(baseQty) || 0));
+      const nextList = get().containerTypes;
+      const nextQuantities = {
+        ...get().containerQuantities,
+        [name]: safeQty,
+      };
+      set({ containerQuantities: nextQuantities });
+      persistCache();
+      if (get().connectionStatus !== 'offline') {
+        try {
+          await setDoc(doc(db, 'materialContainers', 'list'), {
+            items: nextList,
+            quantities: nextQuantities,
+          });
+        } catch (e) {
+          console.warn('materialContainers 數量雲端更新改存本機:', e);
+        }
+      }
       return { ok: true };
     },
 
@@ -1609,12 +1694,18 @@ export const useFleetStore = create<FleetState>((set, get) => {
         return { ok: false, error: '系統至少需保留 1 種物料容器，無法全部刪除' };
       }
       const nextList = current.filter((c) => c !== name);
-      set({ containerTypes: nextList });
+      const nextQuantities = { ...get().containerQuantities };
+      delete nextQuantities[name];
+      set({
+        containerTypes: nextList,
+        containerQuantities: nextQuantities,
+      });
       persistCache();
       if (get().connectionStatus !== 'offline') {
         try {
           await setDoc(doc(db, 'materialContainers', 'list'), {
             items: nextList,
+            quantities: nextQuantities,
           });
         } catch (e) {
           console.warn('materialContainers 雲端刪除改存本機:', e);
@@ -1625,7 +1716,10 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
     saveFuelLog: async (vehicleId, log, isNew) => {
       if (
-        !guardPermission(['vehicles', 'daily'], isNew ? 'create' : 'edit')
+        !guardPermission(
+          ['vehicles', 'daily', 'dispatches'],
+          isNew ? 'create' : 'edit'
+        )
       ) {
         return;
       }

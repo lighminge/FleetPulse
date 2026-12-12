@@ -22,6 +22,7 @@ import { useFleetStore } from '../store/useFleetStore';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { formatClockString } from '../lib/dateUtils';
 import { getContainerBadgeClass } from '../lib/cargoUtils';
+import { computeContainerStockList } from '../lib/containerInventory';
 import type {
   Material,
   MaterialContainerType,
@@ -44,7 +45,10 @@ function formatMaterialQty(qty: number, unit: MaterialUnitType): string {
 
 export function MaterialsPage() {
   const materials = useFleetStore((s) => s.materials);
+  const dispatches = useFleetStore((s) => s.dispatches);
+  const outsourcedReturns = useFleetStore((s) => s.outsourcedReturns);
   const containerTypes = useFleetStore((s) => s.containerTypes);
+  const containerQuantities = useFleetStore((s) => s.containerQuantities);
   const saveMaterial = useFleetStore((s) => s.saveMaterial);
   const deleteMaterial = useFleetStore((s) => s.deleteMaterial);
   const addContainerType = useFleetStore((s) => s.addContainerType);
@@ -75,15 +79,17 @@ export function MaterialsPage() {
   const [formQuantity, setFormQuantity] = useState('0');
   const [formNotes, setFormNotes] = useState('');
 
-  // 管理物料容器 Dialog 狀態（新增、修改、刪除容器，可疊加於物料表單上層）
+  // 管理物料容器 Dialog 狀態（新增、修改、刪除容器與容器數量，可疊加於物料表單上層）
   const containerModalRef = useRef<HTMLDialogElement>(null);
   const containerModalTitleId = useId();
   const [containerModalOpen, setContainerModalOpen] = useState(false);
   const [newContainerName, setNewContainerName] = useState('');
+  const [newContainerQty, setNewContainerQty] = useState('0');
   const [editingContainerOld, setEditingContainerOld] = useState<string | null>(
     null
   );
   const [editingContainerDraft, setEditingContainerDraft] = useState('');
+  const [editingContainerQtyDraft, setEditingContainerQtyDraft] = useState('0');
 
   // 刪除確認（物料主檔 / 物料容器）與容器使用中警示視窗
   const [deleteTarget, setDeleteTarget] = useState<Material | null>(null);
@@ -140,6 +146,7 @@ export function MaterialsPage() {
       setContainerModalOpen(false);
       setEditingContainerOld(null);
       setEditingContainerDraft('');
+      setEditingContainerQtyDraft('0');
     };
     dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('close', handleClose);
@@ -148,6 +155,31 @@ export function MaterialsPage() {
       dialog.removeEventListener('close', handleClose);
     };
   }, []);
+
+  // 各物料容器即時數量統計（自動與「派車排程」送出及「託外物料回廠」回廠同步計算）
+  const containerStockList = useMemo(
+    () =>
+      computeContainerStockList(
+        containerTypes,
+        containerQuantities,
+        dispatches,
+        outsourcedReturns,
+        materials
+      ),
+    [
+      containerTypes,
+      containerQuantities,
+      dispatches,
+      outsourcedReturns,
+      materials,
+    ]
+  );
+
+  const containerStockMap = useMemo(() => {
+    const map = new Map<string, (typeof containerStockList)[number]>();
+    for (const item of containerStockList) map.set(item.containerType, item);
+    return map;
+  }, [containerStockList]);
 
   // 下拉選單選項：含所有動態容器與目前編輯中舊容器（防遺漏）
   const formContainerOptions = useMemo(() => {
@@ -158,23 +190,29 @@ export function MaterialsPage() {
 
   const handleAddContainer = async () => {
     const name = newContainerName.trim();
-    const res = await addContainerType(name);
+    const parsedQty = Math.max(0, Math.floor(Number(newContainerQty) || 0));
+    const res = await addContainerType(name, parsedQty);
     if (!res.ok) {
       toast.error(res.error || '新增容器失敗');
       return;
     }
     setNewContainerName('');
+    setNewContainerQty('0');
     if (modalOpen) {
       setFormContainer(name);
     }
-    toast.success(`已新增物料容器「${name}」`);
+    toast.success(`已新增物料容器「${name}」（基準數量 ${parsedQty}）`);
   };
 
   const handleSaveRenameContainer = async (oldName: string) => {
     const nextName = editingContainerDraft.trim();
-    const res = await renameContainerType(oldName, nextName);
+    const parsedQty = Math.max(
+      0,
+      Math.floor(Number(editingContainerQtyDraft) || 0)
+    );
+    const res = await renameContainerType(oldName, nextName, parsedQty);
     if (!res.ok) {
-      toast.error(res.error || '修改容器名稱失敗');
+      toast.error(res.error || '修改容器失敗');
       return;
     }
     if (formContainer === oldName) {
@@ -185,7 +223,12 @@ export function MaterialsPage() {
     }
     setEditingContainerOld(null);
     setEditingContainerDraft('');
-    toast.success(`已將物料容器「${oldName}」修改為「${nextName}」`);
+    setEditingContainerQtyDraft('0');
+    toast.success(
+      oldName === nextName
+        ? `已更新物料容器「${nextName}」基準數量為 ${parsedQty}`
+        : `已將物料容器「${oldName}」修改為「${nextName}」（基準數量 ${parsedQty}）`
+    );
   };
 
   const handleRequestDeleteContainer = (name: string) => {
@@ -513,27 +556,45 @@ export function MaterialsPage() {
           <div className="flex items-center justify-between">
             <div>
               <span className="font-mono-num block text-[10px] font-bold tracking-widest text-amber-700 uppercase dark:text-amber-400">
-                CONTAINERS
+                CONTAINERS · LIVE SYNC
               </span>
               <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                預設容器分布
+                容器即時庫存（點擊管理）
               </span>
             </div>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            <button
+              type="button"
+              onClick={() => setContainerModalOpen(true)}
+              aria-label="開啟管理物料容器視窗"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-500/25 bg-amber-500/10 text-amber-600 transition hover:bg-amber-500 hover:text-white dark:text-amber-400 cursor-pointer"
+            >
               <Package className="h-4 w-4" aria-hidden="true" />
-            </span>
+            </button>
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5 text-xs font-bold">
-            {Object.entries(stats.containerCounts).map(([c, count]) => (
-              <span
-                key={c}
-                className={`font-mono-num rounded-lg border px-2 py-0.5 ${getContainerBadgeClass(
-                  c
-                )}`}
-              >
-                {c} {count}
-              </span>
-            ))}
+            {containerTypes.map((c) => {
+              const stock = containerStockMap.get(c);
+              const inPlant = stock?.inPlantQty ?? 0;
+              const baseQty = stock?.baseQty ?? 0;
+              const outQty = stock?.outboundQty ?? 0;
+              const retQty = stock?.returnQty ?? 0;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setContainerModalOpen(true)}
+                  title={`${c}｜基準總數 ${baseQty} － 派車送出 ${outQty} ＋ 回廠收回 ${retQty} ＝ 目前廠內 ${inPlant}（點擊調整基準數量）`}
+                  className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition hover:brightness-95 cursor-pointer ${
+                    inPlant < 0
+                      ? 'border-rose-400 bg-rose-50 text-rose-700 dark:border-rose-500/50 dark:bg-rose-500/20 dark:text-rose-300'
+                      : getContainerBadgeClass(c)
+                  }`}
+                >
+                  <span className="font-sans">{c}</span>
+                  <span>{inPlant}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -1016,12 +1077,12 @@ export function MaterialsPage() {
         </form>
       </dialog>
 
-      {/* 管理物料容器 Dialog（可新增、修改、刪除物料容器，自動同步全站選單） */}
+      {/* 管理物料容器 Dialog（可新增、修改、刪除物料容器與容器數量，自動同步派車排程送出與託外物料回廠） */}
       <dialog
         ref={containerModalRef}
         {...({ closedby: 'none' } as Record<string, string>)}
         aria-labelledby={containerModalTitleId}
-        className="m-auto w-[calc(100%-1.5rem)] max-w-lg max-h-[calc(100dvh-2rem)] overflow-hidden rounded-2xl border border-amber-400/60 bg-white p-0 text-slate-900 shadow-2xl open:flex open:flex-col dark:border-amber-500/45 dark:bg-slate-900 dark:text-slate-100"
+        className="m-auto w-[calc(100%-1.5rem)] max-w-2xl max-h-[calc(100dvh-2rem)] overflow-hidden rounded-2xl border border-amber-400/60 bg-white p-0 text-slate-900 shadow-2xl open:flex open:flex-col dark:border-amber-500/45 dark:bg-slate-900 dark:text-slate-100"
       >
         <div
           className="h-1.5 w-full shrink-0 bg-amber-500"
@@ -1034,10 +1095,10 @@ export function MaterialsPage() {
             </span>
             <div>
               <h3 id={containerModalTitleId} className="text-base font-bold">
-                管理物料容器
+                管理物料容器與即時數量
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                可自由新增、修改或刪除容器種類，變更將自動同步全系統下拉選單與統計
+                目前容器數量 ＝ 基準數量 － 派車排程送出 ＋ 託外／順道回廠（全站即時自動計算同步）
               </p>
             </div>
           </div>
@@ -1052,8 +1113,8 @@ export function MaterialsPage() {
         </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 custom-scrollbar">
-          {/* 新增容器輸入列 */}
-          <div className="flex gap-2">
+          {/* 新增容器與基準數量輸入列 */}
+          <div className="flex flex-col gap-2 sm:flex-row">
             <input
               type="text"
               value={newContainerName}
@@ -1067,132 +1128,226 @@ export function MaterialsPage() {
               placeholder="輸入新容器名稱（例如：棧板、木箱、太空包）..."
               className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
-            <button
-              type="button"
-              onClick={() => void handleAddContainer()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              新增容器
-            </button>
+            <div className="flex items-center gap-2">
+              <label className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                <span className="shrink-0">容器數量</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={newContainerQty}
+                  onChange={(e) => setNewContainerQty(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleAddContainer();
+                    }
+                  }}
+                  aria-label="新容器基準數量"
+                  className="font-mono-num w-20 bg-transparent text-right text-sm font-extrabold text-slate-900 outline-none dark:text-white"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => void handleAddContainer()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-amber-700 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                新增容器
+              </button>
+            </div>
           </div>
 
-          {/* 既有物料容器清單 */}
+          {/* 既有物料容器清單與即時數量同步明細 */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
-              <span>現有物料容器清單</span>
+              <span>現有物料容器與即時庫存同步</span>
               <span className="font-mono-num text-slate-400">
                 共 {containerTypes.length} 種
               </span>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {containerTypes.map((c, idx) => {
                 const isEditingThis = editingContainerOld === c;
-                const usedCount = materials.filter(
-                  (m) => m.defaultContainerType === c
-                ).length;
+                const stock = containerStockMap.get(c);
+                const usedCount = stock?.usedMaterialCount ?? 0;
+                const baseQty = stock?.baseQty ?? 0;
+                const outQty = stock?.outboundQty ?? 0;
+                const retQty = stock?.returnQty ?? 0;
+                const pendingRetQty = stock?.pendingReturnQty ?? 0;
+                const inPlantQty = stock?.inPlantQty ?? 0;
+
+                const previewBase = Math.max(
+                  0,
+                  Math.floor(Number(editingContainerQtyDraft) || 0)
+                );
+                const previewInPlant = previewBase - outQty + retQty;
 
                 return (
                   <div
                     key={c}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/75 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-950/60"
+                    className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/75 p-3 dark:border-slate-800 dark:bg-slate-950/60"
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <span className="font-mono-num inline-flex h-5 w-6 shrink-0 items-center justify-center rounded bg-slate-200/80 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                        {String(idx + 1).padStart(2, '0')}
-                      </span>
-                      {isEditingThis ? (
-                        <input
-                          type="text"
-                          autoFocus
-                          value={editingContainerDraft}
-                          onChange={(e) =>
-                            setEditingContainerDraft(e.target.value)
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              void handleSaveRenameContainer(c);
-                            } else if (e.key === 'Escape') {
-                              setEditingContainerOld(null);
-                              setEditingContainerDraft('');
-                            }
-                          }}
-                          className="min-w-0 flex-1 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-amber-500/60 dark:bg-slate-900 dark:text-white"
-                        />
-                      ) : (
-                        <>
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-xs font-bold ${getContainerBadgeClass(
-                              c
-                            )}`}
-                          >
-                            <Package className="h-3 w-3" aria-hidden="true" />
-                            {c}
-                          </span>
-                          <span className="font-mono-num text-[11px] text-slate-400">
-                            {usedCount} 項物料使用
-                          </span>
-                        </>
-                      )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        <span className="font-mono-num inline-flex h-5 w-6 shrink-0 items-center justify-center rounded bg-slate-200/80 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        {isEditingThis ? (
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editingContainerDraft}
+                              onChange={(e) =>
+                                setEditingContainerDraft(e.target.value)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleSaveRenameContainer(c);
+                                } else if (e.key === 'Escape') {
+                                  setEditingContainerOld(null);
+                                  setEditingContainerDraft('');
+                                  setEditingContainerQtyDraft('0');
+                                }
+                              }}
+                              aria-label="修改容器名稱"
+                              className="min-w-[110px] flex-1 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-amber-500/20 dark:border-amber-500/60 dark:bg-slate-900 dark:text-white"
+                            />
+                            <label className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-white px-2 py-1 text-[11px] font-bold text-slate-600 dark:border-amber-500/60 dark:bg-slate-900 dark:text-slate-300">
+                              <span>基準數量</span>
+                              <input
+                                type="number"
+                                min={0}
+                                step={1}
+                                value={editingContainerQtyDraft}
+                                onChange={(e) =>
+                                  setEditingContainerQtyDraft(e.target.value)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void handleSaveRenameContainer(c);
+                                  }
+                                }}
+                                aria-label="修改容器基準數量"
+                                className="font-mono-num w-16 bg-transparent text-right text-xs font-extrabold text-amber-700 outline-none dark:text-amber-300"
+                              />
+                            </label>
+                          </div>
+                        ) : (
+                          <>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-xs font-bold ${getContainerBadgeClass(
+                                c
+                              )}`}
+                            >
+                              <Package className="h-3 w-3" aria-hidden="true" />
+                              {c}
+                            </span>
+                            <span
+                              className={`font-mono-num inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-xs font-extrabold ${
+                                inPlantQty < 0
+                                  ? 'border-rose-400 bg-rose-50 text-rose-700 dark:border-rose-500/50 dark:bg-rose-500/20 dark:text-rose-300'
+                                  : 'border-emerald-400/60 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                              }`}
+                            >
+                              目前數量：{inPlantQty}
+                            </span>
+                            <span className="font-mono-num text-[11px] text-slate-400">
+                              ({usedCount} 項物料使用)
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isEditingThis ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveRenameContainer(c)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-emerald-700 cursor-pointer"
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              儲存
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingContainerOld(null);
+                                setEditingContainerDraft('');
+                                setEditingContainerQtyDraft('0');
+                              }}
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingContainerOld(c);
+                                setEditingContainerDraft(c);
+                                setEditingContainerQtyDraft(String(baseQty));
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 transition hover:border-amber-400 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
+                            >
+                              <Edit3 className="h-3 w-3" aria-hidden="true" />
+                              修改
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRequestDeleteContainer(c)}
+                              title={
+                                usedCount > 0
+                                  ? `此容器目前有 ${usedCount} 項物料使用，無法刪除（點擊查看詳情）`
+                                  : containerTypes.length <= 1
+                                    ? '至少需保留 1 種物料容器'
+                                    : `刪除容器「${c}」`
+                              }
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                                usedCount > 0
+                                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-500 hover:text-white dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500 dark:hover:text-slate-950'
+                                  : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white'
+                              }`}
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                              刪除
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {isEditingThis ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveRenameContainer(c)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-emerald-700 cursor-pointer"
-                          >
-                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                            儲存
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingContainerOld(null);
-                              setEditingContainerDraft('');
-                            }}
-                            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer"
-                          >
-                            取消
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingContainerOld(c);
-                              setEditingContainerDraft(c);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 transition hover:border-amber-400 hover:text-amber-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 cursor-pointer"
-                          >
-                            <Edit3 className="h-3 w-3" aria-hidden="true" />
-                            修改
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRequestDeleteContainer(c)}
-                            title={
-                              usedCount > 0
-                                ? `此容器目前有 ${usedCount} 項物料使用，無法刪除（點擊查看詳情）`
-                                : containerTypes.length <= 1
-                                  ? '至少需保留 1 種物料容器'
-                                  : `刪除容器「${c}」`
-                            }
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
-                              usedCount > 0
-                                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-500 hover:text-white dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500 dark:hover:text-slate-950'
-                                : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white'
-                            }`}
-                          >
-                            <Trash2 className="h-3 w-3" aria-hidden="true" />
-                            刪除
-                          </button>
-                        </>
+                    {/* 即時計算同步公式條：基準總數 - 派車送出 + 回廠收回 = 目前廠內可用 */}
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2 text-[11px] font-semibold dark:border-slate-800/80">
+                      <span className="font-mono-num rounded-md bg-slate-200/70 px-2 py-0.5 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                        基準總數：{isEditingThis ? previewBase : baseQty}
+                      </span>
+                      <span className="font-mono-num rounded-md bg-orange-100/90 px-2 py-0.5 text-orange-800 dark:bg-orange-500/20 dark:text-orange-300">
+                        派車送出：-{outQty}
+                      </span>
+                      <span className="font-mono-num rounded-md bg-pink-100/90 px-2 py-0.5 text-pink-800 dark:bg-pink-500/20 dark:text-pink-300">
+                        回廠收回：+{retQty}
+                      </span>
+                      <span
+                        className={`font-mono-num rounded-md px-2 py-0.5 font-bold ${
+                          (isEditingThis ? previewInPlant : inPlantQty) < 0
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/25 dark:text-rose-300'
+                            : 'bg-emerald-100/90 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        }`}
+                      >
+                        ＝ 目前廠內：{isEditingThis ? previewInPlant : inPlantQty}
+                      </span>
+                      {pendingRetQty > 0 && (
+                        <span className="font-mono-num rounded-md border border-amber-300/80 bg-amber-50 px-2 py-0.5 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300">
+                          待派車回廠：{pendingRetQty}
+                        </span>
                       )}
                     </div>
                   </div>
