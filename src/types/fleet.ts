@@ -315,6 +315,7 @@ export type AccountPermissions = Record<AppModuleKey, ModulePermission>;
 export interface SystemAccount {
   id: string;
   username: string;
+  /** 經 PBKDF2-SHA256 加鹽雜湊後之密碼字串（空字串表示本機快取遮罩或編輯時不變更） */
   password: string;
   displayName: string;
   roleTitle?: string;
@@ -322,6 +323,8 @@ export interface SystemAccount {
   driverId?: string;
   phone?: string;
   email?: string;
+  /** 對應之 Firebase Auth UID（啟用 Email/Password 驗證後自動寫入） */
+  firebaseUid?: string;
   active: boolean;
   /** 系統內建最高管理者（例如 admin，不可刪除、不可停用） */
   isSystemAdmin?: boolean;
@@ -339,5 +342,11 @@ export interface AuthSession {
   roleTitle?: string;
   driverId?: string;
   isSystemAdmin?: boolean;
+  /** Firebase Auth UID（供追蹤階段對應身分） */
+  firebaseUid?: string;
+  /** Firebase 驗證提供者類型（password | anonymous | local） */
+  authProvider?: 'password' | 'anonymous' | 'local';
   loginAt: string;
+  /** 登入階段自動到期時間戳記（毫秒） */
+  expiresAt?: number;
 }

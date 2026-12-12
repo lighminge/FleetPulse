@@ -41,44 +41,58 @@ export function LoginPage() {
   // 防止瀏覽器於載入登入畫面時自動帶入密碼（聚焦輸入時即解鎖可打字）
   const [passwordReadOnly, setPasswordReadOnly] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const { motionPaused, toggleMotionPaused } = useOccMotionPreference();
 
-  const handleAccountLogin = (e: React.FormEvent) => {
+  const handleAccountLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setErrorMsg(null);
+    setSubmitting(true);
 
-    const res = loginWithCredentials(username, password);
-    if (!res.ok || !res.session) {
-      setErrorMsg(res.error || '登入失敗，請檢查帳號與密碼');
-      return;
+    try {
+      const res = await loginWithCredentials(username, password);
+      if (!res.ok || !res.session) {
+        setErrorMsg(res.error || '登入失敗，請檢查帳號與密碼');
+        return;
+      }
+
+      const latestAccounts = useFleetStore.getState().systemAccounts;
+      const perms = resolveSessionPermissions(res.session, latestAccounts);
+      const firstPath = getFirstAllowedPath(perms);
+
+      toast.success(`歡迎回來，${res.session.displayName}！`);
+
+      // 若該帳號綁定司機且未開放派車排程等後台，直接帶往司機專屬檢視
+      if (
+        res.session.driverId &&
+        !perms.dispatch.enabled &&
+        !perms.system.enabled &&
+        perms.daily.enabled
+      ) {
+        navigate(
+          `/daily?tab=driver&driver=${encodeURIComponent(res.session.driverId)}`,
+          { replace: true }
+        );
+        return;
+      }
+
+      navigate(firstPath, { replace: true });
+    } finally {
+      setSubmitting(false);
     }
-
-    const perms = resolveSessionPermissions(res.session, systemAccounts);
-    const firstPath = getFirstAllowedPath(perms);
-
-    toast.success(`歡迎回來，${res.session.displayName}！`);
-
-    // 若該帳號綁定司機且未開放派車排程等後台，直接帶往司機專屬檢視
-    if (
-      res.session.driverId &&
-      !perms.dispatch.enabled &&
-      !perms.system.enabled &&
-      perms.daily.enabled
-    ) {
-      navigate(
-        `/daily?tab=driver&driver=${encodeURIComponent(res.session.driverId)}`,
-        { replace: true }
-      );
-      return;
-    }
-
-    navigate(firstPath, { replace: true });
   };
 
-  const handleDriverQuickLogin = () => {
-    loginAsDriverQuick(undefined);
-    toast.success('已免帳號密碼快速登入（預設檢視全體司機當日派車）');
-    navigate('/daily?tab=driver', { replace: true });
+  const handleDriverQuickLogin = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await loginAsDriverQuick(undefined);
+      toast.success('已免帳號密碼快速登入（預設檢視全體司機當日派車）');
+      navigate('/daily?tab=driver', { replace: true });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -282,10 +296,11 @@ export function LoginPage() {
 
               <button
                 type="submit"
-                className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-600 to-blue-600 px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-cyan-600/25 transition hover:brightness-110 active:scale-[0.99] cursor-pointer"
+                disabled={submitting}
+                className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-600 to-blue-600 px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-cyan-600/25 transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
               >
                 <LogIn className="h-4 w-4" aria-hidden="true" />
-                登入系統
+                {submitting ? '安全驗證中…' : '登入系統'}
               </button>
             </form>
 
@@ -351,8 +366,9 @@ export function LoginPage() {
 
             <button
               type="button"
+              disabled={submitting}
               onClick={handleDriverQuickLogin}
-              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/30 transition hover:brightness-110 active:scale-[0.99] cursor-pointer"
+              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-600/30 transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
             >
               <Zap className="h-4 w-4" aria-hidden="true" />
               免帳號密碼登入（司機專用）

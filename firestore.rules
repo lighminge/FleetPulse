@@ -1,0 +1,994 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — FleetPulse Enterprise Fleet Dispatch System
+// Firebase Project: github-car
+// ===============================================================
+//
+// This security rules file assumes the following Cloud Firestore collections
+// derived from src/types/fleet.ts and src/store/useFleetStore.ts:
+//
+// 1. Collection: userRoles/{uid}
+//    Document ID: Firebase Auth UID
+//    Fields:
+//      - role: string (required, enum: 'admin' | 'staff' | 'driver')
+//      - active: bool (required)
+//      - username: string (required, 1..64 chars)
+//      - accountId: string (required, 1..64 chars)
+//      - displayName: string (optional, 0..80 chars)
+//      - driverId: string (optional, 0..64 chars)
+//      - email: string (optional, empty or valid email <= 120 chars)
+//      - permissions: map (optional, keys subset of 11 AppModuleKey, each {enabled, create, edit, delete} bools)
+//      - createdAt: string (<= 40 chars) or timestamp (optional, immutable once set)
+//      - updatedAt: string (<= 40 chars) or timestamp (optional)
+//
+// 2. Collection: systemAccounts/{accountId}
+//    Document ID: Account ID (e.g. 'ACC-ADMIN', 'ACC-...') — must match data.id
+//    NOTE: Contains PII (email, phone, username). NEVER blanket-readable.
+//    Fields:
+//      - id: string (required, 1..64 chars, immutable, == accountId)
+//      - username: string (required, 1..64 chars; 'admin' locked on built-in admin)
+//      - password: string (optional, 0..128 chars; legacy compatibility)
+//      - displayName: string (required, 1..80 chars)
+//      - roleTitle: string (optional, 0..64 chars)
+//      - driverId: string (optional, 0..64 chars)
+//      - firebaseUid: string (optional, 0..128 chars; links to Firebase Auth UID)
+//      - phone: string (optional, 0..40 chars)
+//      - email: string (optional, empty or valid email <= 120 chars)
+//      - active: bool (required; locked true on built-in admin)
+//      - isSystemAdmin: bool (optional; locked true on built-in admin)
+//      - permissions: map (required, keys subset of 11 AppModuleKey, validated ModulePermission objects)
+//      - notes: string (optional, 0..1000 chars)
+//      - createdAt: string (optional, 0..40 chars, immutable once set)
+//      - updatedAt: string (optional, 0..40 chars)
+//
+// 3. Collection: vehicles/{vehicleId}
+//    Document ID: Vehicle ID — must match data.id
+//    Fields:
+//      - id: string (required, 1..64 chars, immutable, == vehicleId)
+//      - plate: string (required, 1..32 chars)
+//      - type: string (required, 1..32 chars)
+//      - brand: string (required, 0..64 chars)
+//      - model: string (required, 0..64 chars)
+//      - purchaseDate: string (required, '' or YYYY-MM-DD)
+//      - purchaseCost: number (0..1000000000) or string (<= 32 chars) (required)
+//      - fuelType: string (required, 0..32 chars)
+//      - totalMileage: number (0..100000000) or string (<= 32 chars) (required)
+//      - isScrapped: string (required, enum: '否' | '是' | '')
+//      - scrapDate: string (required, '' or YYYY-MM-DD)
+//      - inMaintenance: bool (optional)
+//      - notes: string (required, 0..2000 chars)
+//      - fuelLogs: list (required, max 2000 entries)
+//      - maintenanceLogs: list (required, max 1000 entries)
+//
+// 4. Collection: drivers/{driverId}
+//    Document ID: Driver ID — must match data.id
+//    Fields:
+//      - id: string (required, 1..64 chars, immutable, == driverId)
+//      - name: string (required, 1..64 chars)
+//      - gender: string (required, enum: '男' | '女' | '其他' | '')
+//      - department: string (required, 0..64 chars)
+//      - phone: string (required, 0..40 chars)
+//      - deputy: string (required, 0..64 chars)
+//      - other: string (required, 0..1000 chars)
+//      - licenses: string (required, 0..300 chars)
+//      - medical: string (required, 0..500 chars)
+//      - leaveLogs: list (optional, max 1000 entries)
+//
+// 5. Collection: vendors/{vendorId}
+//    Document ID: Vendor ID — must match data.id
+//    Fields:
+//      - id: string (required, 1..64 chars, immutable, == vendorId)
+//      - name: string (required, 1..120 chars)
+//      - taxId: string (required, 0..32 chars)
+//      - nature: string (required, 0..64 chars)
+//      - owner: string (required, 0..64 chars)
+//      - contact: string (required, 0..64 chars)
+//      - fax: string (required, 0..40 chars)
+//      - phone1: string (required, 0..40 chars)
+//      - phone2: string (required, 0..40 chars)
+//      - postalCode: string (optional, 0..16 chars)
+//      - city: string (optional, 0..32 chars)
+//      - district: string (optional, 0..32 chars)
+//      - address1: string (required, 0..300 chars)
+//      - postalCode2: string (optional, 0..16 chars)
+//      - city2: string (optional, 0..32 chars)
+//      - district2: string (optional, 0..32 chars)
+//      - address2: string (required, 0..300 chars)
+//      - notes: string (required, 0..2000 chars)
+//
+// 6. Collection: dispatches/{dispatchId}
+//    Document ID: Dispatch ID — must match data.id
+//    Fields:
+//      - id: string (required, 1..64 chars, immutable, == dispatchId)
+//      - driverId: string (required, 1..64 chars)
+//      - vehicleId: string (required, 1..64 chars)
+//      - date: string (required, YYYY-MM-DD)
+//      - startTime: string (required, 1..16 chars)
+//      - endTime: string (required, 1..16 chars)
+//      - hours: string (1..16 chars) or number (0..168) (required)
+//      - vendorId: string (required, 0..64 chars)
+//      - color: string (required, 0..64 chars)
+//      - departedAt: string (optional, 0..40 chars)
+//      - arrivedAt: string (optional, 0..40 chars)
+//      - returnedToFactoryAt: string (optional, 0..40 chars)
+//      - outsourcedReturnId: string (optional, 0..64 chars)
+//      - outsourcedReturnIds: list (optional, max 100 items)
+//      - materialSummary: string (optional, 0..1000 chars)
+//      - cargoMaterialId: string (optional, 0..64 chars)
+//      - cargoMaterialName: string (optional, 0..200 chars)
+//      - cargoContainerType: string (optional, 0..64 chars)
+//      - cargoContainerQty: number (optional, 0..1000000)
+//      - cargoItems: list (optional, max 200 items)
+//      - returnCargoItems: list (optional, max 200 items)
+//      - pendingOutboundIds: list (optional, max 100 items)
+//      - returnMaterialSummary: string (optional, 0..1000 chars)
+//      - weatherLogs: list (optional, max 48 items)
+//      - weatherSummary: string (optional, 0..1000 chars)
+//
+// 7. Collection: outsourcedReturns/{returnId}
+//    Document ID: Return ID — must match data.id
+//    Fields:
+//      - id: string (required, 1..64 chars, immutable, == returnId)
+//      - vendorId: string (required, 0..64 chars)
+//      - materialId: string (optional, 0..64 chars)
+//      - materialName: string (required, 1..200 chars)
+//      - unitType: string (optional, enum: 'PCS' | 'KG' | '')
+//      - containerType: string (required, 1..64 chars)
+//      - containerQty: number (required, 0..1000000)
+//      - items: list (optional, max 200 items)
+//      - notes: string (optional, 0..2000 chars)
+//      - createdAt: string (required, 1..40 chars, immutable)
+//      - status: string (required, enum: 'pending' | 'dispatched' | 'returned' | 'warehoused')
+//      - dispatchId: string (optional, 0..64 chars)
+//      - dispatchedDate: string (optional, '' or YYYY-MM-DD)
+//      - dispatchedStartTime: string (optional, 0..16 chars)
+//      - dispatchedEndTime: string (optional, 0..16 chars)
+//      - dispatchedDriverId: string (optional, 0..64 chars)
+//      - dispatchedVehicleId: string (optional, 0..64 chars)
+//      - returnedAt: string (optional, 0..40 chars)
+//      - returnedByDriverId: string (optional, 0..64 chars)
+//      - warehousedAt: string (optional, 0..40 chars)
+//      - warehouseNote: string (optional, 0..1000 chars)
+//
+// 8. Collection: maintenancePresets/{presetId}
+//    Document ID: Preset ID — must match data.id
+//    Fields:
+//      - id: string (required, 1..64 chars, immutable, == presetId)
+//      - category: string (required, enum: 'purpose' | 'garage' | 'suggestion' | 'partItem')
+//      - label: string (required, 1..200 chars)
+//      - defaultPrice: number (optional, 0..10000000)
+//
+// 9. Collection: materials/{materialId}
+//    Document ID: Material ID — must match data.id
+//    Fields:
+//      - id: string (required, 1..64 chars, immutable, == materialId)
+//      - code: string (optional, 0..64 chars)
+//      - name: string (required, 1..200 chars)
+//      - spec: string (optional, 0..300 chars)
+//      - defaultContainerType: string (required, 1..64 chars)
+//      - unitType: string (required, enum: 'PCS' | 'KG')
+//      - quantity: number (required, 0..100000000)
+//      - notes: string (optional, 0..2000 chars)
+//      - updatedAt: string (optional, 0..40 chars)
+//
+// 10. Collection: materialContainers/{docId}
+//     Document ID: Strictly 'list'
+//     Fields:
+//       - items: list (required, 1..100 container type strings)
+//       - quantities: map (optional, max 100 entries)
+//
+// 11. Collection: pendingOutbounds/{outboundId}
+//     Document ID: Outbound ID — must match data.id
+//     Fields:
+//       - id: string (required, 1..64 chars, immutable, == outboundId)
+//       - vendorId: string (optional, 0..64 chars)
+//       - items: list (required, max 200 items)
+//       - materialSummary: string (required, 0..1000 chars)
+//       - notes: string (optional, 0..2000 chars)
+//       - createdAt: string (required, 1..40 chars, immutable)
+//       - status: string (required, enum: 'pending' | 'dispatched')
+//       - dispatchId: string (optional, 0..64 chars)
+//       - dispatchedDate: string (optional, '' or YYYY-MM-DD)
+//       - dispatchedStartTime: string (optional, 0..16 chars)
+//       - dispatchedEndTime: string (optional, 0..16 chars)
+//       - dispatchedDriverId: string (optional, 0..64 chars)
+//       - dispatchedVehicleId: string (optional, 0..64 chars)
+//
+// 12. Collection: dailyWeather/{dateStr}
+//     Document ID: YYYY-MM-DD — must match data.id and data.date
+//     Fields:
+//       - id: string (required, == dateStr, immutable)
+//       - date: string (required, == dateStr, immutable)
+//       - hours: map (required, max 24 entries, keys in '00'..'23')
+//       - updatedAt: string (required, 1..40 chars)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Authentication & Role Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isNonAnonymous() {
+      return isAuthenticated() &&
+             'firebase' in request.auth.token &&
+             'sign_in_provider' in request.auth.token.firebase &&
+             request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isAnonymousDriver() {
+      return isAuthenticated() &&
+             'firebase' in request.auth.token &&
+             'sign_in_provider' in request.auth.token.firebase &&
+             request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    function isOwner(userId) {
+      return isNonAnonymous() && request.auth.uid == userId;
+    }
+
+    function userRoleDocExists() {
+      return isNonAnonymous() &&
+             exists(/databases/$(database)/documents/userRoles/$(request.auth.uid));
+    }
+
+    function getUserRoleData() {
+      return get(/databases/$(database)/documents/userRoles/$(request.auth.uid)).data;
+    }
+
+    function hasAdminClaim() {
+      return isNonAnonymous() &&
+             (('admin' in request.auth.token && request.auth.token.admin == true) ||
+              ('role' in request.auth.token && request.auth.token.role == 'admin'));
+    }
+
+    function hasStaffClaim() {
+      return isNonAnonymous() &&
+             'role' in request.auth.token &&
+             request.auth.token.role in ['admin', 'staff'];
+    }
+
+    function hasActiveUserRole(allowedRoles) {
+      let roleData = getUserRoleData();
+      return 'active' in roleData &&
+             roleData.active == true &&
+             'role' in roleData &&
+             roleData.role in allowedRoles;
+    }
+
+    // System Admin: verified non-anonymous session with Custom Claim OR active server-side userRoles/{uid} admin record
+    function isAdmin() {
+      return hasAdminClaim() ||
+             (userRoleDocExists() && hasActiveUserRole(['admin']));
+    }
+
+    // Authenticated Staff: admin OR non-anonymous user with staff claim OR active server-side userRoles/{uid} role in ['admin', 'staff']
+    function isStaff() {
+      return isAdmin() ||
+             hasStaffClaim() ||
+             (userRoleDocExists() && hasActiveUserRole(['admin', 'staff']));
+    }
+
+    // Optional granular module-level permission enforcement via userRoles/{uid}.permissions[moduleKey]
+    // Defaults to role-based access when user is admin OR when userRoles/{uid} has no granular permissions map.
+    function hasGranularPermissions() {
+      return userRoleDocExists() &&
+             'permissions' in getUserRoleData() &&
+             getUserRoleData().permissions is map;
+    }
+
+    function hasRoleModuleAction(moduleKey, action) {
+      let perms = getUserRoleData().permissions;
+      return moduleKey in perms &&
+             perms[moduleKey] is map &&
+             'enabled' in perms[moduleKey] &&
+             perms[moduleKey].enabled == true &&
+             (action == 'read' ||
+              (action in perms[moduleKey] &&
+               perms[moduleKey][action] == true));
+    }
+
+    function hasModulePermission(moduleKey, action) {
+      return isAdmin() ||
+             (isStaff() && (!hasGranularPermissions() || hasRoleModuleAction(moduleKey, action)));
+    }
+
+    // ===============================================================
+    // General Validation Helper Functions
+    // ===============================================================
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+             val.size() >= minLen &&
+             val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    function isValidOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             (data[field] is number &&
+              data[field] >= minVal &&
+              data[field] <= maxVal);
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+             (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isNonNegativeNumber(val, maxVal) {
+      return val is number && val >= 0 && val <= maxVal;
+    }
+
+    function isNonNegativeNumberOrString(val, maxVal, maxStrLen) {
+      return isNonNegativeNumber(val, maxVal) ||
+             (val is string && val.size() <= maxStrLen);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 120 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidOptionalEmail(data, field) {
+      return !(field in data) ||
+             (data[field] is string &&
+              (data[field] == '' || isValidEmail(data[field])));
+    }
+
+    function isValidDateYMD(val) {
+      return val is string && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidOptionalDateYMDField(data, field) {
+      return !(field in data) ||
+             (data[field] is string &&
+              (data[field] == '' || isValidDateYMD(data[field])));
+    }
+
+    function isValidOptionalStringOrTimestamp(data, field, maxLen) {
+      return !(field in data) ||
+             (data[field] is timestamp) ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isImmutableOptionalField(field) {
+      return !(field in resource.data) ||
+             (field in request.resource.data &&
+              request.resource.data[field] == resource.data[field]);
+    }
+
+    // Validate ModulePermission structure: { enabled, create, edit, delete }
+    function isValidModulePerm(p) {
+      return p is map &&
+             p.keys().hasOnly(['enabled', 'create', 'edit', 'delete']) &&
+             p.keys().hasAll(['enabled', 'create', 'edit', 'delete']) &&
+             p.enabled is bool &&
+             p.create is bool &&
+             p.edit is bool &&
+             p.delete is bool;
+    }
+
+    function isValidOptionalModulePerm(perms, key) {
+      return !(key in perms) || isValidModulePerm(perms[key]);
+    }
+
+    function isValidPermissionsMap(perms) {
+      return perms is map &&
+             perms.size() <= 11 &&
+             perms.keys().hasOnly([
+               'dashboard', 'daily', 'dispatch', 'outsourcedReturns',
+               'materials', 'dispatches', 'vehicles', 'statistics',
+               'drivers', 'vendors', 'system'
+             ]) &&
+             isValidOptionalModulePerm(perms, 'dashboard') &&
+             isValidOptionalModulePerm(perms, 'daily') &&
+             isValidOptionalModulePerm(perms, 'dispatch') &&
+             isValidOptionalModulePerm(perms, 'outsourcedReturns') &&
+             isValidOptionalModulePerm(perms, 'materials') &&
+             isValidOptionalModulePerm(perms, 'dispatches') &&
+             isValidOptionalModulePerm(perms, 'vehicles') &&
+             isValidOptionalModulePerm(perms, 'statistics') &&
+             isValidOptionalModulePerm(perms, 'drivers') &&
+             isValidOptionalModulePerm(perms, 'vendors') &&
+             isValidOptionalModulePerm(perms, 'system');
+    }
+
+    // ===============================================================
+    // Domain Validators (Invoked in BOTH create and update rules)
+    // ===============================================================
+
+    // 1. userRoles/{uid}
+    function isValidUserRole(data) {
+      return hasOnlyAllowedFields(data, [
+               'role', 'active', 'username', 'accountId',
+               'displayName', 'driverId', 'email', 'permissions',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(data, ['role', 'active', 'username', 'accountId']) &&
+             data.role in ['admin', 'staff', 'driver'] &&
+             data.active is bool &&
+             isValidString(data.username, 1, 64) &&
+             isValidString(data.accountId, 1, 64) &&
+             isValidOptionalString(data, 'displayName', 80) &&
+             isValidOptionalString(data, 'driverId', 64) &&
+             isValidOptionalEmail(data, 'email') &&
+             (!('permissions' in data) || isValidPermissionsMap(data.permissions)) &&
+             isValidOptionalStringOrTimestamp(data, 'createdAt', 40) &&
+             isValidOptionalStringOrTimestamp(data, 'updatedAt', 40);
+    }
+
+    // 2. systemAccounts/{accountId}
+    function isValidSystemAccount(data, accountId) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'username', 'password', 'displayName', 'roleTitle',
+               'driverId', 'firebaseUid', 'phone', 'email', 'active',
+               'isSystemAdmin', 'permissions', 'notes', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(data, ['id', 'username', 'displayName', 'active', 'permissions']) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == accountId &&
+             isValidString(data.username, 1, 64) &&
+             isValidOptionalString(data, 'password', 128) &&
+             isValidString(data.displayName, 1, 80) &&
+             isValidOptionalString(data, 'roleTitle', 64) &&
+             isValidOptionalString(data, 'driverId', 64) &&
+             isValidOptionalString(data, 'firebaseUid', 128) &&
+             isValidOptionalString(data, 'phone', 40) &&
+             isValidOptionalEmail(data, 'email') &&
+             data.active is bool &&
+             isValidOptionalBool(data, 'isSystemAdmin') &&
+             isValidPermissionsMap(data.permissions) &&
+             isValidOptionalString(data, 'notes', 1000) &&
+             isValidOptionalString(data, 'createdAt', 40) &&
+             isValidOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isProtectedAdminAccountDoc(accountId, docData) {
+      return accountId == 'ACC-ADMIN' ||
+             ('isSystemAdmin' in docData && docData.isSystemAdmin == true);
+    }
+
+    function isProtectedAdminAccountPreserved(accountId) {
+      return !isProtectedAdminAccountDoc(accountId, resource.data) ||
+             (request.resource.data.active == true &&
+              'isSystemAdmin' in request.resource.data &&
+              request.resource.data.isSystemAdmin == true &&
+              request.resource.data.username == 'admin');
+    }
+
+    // 3. vehicles/{vehicleId}
+    function isValidVehicle(data, vehicleId) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'plate', 'type', 'brand', 'model',
+               'purchaseDate', 'purchaseCost', 'fuelType', 'totalMileage',
+               'isScrapped', 'scrapDate', 'inMaintenance', 'notes',
+               'fuelLogs', 'maintenanceLogs'
+             ]) &&
+             hasRequiredFields(data, [
+               'id', 'plate', 'type', 'brand', 'model',
+               'purchaseDate', 'purchaseCost', 'fuelType', 'totalMileage',
+               'isScrapped', 'scrapDate', 'notes', 'fuelLogs', 'maintenanceLogs'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == vehicleId &&
+             isValidString(data.plate, 1, 32) &&
+             isValidString(data.type, 1, 32) &&
+             isValidString(data.brand, 0, 64) &&
+             isValidString(data.model, 0, 64) &&
+             (data.purchaseDate == '' || isValidDateYMD(data.purchaseDate)) &&
+             isNonNegativeNumberOrString(data.purchaseCost, 1000000000, 32) &&
+             isValidString(data.fuelType, 0, 32) &&
+             isNonNegativeNumberOrString(data.totalMileage, 100000000, 32) &&
+             data.isScrapped in ['否', '是', ''] &&
+             (data.scrapDate == '' || isValidDateYMD(data.scrapDate)) &&
+             isValidOptionalBool(data, 'inMaintenance') &&
+             isValidString(data.notes, 0, 2000) &&
+             data.fuelLogs is list && data.fuelLogs.size() <= 2000 &&
+             data.maintenanceLogs is list && data.maintenanceLogs.size() <= 1000;
+    }
+
+    // 4. drivers/{driverId}
+    function isValidDriver(data, driverId) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'name', 'gender', 'department', 'phone',
+               'deputy', 'other', 'licenses', 'medical', 'leaveLogs'
+             ]) &&
+             hasRequiredFields(data, [
+               'id', 'name', 'gender', 'department', 'phone',
+               'deputy', 'other', 'licenses', 'medical'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == driverId &&
+             isValidString(data.name, 1, 64) &&
+             data.gender in ['男', '女', '其他', ''] &&
+             isValidString(data.department, 0, 64) &&
+             isValidString(data.phone, 0, 40) &&
+             isValidString(data.deputy, 0, 64) &&
+             isValidString(data.other, 0, 1000) &&
+             isValidString(data.licenses, 0, 300) &&
+             isValidString(data.medical, 0, 500) &&
+             isValidOptionalList(data, 'leaveLogs', 1000);
+    }
+
+    // 5. vendors/{vendorId}
+    function isValidVendor(data, vendorId) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'name', 'taxId', 'nature', 'owner', 'contact',
+               'fax', 'phone1', 'phone2',
+               'postalCode', 'city', 'district', 'address1',
+               'postalCode2', 'city2', 'district2', 'address2',
+               'notes'
+             ]) &&
+             hasRequiredFields(data, [
+               'id', 'name', 'taxId', 'nature', 'owner', 'contact',
+               'fax', 'phone1', 'phone2', 'address1', 'address2', 'notes'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == vendorId &&
+             isValidString(data.name, 1, 120) &&
+             isValidString(data.taxId, 0, 32) &&
+             isValidString(data.nature, 0, 64) &&
+             isValidString(data.owner, 0, 64) &&
+             isValidString(data.contact, 0, 64) &&
+             isValidString(data.fax, 0, 40) &&
+             isValidString(data.phone1, 0, 40) &&
+             isValidString(data.phone2, 0, 40) &&
+             isValidOptionalString(data, 'postalCode', 16) &&
+             isValidOptionalString(data, 'city', 32) &&
+             isValidOptionalString(data, 'district', 32) &&
+             isValidString(data.address1, 0, 300) &&
+             isValidOptionalString(data, 'postalCode2', 16) &&
+             isValidOptionalString(data, 'city2', 32) &&
+             isValidOptionalString(data, 'district2', 32) &&
+             isValidString(data.address2, 0, 300) &&
+             isValidString(data.notes, 0, 2000);
+    }
+
+    // 6. dispatches/{dispatchId}
+    function isValidDispatch(data, dispatchId) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'driverId', 'vehicleId', 'date', 'startTime', 'endTime',
+               'hours', 'vendorId', 'color',
+               'departedAt', 'arrivedAt', 'returnedToFactoryAt',
+               'outsourcedReturnId', 'outsourcedReturnIds',
+               'materialSummary', 'cargoMaterialId', 'cargoMaterialName',
+               'cargoContainerType', 'cargoContainerQty',
+               'cargoItems', 'returnCargoItems', 'pendingOutboundIds',
+               'returnMaterialSummary', 'weatherLogs', 'weatherSummary'
+             ]) &&
+             hasRequiredFields(data, [
+               'id', 'driverId', 'vehicleId', 'date', 'startTime', 'endTime',
+               'hours', 'vendorId', 'color'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == dispatchId &&
+             isValidString(data.driverId, 1, 64) &&
+             isValidString(data.vehicleId, 1, 64) &&
+             isValidDateYMD(data.date) &&
+             isValidString(data.startTime, 1, 16) &&
+             isValidString(data.endTime, 1, 16) &&
+             (isValidString(data.hours, 1, 16) || isNonNegativeNumber(data.hours, 168)) &&
+             isValidString(data.vendorId, 0, 64) &&
+             isValidString(data.color, 0, 64) &&
+             isValidOptionalString(data, 'departedAt', 40) &&
+             isValidOptionalString(data, 'arrivedAt', 40) &&
+             isValidOptionalString(data, 'returnedToFactoryAt', 40) &&
+             isValidOptionalString(data, 'outsourcedReturnId', 64) &&
+             isValidOptionalList(data, 'outsourcedReturnIds', 100) &&
+             isValidOptionalString(data, 'materialSummary', 1000) &&
+             isValidOptionalString(data, 'cargoMaterialId', 64) &&
+             isValidOptionalString(data, 'cargoMaterialName', 200) &&
+             isValidOptionalString(data, 'cargoContainerType', 64) &&
+             isValidOptionalNumber(data, 'cargoContainerQty', 0, 1000000) &&
+             isValidOptionalList(data, 'cargoItems', 200) &&
+             isValidOptionalList(data, 'returnCargoItems', 200) &&
+             isValidOptionalList(data, 'pendingOutboundIds', 100) &&
+             isValidOptionalString(data, 'returnMaterialSummary', 1000) &&
+             isValidOptionalList(data, 'weatherLogs', 48) &&
+             isValidOptionalString(data, 'weatherSummary', 1000);
+    }
+
+    // Strict field-level whitelist for driver express dispatch updates
+    // Immutable core fields (id, driverId, vehicleId, date, startTime, endTime, hours, vendorId, color, pendingOutboundIds) can NEVER change.
+    function isDriverDispatchFieldUpdateOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'departedAt',
+               'arrivedAt',
+               'returnedToFactoryAt',
+               'cargoItems',
+               'returnCargoItems',
+               'materialSummary',
+               'returnMaterialSummary',
+               'cargoMaterialId',
+               'cargoMaterialName',
+               'cargoContainerType',
+               'cargoContainerQty',
+               'outsourcedReturnId',
+               'outsourcedReturnIds',
+               'weatherLogs',
+               'weatherSummary'
+             ]) &&
+             areImmutableFieldsUnchanged([
+               'id', 'driverId', 'vehicleId', 'date', 'startTime',
+               'endTime', 'hours', 'vendorId', 'color', 'pendingOutboundIds'
+             ]);
+    }
+
+    // 7. outsourcedReturns/{returnId}
+    function isValidOutsourcedReturn(data, returnId) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'vendorId', 'materialId', 'materialName', 'unitType',
+               'containerType', 'containerQty', 'items', 'notes', 'createdAt',
+               'status', 'dispatchId', 'dispatchedDate', 'dispatchedStartTime',
+               'dispatchedEndTime', 'dispatchedDriverId', 'dispatchedVehicleId',
+               'returnedAt', 'returnedByDriverId', 'warehousedAt', 'warehouseNote'
+             ]) &&
+             hasRequiredFields(data, [
+               'id', 'vendorId', 'materialName', 'containerType',
+               'containerQty', 'createdAt', 'status'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == returnId &&
+             isValidString(data.vendorId, 0, 64) &&
+             isValidOptionalString(data, 'materialId', 64) &&
+             isValidString(data.materialName, 1, 200) &&
+             (!('unitType' in data) || data.unitType in ['PCS', 'KG', '']) &&
+             isValidString(data.containerType, 1, 64) &&
+             isNonNegativeNumber(data.containerQty, 1000000) &&
+             isValidOptionalList(data, 'items', 200) &&
+             isValidOptionalString(data, 'notes', 2000) &&
+             isValidString(data.createdAt, 1, 40) &&
+             data.status in ['pending', 'dispatched', 'returned', 'warehoused'] &&
+             isValidOptionalString(data, 'dispatchId', 64) &&
+             isValidOptionalDateYMDField(data, 'dispatchedDate') &&
+             isValidOptionalString(data, 'dispatchedStartTime', 16) &&
+             isValidOptionalString(data, 'dispatchedEndTime', 16) &&
+             isValidOptionalString(data, 'dispatchedDriverId', 64) &&
+             isValidOptionalString(data, 'dispatchedVehicleId', 64) &&
+             isValidOptionalString(data, 'returnedAt', 40) &&
+             isValidOptionalString(data, 'returnedByDriverId', 64) &&
+             isValidOptionalString(data, 'warehousedAt', 40) &&
+             isValidOptionalString(data, 'warehouseNote', 1000);
+    }
+
+    // 8. maintenancePresets/{presetId}
+    function isValidMaintenancePreset(data, presetId) {
+      return hasOnlyAllowedFields(data, ['id', 'category', 'label', 'defaultPrice']) &&
+             hasRequiredFields(data, ['id', 'category', 'label']) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == presetId &&
+             data.category in ['purpose', 'garage', 'suggestion', 'partItem'] &&
+             isValidString(data.label, 1, 200) &&
+             isValidOptionalNumber(data, 'defaultPrice', 0, 10000000);
+    }
+
+    // 9. materials/{materialId}
+    function isValidMaterial(data, materialId) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'code', 'name', 'spec', 'defaultContainerType',
+               'unitType', 'quantity', 'notes', 'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'id', 'name', 'defaultContainerType', 'unitType', 'quantity'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == materialId &&
+             isValidOptionalString(data, 'code', 64) &&
+             isValidString(data.name, 1, 200) &&
+             isValidOptionalString(data, 'spec', 300) &&
+             isValidString(data.defaultContainerType, 1, 64) &&
+             data.unitType in ['PCS', 'KG'] &&
+             isNonNegativeNumber(data.quantity, 100000000) &&
+             isValidOptionalString(data, 'notes', 2000) &&
+             isValidOptionalString(data, 'updatedAt', 40);
+    }
+
+    // 10. materialContainers/list
+    function isValidMaterialContainers(data) {
+      return hasOnlyAllowedFields(data, ['items', 'quantities']) &&
+             hasRequiredFields(data, ['items']) &&
+             data.items is list &&
+             data.items.size() >= 1 &&
+             data.items.size() <= 100 &&
+             isValidString(data.items[0], 1, 64) &&
+             (!('quantities' in data) ||
+              (data.quantities is map && data.quantities.size() <= 100));
+    }
+
+    // 11. pendingOutbounds/{outboundId}
+    function isValidPendingOutbound(data, outboundId) {
+      return hasOnlyAllowedFields(data, [
+               'id', 'vendorId', 'items', 'materialSummary', 'notes',
+               'createdAt', 'status', 'dispatchId', 'dispatchedDate',
+               'dispatchedStartTime', 'dispatchedEndTime',
+               'dispatchedDriverId', 'dispatchedVehicleId'
+             ]) &&
+             hasRequiredFields(data, [
+               'id', 'items', 'materialSummary', 'createdAt', 'status'
+             ]) &&
+             isValidString(data.id, 1, 64) &&
+             data.id == outboundId &&
+             isValidOptionalString(data, 'vendorId', 64) &&
+             data.items is list && data.items.size() <= 200 &&
+             isValidString(data.materialSummary, 0, 1000) &&
+             isValidOptionalString(data, 'notes', 2000) &&
+             isValidString(data.createdAt, 1, 40) &&
+             data.status in ['pending', 'dispatched'] &&
+             isValidOptionalString(data, 'dispatchId', 64) &&
+             isValidOptionalDateYMDField(data, 'dispatchedDate') &&
+             isValidOptionalString(data, 'dispatchedStartTime', 16) &&
+             isValidOptionalString(data, 'dispatchedEndTime', 16) &&
+             isValidOptionalString(data, 'dispatchedDriverId', 64) &&
+             isValidOptionalString(data, 'dispatchedVehicleId', 64);
+    }
+
+    // 12. dailyWeather/{dateStr}
+    function isValidDailyWeather(data, dateStr) {
+      return isValidDateYMD(dateStr) &&
+             hasOnlyAllowedFields(data, ['id', 'date', 'hours', 'updatedAt']) &&
+             hasRequiredFields(data, ['id', 'date', 'hours', 'updatedAt']) &&
+             data.id == dateStr &&
+             data.date == dateStr &&
+             data.hours is map &&
+             data.hours.size() <= 24 &&
+             data.hours.keys().hasOnly([
+               '00', '01', '02', '03', '04', '05', '06', '07',
+               '08', '09', '10', '11', '12', '13', '14', '15',
+               '16', '17', '18', '19', '20', '21', '22', '23'
+             ]) &&
+             isValidString(data.updatedAt, 1, 40);
+    }
+
+    // ===============================================================
+    // Collection Rules (Explicit Least-Privilege Access Control)
+    // ===============================================================
+
+    // 1. Server-side Role Registry — strictly locked down against privilege escalation
+    match /userRoles/{uid} {
+      allow get: if isAdmin() || isOwner(uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidUserRole(request.resource.data);
+      allow update: if isAdmin() &&
+                       isValidUserRole(request.resource.data) &&
+                       isImmutableOptionalField('createdAt') &&
+                       (!('accountId' in resource.data) ||
+                        resource.data.accountId != 'ACC-ADMIN' ||
+                        (request.resource.data.role == 'admin' &&
+                         request.resource.data.active == true &&
+                         request.resource.data.accountId == 'ACC-ADMIN'));
+      allow delete: if isAdmin() &&
+                       (!('accountId' in resource.data) ||
+                        resource.data.accountId != 'ACC-ADMIN');
+    }
+
+    // 2. Enterprise System Accounts — Admin-managed, PII-protected, built-in admin immutable
+    match /systemAccounts/{accountId} {
+      allow get: if isAdmin() ||
+                    (isNonAnonymous() &&
+                     'firebaseUid' in resource.data &&
+                     resource.data.firebaseUid == request.auth.uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidSystemAccount(request.resource.data, accountId) &&
+                       (accountId != 'ACC-ADMIN' ||
+                        (request.resource.data.active == true &&
+                         'isSystemAdmin' in request.resource.data &&
+                         request.resource.data.isSystemAdmin == true &&
+                         request.resource.data.username == 'admin'));
+      allow update: if isAdmin() &&
+                       isValidSystemAccount(request.resource.data, accountId) &&
+                       request.resource.data.id == resource.data.id &&
+                       isImmutableOptionalField('createdAt') &&
+                       isProtectedAdminAccountPreserved(accountId);
+      allow delete: if isAdmin() &&
+                       accountId != 'ACC-ADMIN' &&
+                       !('isSystemAdmin' in resource.data && resource.data.isSystemAdmin == true);
+    }
+
+    // 3. Vehicles — Staff operational CRUD; Anonymous drivers read-only + fuelLogs/totalMileage update only
+    match /vehicles/{vehicleId} {
+      allow read: if isStaff() || isAnonymousDriver();
+      allow create: if hasModulePermission('vehicles', 'create') &&
+                       isValidVehicle(request.resource.data, vehicleId);
+      allow update: if isValidVehicle(request.resource.data, vehicleId) &&
+                       request.resource.data.id == resource.data.id &&
+                       (
+                         hasModulePermission('vehicles', 'edit') ||
+                         (
+                           (hasModulePermission('daily', 'create') ||
+                            hasModulePermission('daily', 'edit') ||
+                            hasModulePermission('dispatches', 'create') ||
+                            hasModulePermission('dispatches', 'edit') ||
+                            isAnonymousDriver()) &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fuelLogs', 'totalMileage']) &&
+                           (!isAnonymousDriver() ||
+                            !('fuelLogs' in resource.data) ||
+                            !(resource.data.fuelLogs is list) ||
+                            request.resource.data.fuelLogs.size() >= resource.data.fuelLogs.size())
+                         )
+                       );
+      allow delete: if hasModulePermission('vehicles', 'delete');
+    }
+
+    // 4. Drivers — Staff operational CRUD; Anonymous drivers read-only
+    match /drivers/{driverId} {
+      allow read: if isStaff() || isAnonymousDriver();
+      allow create: if hasModulePermission('drivers', 'create') &&
+                       isValidDriver(request.resource.data, driverId);
+      allow update: if isValidDriver(request.resource.data, driverId) &&
+                       request.resource.data.id == resource.data.id &&
+                       (
+                         hasModulePermission('drivers', 'edit') ||
+                         ((hasModulePermission('drivers', 'create') ||
+                           hasModulePermission('drivers', 'delete')) &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['leaveLogs']))
+                       );
+      allow delete: if hasModulePermission('drivers', 'delete');
+    }
+
+    // 5. Vendors — Staff operational CRUD; Anonymous drivers read-only
+    match /vendors/{vendorId} {
+      allow read: if isStaff() || isAnonymousDriver();
+      allow create: if hasModulePermission('vendors', 'create') &&
+                       isValidVendor(request.resource.data, vendorId);
+      allow update: if hasModulePermission('vendors', 'edit') &&
+                       isValidVendor(request.resource.data, vendorId) &&
+                       request.resource.data.id == resource.data.id;
+      allow delete: if hasModulePermission('vendors', 'delete');
+    }
+
+    // 6. Dispatches — Staff operational CRUD; Anonymous drivers narrow field-restricted status/cargo/weather updates only
+    match /dispatches/{dispatchId} {
+      allow read: if isStaff() || isAnonymousDriver();
+      allow create: if (hasModulePermission('dispatch', 'create') ||
+                        hasModulePermission('outsourcedReturns', 'create')) &&
+                       isValidDispatch(request.resource.data, dispatchId);
+      allow update: if isValidDispatch(request.resource.data, dispatchId) &&
+                       request.resource.data.id == resource.data.id &&
+                       (
+                         hasModulePermission('dispatch', 'edit') ||
+                         hasModulePermission('dispatches', 'edit') ||
+                         hasModulePermission('outsourcedReturns', 'edit') ||
+                         ((hasModulePermission('daily', 'edit') || isAnonymousDriver()) &&
+                          isDriverDispatchFieldUpdateOnly()) ||
+                         (isStaff() &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['weatherLogs', 'weatherSummary']))
+                       );
+      allow delete: if hasModulePermission('dispatch', 'delete') ||
+                       hasModulePermission('dispatches', 'delete');
+    }
+
+    // 7. Outsourced Returns — Staff operational CRUD; Anonymous drivers can only auto-create 'returned' or mark non-warehoused as 'returned'
+    match /outsourcedReturns/{returnId} {
+      allow read: if isStaff() || isAnonymousDriver();
+      allow create: if isValidOutsourcedReturn(request.resource.data, returnId) &&
+                       (
+                         hasModulePermission('outsourcedReturns', 'create') ||
+                         hasModulePermission('dispatch', 'create') ||
+                         hasModulePermission('dispatches', 'create') ||
+                         hasModulePermission('daily', 'create') ||
+                         (isAnonymousDriver() &&
+                          request.resource.data.status == 'returned' &&
+                          !('warehousedAt' in request.resource.data) &&
+                          !('warehouseNote' in request.resource.data))
+                       );
+      allow update: if isValidOutsourcedReturn(request.resource.data, returnId) &&
+                       request.resource.data.id == resource.data.id &&
+                       isImmutableOptionalField('createdAt') &&
+                       (
+                         hasModulePermission('outsourcedReturns', 'edit') ||
+                         hasModulePermission('dispatch', 'edit') ||
+                         hasModulePermission('dispatches', 'edit') ||
+                         ((hasModulePermission('daily', 'edit') || isAnonymousDriver()) &&
+                          (!('status' in resource.data) || resource.data.status != 'warehoused') &&
+                          request.resource.data.status == 'returned' &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'returnedAt', 'returnedByDriverId']))
+                       );
+      allow delete: if hasModulePermission('outsourcedReturns', 'delete') ||
+                       hasModulePermission('dispatch', 'delete') ||
+                       hasModulePermission('dispatches', 'delete');
+    }
+
+    // 8. Maintenance Presets — Staff-only operational presets
+    match /maintenancePresets/{presetId} {
+      allow read: if isStaff();
+      allow create: if hasModulePermission('vehicles', 'create') &&
+                       isValidMaintenancePreset(request.resource.data, presetId);
+      allow update: if hasModulePermission('vehicles', 'edit') &&
+                       isValidMaintenancePreset(request.resource.data, presetId) &&
+                       request.resource.data.id == resource.data.id;
+      allow delete: if hasModulePermission('vehicles', 'delete');
+    }
+
+    // 9. Materials — Staff operational CRUD; Anonymous drivers read-only
+    match /materials/{materialId} {
+      allow read: if isStaff() || isAnonymousDriver();
+      allow create: if hasModulePermission('materials', 'create') &&
+                       isValidMaterial(request.resource.data, materialId);
+      allow update: if hasModulePermission('materials', 'edit') &&
+                       isValidMaterial(request.resource.data, materialId) &&
+                       request.resource.data.id == resource.data.id;
+      allow delete: if hasModulePermission('materials', 'delete');
+    }
+
+    // 10. Material Containers Singleton — Strictly document 'list' only
+    match /materialContainers/{docId} {
+      allow read: if docId == 'list' && (isStaff() || isAnonymousDriver());
+      allow create: if docId == 'list' &&
+                       (hasModulePermission('materials', 'create') ||
+                        hasModulePermission('materials', 'edit')) &&
+                       isValidMaterialContainers(request.resource.data);
+      allow update: if docId == 'list' &&
+                       (hasModulePermission('materials', 'create') ||
+                        hasModulePermission('materials', 'edit') ||
+                        hasModulePermission('materials', 'delete')) &&
+                       isValidMaterialContainers(request.resource.data);
+      allow delete: if false;
+    }
+
+    // 11. Pending Outbounds — Staff operational CRUD; Anonymous drivers read-only
+    match /pendingOutbounds/{outboundId} {
+      allow read: if isStaff() || isAnonymousDriver();
+      allow create: if (hasModulePermission('dispatch', 'create') ||
+                        hasModulePermission('dispatches', 'create')) &&
+                       isValidPendingOutbound(request.resource.data, outboundId);
+      allow update: if (hasModulePermission('dispatch', 'edit') ||
+                        hasModulePermission('dispatches', 'edit') ||
+                        hasModulePermission('dispatch', 'delete') ||
+                        hasModulePermission('dispatches', 'delete')) &&
+                       isValidPendingOutbound(request.resource.data, outboundId) &&
+                       request.resource.data.id == resource.data.id &&
+                       isImmutableOptionalField('createdAt');
+      allow delete: if hasModulePermission('dispatch', 'delete') ||
+                       hasModulePermission('dispatches', 'delete');
+    }
+
+    // 12. Daily Weather Cache — Staff & Anonymous drivers may read and cache valid YYYY-MM-DD hourly weather; Admin-only delete
+    match /dailyWeather/{dateStr} {
+      allow read: if isStaff() || isAnonymousDriver();
+      allow create: if (isStaff() || isAnonymousDriver()) &&
+                       isValidDailyWeather(request.resource.data, dateStr);
+      allow update: if (isStaff() || isAnonymousDriver()) &&
+                       isValidDailyWeather(request.resource.data, dateStr) &&
+                       request.resource.data.id == resource.data.id &&
+                       request.resource.data.date == resource.data.date;
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // Default Deny — Catch-All for Any Unmatched Paths or Subcollections
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

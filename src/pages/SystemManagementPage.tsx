@@ -327,7 +327,8 @@ export function SystemManagementPage() {
     }
     setEditingAccount(acc);
     setFormUsername(acc.username);
-    setFormPassword(acc.password);
+    // 安全性：不回填既有密碼雜湊或明文至輸入框，留空即代表維持原密碼不變
+    setFormPassword('');
     setShowFormPassword(false);
     setFormDisplayName(acc.displayName);
     setFormRoleTitle(acc.roleTitle || '');
@@ -1571,17 +1572,24 @@ export function SystemManagementPage() {
                 htmlFor="sys-password"
                 className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-200"
               >
-                登入密碼 <span className="text-rose-500">*</span>
+                {editingAccount ? '重設登入密碼（選填）' : '登入密碼'}{' '}
+                {!editingAccount && <span className="text-rose-500">*</span>}
               </label>
               <div className="relative">
                 <KeyRound className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   id="sys-password"
                   type={showFormPassword ? 'text' : 'password'}
-                  required
+                  required={!editingAccount}
+                  minLength={formPassword ? 6 : undefined}
+                  autoComplete="new-password"
                   value={formPassword}
                   onChange={(e) => setFormPassword(e.target.value)}
-                  placeholder="請輸入登入密碼"
+                  placeholder={
+                    editingAccount
+                      ? '留空則維持原密碼不變（新密碼至少 6 碼）'
+                      : '請輸入登入密碼（至少 6 碼）'
+                  }
                   className="font-mono-num w-full rounded-xl border border-slate-300 bg-white py-2.5 pr-10 pl-9 text-sm font-bold text-slate-900 outline-none focus:border-red-600 focus:ring-2 focus:ring-red-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
                 <button
@@ -1597,6 +1605,9 @@ export function SystemManagementPage() {
                   )}
                 </button>
               </div>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                密碼將以 PBKDF2-SHA256 加鹽雜湊加密保存，無法反向還原明文。
+              </p>
             </div>
 
             <div>

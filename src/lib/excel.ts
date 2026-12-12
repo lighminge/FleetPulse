@@ -1,8 +1,56 @@
+import type { Cell, Row, SheetData } from 'write-excel-file/browser';
 import type { Vehicle } from '../types/fleet';
 
 export interface ExportResult {
   ok: boolean;
   message: string;
+}
+
+/**
+ * Neutralize spreadsheet formula injection (CSV/Excel DDE injection) by prefixing
+ * leading formula triggers (=, +, -, @, tab, CR) with a single quote.
+ */
+function sanitizeExcelString(raw: unknown): string {
+  const str = String(raw ?? '');
+  if (!str) return '';
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+}
+
+function toSafeNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
+
+function headerCell(text: string): Cell {
+  return {
+    type: String,
+    value: text,
+    fontWeight: 'bold',
+  };
+}
+
+function textCell(raw: unknown): Cell {
+  return {
+    type: String,
+    value: sanitizeExcelString(raw),
+  };
+}
+
+function numberOrEmptyCell(raw: unknown): Cell {
+  const num = toSafeNumber(raw);
+  if (num === null) {
+    return { type: String, value: '' };
+  }
+  return { type: Number, value: num };
+}
+
+function sanitizeFileNameSegment(raw: string): string {
+  const cleaned = Array.from(raw)
+    .map((ch) => (ch.charCodeAt(0) < 32 || /[<>:"/\\|?*]/.test(ch) ? '_' : ch))
+    .join('')
+    .trim();
+  return cleaned || 'vehicle';
 }
 
 export async function exportVehicleLogsExcel(
@@ -36,68 +84,95 @@ export async function exportVehicleLogsExcel(
   }
 
   try {
-    const XLSX = await import('xlsx');
-    const wsData: Array<Array<string | number>> = [];
+    const { default: writeXlsxFile } = await import('write-excel-file/browser');
+    const sheetData: SheetData = [];
 
     if (type === 'fuel') {
-      wsData.push(['加油日期', '加油時里程', '油料種類', '公升數', '費用(元)']);
+      sheetData.push([
+        headerCell('加油日期'),
+        headerCell('加油時里程'),
+        headerCell('油料種類'),
+        headerCell('公升數'),
+        headerCell('費用(元)'),
+      ]);
+
       for (const log of filtered) {
         const l = log as Vehicle['fuelLogs'][number];
-        wsData.push([l.date, l.preMileage, l.type, l.liters, l.cost]);
+        const row: Row = [
+          textCell(l.date),
+          numberOrEmptyCell(l.preMileage),
+          textCell(l.type),
+          numberOrEmptyCell(l.liters),
+          numberOrEmptyCell(l.cost),
+        ];
+        sheetData.push(row);
       }
     } else {
-      wsData.push([
-        '保養日期',
-        '保養目的',
-        '保養車廠',
-        '留廠檢修',
-        '完修日期',
-        '留廠日數(天)',
-        '更換明細與報價',
-        '總額(元)',
-        '保養時里程',
-        '車廠建議事項',
+      sheetData.push([
+        headerCell('保養日期'),
+        headerCell('保養目的'),
+        headerCell('保養車廠'),
+        headerCell('留廠檢修'),
+        headerCell('完修日期'),
+        headerCell('留廠日數(天)'),
+        headerCell('更換明細與報價'),
+        headerCell('總額(元)'),
+        headerCell('保養時里程'),
+        headerCell('車廠建議事項'),
       ]);
+
       for (const log of filtered) {
         const l = log as Vehicle['maintenanceLogs'][number];
         const itemsStr = (l.items || [])
           .map((i) => `${i.name} ($${Number(i.price).toLocaleString()})`)
           .join('、');
-        wsData.push([
-          l.date,
-          l.purpose,
-          l.garage,
-          l.stayInGarage ? '維修中' : l.repairCompletedDate ? '已完修' : '否',
-          l.repairCompletedDate || '',
-          l.garageStayDays ?? '',
-          itemsStr,
-          l.totalCost,
-          l.preMileage,
-          l.suggestion,
-        ]);
+        const row: Row = [
+          textCell(l.date),
+          textCell(l.purpose),
+          textCell(l.garage),
+          textCell(
+            l.stayInGarage ? '維修中' : l.repairCompletedDate ? '已完修' : '否'
+          ),
+          textCell(l.repairCompletedDate || ''),
+          numberOrEmptyCell(l.garageStayDays),
+          textCell(itemsStr),
+          numberOrEmptyCell(l.totalCost),
+          numberOrEmptyCell(l.preMileage),
+          textCell(l.suggestion),
+        ];
+        sheetData.push(row);
       }
     }
 
-    const ws = XLSX.utils.aoa_to_sheet(wsData);
-    ws['!cols'] =
+    const columns =
       type === 'fuel'
-        ? [{ wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }]
+        ? [
+            { width: 15 },
+            { width: 15 },
+            { width: 15 },
+            { width: 15 },
+            { width: 15 },
+          ]
         : [
-            { wch: 15 },
-            { wch: 20 },
-            { wch: 20 },
-            { wch: 12 },
-            { wch: 50 },
-            { wch: 15 },
-            { wch: 15 },
-            { wch: 30 },
+            { width: 15 },
+            { width: 22 },
+            { width: 20 },
+            { width: 12 },
+            { width: 15 },
+            { width: 14 },
+            { width: 45 },
+            { width: 15 },
+            { width: 15 },
+            { width: 32 },
           ];
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, '匯出資料');
+    const safePlate = sanitizeFileNameSegment(vehicle.plate);
+    const fileName = `${safePlate}_${type === 'fuel' ? '加油紀錄' : '保養紀錄'}_${startMonth}_至_${endMonth}.xlsx`;
 
-    const fileName = `${vehicle.plate}_${type === 'fuel' ? '加油紀錄' : '保養紀錄'}_${startMonth}_至_${endMonth}.xlsx`;
-    XLSX.writeFile(wb, fileName);
+    await writeXlsxFile(sheetData, {
+      sheet: '匯出資料',
+      columns,
+    }).toFile(fileName);
 
     return { ok: true, message: 'Excel 檔案已成功匯出！' };
   } catch (err) {

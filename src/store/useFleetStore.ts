@@ -1,15 +1,33 @@
 import { create } from 'zustand';
-import { signInAnonymously, onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   doc,
+  getDoc,
   setDoc,
   deleteDoc,
   onSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { toast } from 'sonner';
-import { auth, db, ensureAppCheck } from '../lib/firebase';
+import {
+  auth,
+  db,
+  ensureAppCheck,
+  resolveAccountAuthEmail,
+} from '../lib/firebase';
+import {
+  DEFAULT_ADMIN_PASSWORD_HASH,
+  hashPassword,
+  isPasswordHashed,
+  verifyPassword,
+} from '../lib/passwordCrypto';
 import {
   formatCargoSlashLine,
   getDispatchSplitCargo,
@@ -52,11 +70,56 @@ import {
 const CACHE_KEY = 'dispatch_system_cache_v18';
 const AUTH_SESSION_KEY = 'fleetpulse_auth_session_v1';
 const LAST_DAILY_DRIVER_KEY = 'fleetpulse_daily_selected_driver_v1';
+const LOGIN_GUARD_KEY = 'fleetpulse_login_guard_v1';
+
+/** 登入階段有效期限：12 小時 */
+export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+/** 連續登入失敗上限與鎖定冷卻時間（5 次失敗鎖定 5 分鐘） */
+const MAX_LOGIN_FAILURES = 5;
+const LOGIN_LOCKOUT_MS = 5 * 60 * 1000;
+
+interface LoginGuardState {
+  failedCount: number;
+  lockedUntil: number;
+}
+
+function readLoginGuard(): LoginGuardState {
+  try {
+    const raw = localStorage.getItem(LOGIN_GUARD_KEY);
+    if (!raw) return { failedCount: 0, lockedUntil: 0 };
+    const parsed = JSON.parse(raw) as Partial<LoginGuardState>;
+    return {
+      failedCount: Math.max(0, Number(parsed.failedCount) || 0),
+      lockedUntil: Math.max(0, Number(parsed.lockedUntil) || 0),
+    };
+  } catch {
+    return { failedCount: 0, lockedUntil: 0 };
+  }
+}
+
+function writeLoginGuard(state: LoginGuardState): void {
+  try {
+    if (state.failedCount === 0 && state.lockedUntil === 0) {
+      localStorage.removeItem(LOGIN_GUARD_KEY);
+    } else {
+      localStorage.setItem(LOGIN_GUARD_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // 靜默略過儲存空間受限情況
+  }
+}
+
+function formatRemainingLockout(ms: number): string {
+  const totalSec = Math.max(1, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return mins > 0 ? `${mins} 分 ${secs} 秒` : `${secs} 秒`;
+}
 
 export const DEFAULT_ADMIN_ACCOUNT: SystemAccount = {
   id: SYSTEM_ADMIN_ID,
   username: SYSTEM_ADMIN_USERNAME,
-  password: 'Avon5210',
+  password: DEFAULT_ADMIN_PASSWORD_HASH,
   displayName: '系統管理員',
   roleTitle: '最高管理者',
   driverId: '',
@@ -74,6 +137,9 @@ function ensureAdminAccount(accounts?: SystemAccount[]): SystemAccount[] {
     const isAdmin = isProtectedAdminAccount(acc);
     return {
       ...acc,
+      password:
+        acc.password ||
+        (isAdmin ? DEFAULT_ADMIN_PASSWORD_HASH : ''),
       active: isAdmin ? true : acc.active !== false,
       isSystemAdmin: isAdmin,
       permissions: isAdmin
@@ -88,6 +154,14 @@ function ensureAdminAccount(accounts?: SystemAccount[]): SystemAccount[] {
   return normalized;
 }
 
+/** 寫入瀏覽器 localStorage 前移除所有密碼欄位，避免敏感憑證留存於本機儲存區 */
+function stripPasswordsForCache(accounts: SystemAccount[]): SystemAccount[] {
+  return accounts.map((acc) => ({
+    ...acc,
+    password: '',
+  }));
+}
+
 function loadAuthSession(): AuthSession | null {
   try {
     const raw = localStorage.getItem(AUTH_SESSION_KEY);
@@ -98,6 +172,15 @@ function loadAuthSession(): AuthSession | null {
       (parsed.mode === 'account' || parsed.mode === 'driver-quick') &&
       typeof parsed.username === 'string'
     ) {
+      // 檢查登入階段 TTL：逾期或無到期戳記之舊階段一律失效，強制重新驗證
+      if (
+        typeof parsed.expiresAt !== 'number' ||
+        !Number.isFinite(parsed.expiresAt) ||
+        Date.now() > parsed.expiresAt
+      ) {
+        localStorage.removeItem(AUTH_SESSION_KEY);
+        return null;
+      }
       return parsed;
     }
     return null;
@@ -299,9 +382,15 @@ interface FleetState {
   loginWithCredentials: (
     username: string,
     password: string
-  ) => { ok: boolean; error?: string; session?: AuthSession };
-  loginAsDriverQuick: (driverId?: string) => AuthSession;
-  logout: () => void;
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    session?: AuthSession;
+    lockedUntil?: number;
+  }>;
+  loginAsDriverQuick: (driverId?: string) => Promise<AuthSession>;
+  logout: () => Promise<void>;
+  checkSessionExpiry: () => boolean;
   saveSystemAccount: (
     account: SystemAccount
   ) => Promise<{ ok: boolean; error?: string }>;
@@ -398,7 +487,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
       materials,
       containerTypes,
       containerQuantities,
-      systemAccounts,
+      systemAccounts: stripPasswordsForCache(systemAccounts),
       pendingOutbounds,
       dailyWeatherRecords,
     });
@@ -411,6 +500,15 @@ export const useFleetStore = create<FleetState>((set, get) => {
     const { authSession, systemAccounts } = get();
     if (!authSession) {
       toast.error('請先登入系統後再執行操作');
+      return false;
+    }
+    if (
+      typeof authSession.expiresAt === 'number' &&
+      Date.now() > authSession.expiresAt
+    ) {
+      set({ authSession: null });
+      saveAuthSession(null);
+      toast.error('登入階段已逾期，請重新登入');
       return false;
     }
     const perms = resolveSessionPermissions(authSession, systemAccounts);
@@ -716,50 +814,229 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
       ensureAppCheck();
 
-      signInAnonymously(auth).catch((e) => {
-        handleFirebaseError(e, '登入驗證');
-      });
-
+      let handledInitialAuth = false;
       onAuthStateChanged(auth, (user) => {
         set({ user });
         if (user) {
+          handledInitialAuth = true;
           startSnapshotListeners();
+        } else if (!handledInitialAuth) {
+          handledInitialAuth = true;
+          // 僅在目前無已持久化之 Firebase Auth 階段時，建立最低權限匿名連線以供唯讀／司機快速通道
+          signInAnonymously(auth).catch((e) => {
+            handleFirebaseError(e, '登入驗證');
+          });
         }
       });
     },
 
-    loginWithCredentials: (rawUsername, rawPassword) => {
+    checkSessionExpiry: () => {
+      const current = get().authSession;
+      if (!current) return false;
+      if (
+        typeof current.expiresAt === 'number' &&
+        Number.isFinite(current.expiresAt) &&
+        Date.now() > current.expiresAt
+      ) {
+        set({ authSession: null });
+        saveAuthSession(null);
+        toast.info('登入階段已達 12 小時上限，已自動登出以確保資安');
+        return true;
+      }
+      return false;
+    },
+
+    loginWithCredentials: async (rawUsername, rawPassword) => {
       const username = rawUsername.trim();
       if (!username || !rawPassword) {
         return { ok: false, error: '請輸入帳號與密碼' };
       }
+
+      // 1. 暴力破解防護：檢查是否處於失敗鎖定冷卻期
+      const guard = readLoginGuard();
+      const now = Date.now();
+      if (guard.lockedUntil > now) {
+        return {
+          ok: false,
+          lockedUntil: guard.lockedUntil,
+          error: `連續登入失敗次數過多，請於 ${formatRemainingLockout(guard.lockedUntil - now)} 後再試`,
+        };
+      }
+
       const accounts = ensureAdminAccount(get().systemAccounts);
-      const matched = accounts.find(
+      let matched = accounts.find(
         (a) => a.username.trim().toLowerCase() === username.toLowerCase()
       );
-      if (!matched || matched.password !== rawPassword) {
-        return { ok: false, error: '帳號或密碼不正確，請確認後再試' };
+
+      let authenticatedViaFirebase = false;
+      let firebaseUser: User | null = null;
+
+      // 2. 優先嘗試 Firebase Auth Email/Password 伺服器端真實驗證
+      const authEmail = resolveAccountAuthEmail(username, matched?.email);
+      if (get().connectionStatus !== 'offline') {
+        try {
+          const cred = await signInWithEmailAndPassword(
+            auth,
+            authEmail,
+            rawPassword
+          );
+          firebaseUser = cred.user;
+          authenticatedViaFirebase = true;
+
+          // 若 systemAccounts 受規則保護在登入前尚未載入，登入成功後嘗試讀取對應 userRoles/{uid}
+          if (!matched) {
+            try {
+              const roleSnap = await getDoc(doc(db, 'userRoles', cred.user.uid));
+              if (roleSnap.exists()) {
+                const roleData = roleSnap.data() as {
+                  role?: string;
+                  accountId?: string;
+                  username?: string;
+                  displayName?: string;
+                  active?: boolean;
+                  permissions?: AccountPermissions;
+                };
+                const isAdminRole = roleData.role === 'admin';
+                matched = {
+                  id: roleData.accountId || `ACC-${cred.user.uid.slice(0, 8)}`,
+                  username: roleData.username || username,
+                  password: '',
+                  displayName:
+                    roleData.displayName || roleData.username || username,
+                  roleTitle: isAdminRole ? '最高管理者' : '系統使用者',
+                  active: roleData.active !== false,
+                  isSystemAdmin: isAdminRole,
+                  firebaseUid: cred.user.uid,
+                  permissions: isAdminRole
+                    ? createFullPermissions()
+                    : normalizePermissions(roleData.permissions),
+                };
+              }
+            } catch (roleErr) {
+              console.warn('讀取 userRoles 略過:', roleErr);
+            }
+          }
+        } catch (authErr) {
+          // Firebase Auth 尚未啟用 Email/Password 或尚未建立該使用者時，優雅降級至 PBKDF2 雜湊驗證
+          const code = (authErr as { code?: string })?.code || '';
+          if (code === 'auth/too-many-requests') {
+            const lockedUntil = Date.now() + LOGIN_LOCKOUT_MS;
+            writeLoginGuard({ failedCount: MAX_LOGIN_FAILURES, lockedUntil });
+            return {
+              ok: false,
+              lockedUntil,
+              error: '伺服器偵測到過多嘗試，請稍候再試',
+            };
+          }
+        }
       }
+
+      // 3. 若未經 Firebase Auth 驗證通過，改以 PBKDF2-SHA256 雜湊比對（支援舊明文自動升級）
+      let passwordValid = authenticatedViaFirebase;
+      let shouldUpgradeHash = false;
+      if (!passwordValid && matched) {
+        passwordValid = await verifyPassword(rawPassword, matched.password);
+        if (passwordValid && !isPasswordHashed(matched.password)) {
+          shouldUpgradeHash = true;
+        }
+      }
+
+      if (!matched || !passwordValid) {
+        const nextFailed =
+          guard.lockedUntil > 0 && guard.lockedUntil <= now
+            ? 1
+            : guard.failedCount + 1;
+        if (nextFailed >= MAX_LOGIN_FAILURES) {
+          const lockedUntil = now + LOGIN_LOCKOUT_MS;
+          writeLoginGuard({ failedCount: nextFailed, lockedUntil });
+          return {
+            ok: false,
+            lockedUntil,
+            error: `帳號或密碼連續錯誤達 ${MAX_LOGIN_FAILURES} 次，已鎖定 5 分鐘以確保安全`,
+          };
+        }
+        writeLoginGuard({ failedCount: nextFailed, lockedUntil: 0 });
+        return {
+          ok: false,
+          error: `帳號或密碼不正確，請確認後再試（剩餘 ${MAX_LOGIN_FAILURES - nextFailed} 次嘗試機會）`,
+        };
+      }
+
       if (!matched.active && !isProtectedAdminAccount(matched)) {
+        if (authenticatedViaFirebase) {
+          await signOut(auth).catch(() => undefined);
+        }
         return { ok: false, error: '此帳號目前已被停用，請洽系統管理員' };
       }
 
+      // 登入成功，清除暴力破解計數
+      writeLoginGuard({ failedCount: 0, lockedUntil: 0 });
+
+      // 若為舊版明文密碼或尚未綁定 firebaseUid，自動升級為 PBKDF2-SHA256 加鹽雜湊
+      let resolvedAccount: SystemAccount = matched;
+      let finalAccounts = accounts;
+      const needsUidSync =
+        Boolean(firebaseUser?.uid) &&
+        resolvedAccount.firebaseUid !== firebaseUser?.uid;
+      if (shouldUpgradeHash || needsUidSync) {
+        const upgradedPassword = shouldUpgradeHash
+          ? await hashPassword(rawPassword)
+          : resolvedAccount.password;
+        const upgradedAcc: SystemAccount = {
+          ...resolvedAccount,
+          password: upgradedPassword,
+          ...(firebaseUser?.uid ? { firebaseUid: firebaseUser.uid } : {}),
+          updatedAt: formatClockString(new Date()),
+        };
+        resolvedAccount = upgradedAcc;
+        const existsInList = accounts.some((a) => a.id === upgradedAcc.id);
+        finalAccounts = existsInList
+          ? accounts.map((a) => (a.id === upgradedAcc.id ? upgradedAcc : a))
+          : [...accounts, upgradedAcc];
+        if (get().connectionStatus !== 'offline') {
+          setDoc(doc(db, 'systemAccounts', upgradedAcc.id), upgradedAcc).catch(
+            (e) => console.warn('自動升級帳號雜湊寫入略過:', e)
+          );
+        }
+      } else if (!accounts.some((a) => a.id === resolvedAccount.id)) {
+        finalAccounts = [...accounts, resolvedAccount];
+      }
+
+      const activeUid = firebaseUser?.uid || auth.currentUser?.uid || '';
       const session: AuthSession = {
         mode: 'account',
-        accountId: matched.id,
-        username: matched.username,
-        displayName: matched.displayName || matched.username,
-        roleTitle: matched.roleTitle || (matched.isSystemAdmin ? '最高管理者' : '系統使用者'),
-        driverId: matched.driverId || '',
-        isSystemAdmin: isProtectedAdminAccount(matched),
+        accountId: resolvedAccount.id,
+        username: resolvedAccount.username,
+        displayName: resolvedAccount.displayName || resolvedAccount.username,
+        roleTitle:
+          resolvedAccount.roleTitle ||
+          (resolvedAccount.isSystemAdmin ? '最高管理者' : '系統使用者'),
+        driverId: resolvedAccount.driverId || '',
+        isSystemAdmin: isProtectedAdminAccount(resolvedAccount),
+        firebaseUid: activeUid || undefined,
+        authProvider: authenticatedViaFirebase
+          ? 'password'
+          : auth.currentUser?.isAnonymous
+            ? 'anonymous'
+            : 'local',
         loginAt: formatClockString(new Date()),
+        expiresAt: Date.now() + SESSION_TTL_MS,
       };
-      set({ authSession: session, systemAccounts: accounts });
+      set({
+        authSession: session,
+        systemAccounts: ensureAdminAccount(finalAccounts),
+        ...(firebaseUser ? { user: firebaseUser } : {}),
+      });
       saveAuthSession(session);
+      persistCache();
 
-      if (matched.driverId) {
+      if (authenticatedViaFirebase) {
+        startSnapshotListeners();
+      }
+
+      if (resolvedAccount.driverId) {
         try {
-          localStorage.setItem(LAST_DAILY_DRIVER_KEY, matched.driverId);
+          localStorage.setItem(LAST_DAILY_DRIVER_KEY, resolvedAccount.driverId);
         } catch {
           // ignore
         }
@@ -767,7 +1044,21 @@ export const useFleetStore = create<FleetState>((set, get) => {
       return { ok: true, session };
     },
 
-    loginAsDriverQuick: (driverId) => {
+    loginAsDriverQuick: async (driverId) => {
+      // 確保司機快速登入絕不沿用先前管理員之非匿名 Firebase Auth 身分
+      if (get().connectionStatus !== 'offline') {
+        try {
+          if (auth.currentUser && !auth.currentUser.isAnonymous) {
+            await signOut(auth);
+          }
+          if (!auth.currentUser) {
+            await signInAnonymously(auth);
+          }
+        } catch (e) {
+          console.warn('司機快速登入匿名驗證略過:', e);
+        }
+      }
+
       const drv = driverId
         ? get().drivers.find((d) => d.id === driverId)
         : undefined;
@@ -778,7 +1069,10 @@ export const useFleetStore = create<FleetState>((set, get) => {
         roleTitle: '司機專用通道',
         driverId: drv?.id || '',
         isSystemAdmin: false,
+        firebaseUid: auth.currentUser?.uid,
+        authProvider: auth.currentUser ? 'anonymous' : 'local',
         loginAt: formatClockString(new Date()),
+        expiresAt: Date.now() + SESSION_TTL_MS,
       };
       set({ authSession: session });
       saveAuthSession(session);
@@ -795,9 +1089,20 @@ export const useFleetStore = create<FleetState>((set, get) => {
       return session;
     },
 
-    logout: () => {
+    logout: async () => {
       set({ authSession: null });
       saveAuthSession(null);
+      // 若為正式帳密登入之 Firebase Auth 階段，登出時立即撤銷並切回最低權限狀態
+      if (auth.currentUser && !auth.currentUser.isAnonymous) {
+        try {
+          await signOut(auth);
+          if (get().connectionStatus !== 'offline') {
+            await signInAnonymously(auth);
+          }
+        } catch (e) {
+          console.warn('Firebase 登出切換略過:', e);
+        }
+      }
     },
 
     saveSystemAccount: async (account) => {
@@ -812,8 +1117,11 @@ export const useFleetStore = create<FleetState>((set, get) => {
       if (!trimmedUsername) {
         return { ok: false, error: '請輸入登入帳號' };
       }
-      if (!account.password) {
+      if (!existing && !account.password) {
         return { ok: false, error: '請輸入登入密碼' };
+      }
+      if (account.password && !isPasswordHashed(account.password) && account.password.length < 6) {
+        return { ok: false, error: '為了帳號安全，新密碼長度至少需 6 個字元' };
       }
       if (!account.displayName.trim()) {
         return { ok: false, error: '請輸入人員名稱' };
@@ -829,14 +1137,33 @@ export const useFleetStore = create<FleetState>((set, get) => {
       }
 
       const isAdmin = isProtectedAdminAccount(existing || account);
+
+      // 密碼處理：編輯且留空時沿用既有雜湊；否則使用 PBKDF2-SHA256 加鹽雜湊
+      let finalPasswordHash: string;
+      if (account.password) {
+        finalPasswordHash = await hashPassword(account.password);
+      } else if (existing?.password) {
+        finalPasswordHash = isPasswordHashed(existing.password)
+          ? existing.password
+          : await hashPassword(existing.password);
+      } else if (isAdmin) {
+        finalPasswordHash = DEFAULT_ADMIN_PASSWORD_HASH;
+      } else {
+        return { ok: false, error: '請輸入登入密碼' };
+      }
+
       const sanitized: SystemAccount = {
         ...account,
         username: isAdmin ? SYSTEM_ADMIN_USERNAME : trimmedUsername,
+        password: finalPasswordHash,
         displayName: account.displayName.trim(),
         roleTitle: account.roleTitle?.trim() || (isAdmin ? '最高管理者' : '一般人員'),
         driverId: account.driverId || '',
         phone: account.phone?.trim() || '',
         email: account.email?.trim() || '',
+        ...(account.firebaseUid || existing?.firebaseUid
+          ? { firebaseUid: account.firebaseUid || existing?.firebaseUid }
+          : {}),
         notes: account.notes?.trim() || '',
         active: isAdmin ? true : Boolean(account.active),
         isSystemAdmin: isAdmin,
@@ -871,6 +1198,18 @@ export const useFleetStore = create<FleetState>((set, get) => {
       if (get().connectionStatus !== 'offline') {
         try {
           await setDoc(doc(db, 'systemAccounts', sanitized.id), sanitized);
+          // 若帳號已綁定 Firebase Auth UID，同步更新伺服器端 userRoles/{uid} 供 Firestore Rules 驗權
+          if (sanitized.firebaseUid) {
+            await setDoc(doc(db, 'userRoles', sanitized.firebaseUid), {
+              role: sanitized.isSystemAdmin ? 'admin' : 'staff',
+              accountId: sanitized.id,
+              username: sanitized.username,
+              displayName: sanitized.displayName,
+              active: sanitized.active,
+              permissions: sanitized.permissions,
+              updatedAt: sanitized.updatedAt,
+            });
+          }
         } catch (e) {
           console.warn('systemAccounts 雲端寫入改存本機:', e);
         }
@@ -940,6 +1279,17 @@ export const useFleetStore = create<FleetState>((set, get) => {
       if (get().connectionStatus !== 'offline') {
         try {
           await setDoc(doc(db, 'systemAccounts', updated.id), updated);
+          if (updated.firebaseUid) {
+            await setDoc(doc(db, 'userRoles', updated.firebaseUid), {
+              role: updated.isSystemAdmin ? 'admin' : 'staff',
+              accountId: updated.id,
+              username: updated.username,
+              displayName: updated.displayName,
+              active: updated.active,
+              permissions: updated.permissions,
+              updatedAt: updated.updatedAt,
+            });
+          }
         } catch (e) {
           console.warn('systemAccounts 權限雲端寫入改存本機:', e);
         }
@@ -1328,6 +1678,9 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     completeReturnToFactory: async (dispatchIds, returnedAt) => {
+      if (!guardPermission(['dashboard', 'daily', 'dispatches'], 'edit')) {
+        return { completedDispatches: 0, returnedMaterials: 0 };
+      }
       const idSet = new Set(dispatchIds);
       const targetDispatches = get().dispatches.filter((d) => idSet.has(d.id));
 
@@ -1431,6 +1784,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     markOutsourcedReturnWarehoused: async (ids, warehousedAt, warehouseNote) => {
+      if (!guardPermission(['outsourcedReturns'], 'edit')) return;
       const idSet = new Set(ids);
       const targets = get().outsourcedReturns.filter((r) => idSet.has(r.id));
       for (const ret of targets) {
@@ -1449,6 +1803,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     revertOutsourcedReturnToReturned: async (id) => {
+      if (!guardPermission(['outsourcedReturns'], 'edit')) return;
       const ret = get().outsourcedReturns.find((r) => r.id === id);
       if (!ret) return;
       const rest: OutsourcedReturn = {

@@ -45,10 +45,21 @@ export default function App() {
   const authSession = useFleetStore((s) => s.authSession);
   const systemAccounts = useFleetStore((s) => s.systemAccounts);
   const logout = useFleetStore((s) => s.logout);
+  const checkSessionExpiry = useFleetStore((s) => s.checkSessionExpiry);
 
   useEffect(() => {
     initSync();
   }, [initSync]);
+
+  // 每分鐘自動檢查 12 小時登入階段是否已逾期
+  useEffect(() => {
+    if (!authSession) return;
+    checkSessionExpiry();
+    const timer = window.setInterval(() => {
+      checkSessionExpiry();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [authSession, checkSessionExpiry]);
 
   const permissions = useMemo(
     () => resolveSessionPermissions(authSession, systemAccounts),

@@ -209,12 +209,19 @@ export function isProtectedAdminAccount(
   );
 }
 
-/** 依登入階段與最新帳號權限表解析目前有效權限 */
+/** 依登入階段與最新帳號權限表解析目前有效權限（拒絕信任未經驗證的 localStorage 旗標） */
 export function resolveSessionPermissions(
   session: AuthSession | null,
   accounts: SystemAccount[]
 ): AccountPermissions {
   if (!session) return createEmptyPermissions();
+  if (
+    typeof session.expiresAt === 'number' &&
+    Number.isFinite(session.expiresAt) &&
+    Date.now() > session.expiresAt
+  ) {
+    return createEmptyPermissions();
+  }
   if (session.mode === 'driver-quick') {
     return createDriverQuickPermissions();
   }
@@ -223,10 +230,12 @@ export function resolveSessionPermissions(
     accounts.find(
       (a) => a.username.toLowerCase() === session.username.toLowerCase()
     );
+  // 安全性：若系統帳號清單中查無此帳號或帳號已停用，絕不回退信任 session.isSystemAdmin
   if (!acc) {
-    return session.isSystemAdmin
-      ? createFullPermissions()
-      : createEmptyPermissions();
+    return createEmptyPermissions();
+  }
+  if (!acc.active && !isProtectedAdminAccount(acc)) {
+    return createEmptyPermissions();
   }
   if (isProtectedAdminAccount(acc)) {
     return createFullPermissions();
