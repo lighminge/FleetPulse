@@ -276,6 +276,35 @@ service cloud.firestore {
              (userRoleDocExists() && hasActiveUserRole(['admin', 'staff']));
     }
 
+    // Active non-anonymous user with explicit 'driver' role in userRoles/{uid}
+    function isActiveDriverRole() {
+      return isNonAnonymous() &&
+             userRoleDocExists() &&
+             hasActiveUserRole(['driver']);
+    }
+
+    // Deactivated non-anonymous user (userRoles/{uid} exists with active != true)
+    function isDeactivatedUser() {
+      return isNonAnonymous() &&
+             userRoleDocExists() &&
+             (!('active' in getUserRoleData()) || getUserRoleData().active != true);
+    }
+
+    // Operational Reader: anonymous drivers, active staff/admin/driver users, or unmapped non-anonymous users.
+    // Explicitly denies deactivated users (userRoles/{uid}.active != true) and unauthenticated requests.
+    function isOperationalReader() {
+      return isAnonymousDriver() ||
+             (!isDeactivatedUser() &&
+              (isStaff() ||
+               isActiveDriverRole() ||
+               (isNonAnonymous() && !userRoleDocExists())));
+    }
+
+    // Driver Operator: anonymous drivers OR active non-anonymous users with role == 'driver'
+    function isDriverOperator() {
+      return isAnonymousDriver() || isActiveDriverRole();
+    }
+
     // Optional granular module-level permission enforcement via userRoles/{uid}.permissions[moduleKey]
     // Defaults to role-based access when user is admin OR when userRoles/{uid} has no granular permissions map.
     function hasGranularPermissions() {
@@ -814,9 +843,9 @@ service cloud.firestore {
                        !('isSystemAdmin' in resource.data && resource.data.isSystemAdmin == true);
     }
 
-    // 3. Vehicles — Staff operational CRUD; Anonymous drivers read-only + fuelLogs/totalMileage update only
+    // 3. Vehicles — Staff operational CRUD; Operational readers read-only; Driver operators fuelLogs/totalMileage update only
     match /vehicles/{vehicleId} {
-      allow read: if isStaff() || isAnonymousDriver();
+      allow read: if isOperationalReader();
       allow create: if hasModulePermission('vehicles', 'create') &&
                        isValidVehicle(request.resource.data, vehicleId);
       allow update: if isValidVehicle(request.resource.data, vehicleId) &&
@@ -828,9 +857,9 @@ service cloud.firestore {
                             hasModulePermission('daily', 'edit') ||
                             hasModulePermission('dispatches', 'create') ||
                             hasModulePermission('dispatches', 'edit') ||
-                            isAnonymousDriver()) &&
+                            isDriverOperator()) &&
                            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fuelLogs', 'totalMileage']) &&
-                           (!isAnonymousDriver() ||
+                           (!isDriverOperator() ||
                             !('fuelLogs' in resource.data) ||
                             !(resource.data.fuelLogs is list) ||
                             request.resource.data.fuelLogs.size() >= resource.data.fuelLogs.size())
@@ -839,9 +868,9 @@ service cloud.firestore {
       allow delete: if hasModulePermission('vehicles', 'delete');
     }
 
-    // 4. Drivers — Staff operational CRUD; Anonymous drivers read-only
+    // 4. Drivers — Staff operational CRUD; Operational readers read-only
     match /drivers/{driverId} {
-      allow read: if isStaff() || isAnonymousDriver();
+      allow read: if isOperationalReader();
       allow create: if hasModulePermission('drivers', 'create') &&
                        isValidDriver(request.resource.data, driverId);
       allow update: if isValidDriver(request.resource.data, driverId) &&
@@ -855,9 +884,9 @@ service cloud.firestore {
       allow delete: if hasModulePermission('drivers', 'delete');
     }
 
-    // 5. Vendors — Staff operational CRUD; Anonymous drivers read-only
+    // 5. Vendors — Staff operational CRUD; Operational readers read-only
     match /vendors/{vendorId} {
-      allow read: if isStaff() || isAnonymousDriver();
+      allow read: if isOperationalReader();
       allow create: if hasModulePermission('vendors', 'create') &&
                        isValidVendor(request.resource.data, vendorId);
       allow update: if hasModulePermission('vendors', 'edit') &&
@@ -866,9 +895,9 @@ service cloud.firestore {
       allow delete: if hasModulePermission('vendors', 'delete');
     }
 
-    // 6. Dispatches — Staff operational CRUD; Anonymous drivers narrow field-restricted status/cargo/weather updates only
+    // 6. Dispatches — Staff operational CRUD; Driver operators narrow field-restricted status/cargo/weather updates only
     match /dispatches/{dispatchId} {
-      allow read: if isStaff() || isAnonymousDriver();
+      allow read: if isOperationalReader();
       allow create: if (hasModulePermission('dispatch', 'create') ||
                         hasModulePermission('outsourcedReturns', 'create')) &&
                        isValidDispatch(request.resource.data, dispatchId);
@@ -878,7 +907,7 @@ service cloud.firestore {
                          hasModulePermission('dispatch', 'edit') ||
                          hasModulePermission('dispatches', 'edit') ||
                          hasModulePermission('outsourcedReturns', 'edit') ||
-                         ((hasModulePermission('daily', 'edit') || isAnonymousDriver()) &&
+                         ((hasModulePermission('daily', 'edit') || isDriverOperator()) &&
                           isDriverDispatchFieldUpdateOnly()) ||
                          (isStaff() &&
                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['weatherLogs', 'weatherSummary']))
@@ -887,16 +916,16 @@ service cloud.firestore {
                        hasModulePermission('dispatches', 'delete');
     }
 
-    // 7. Outsourced Returns — Staff operational CRUD; Anonymous drivers can only auto-create 'returned' or mark non-warehoused as 'returned'
+    // 7. Outsourced Returns — Staff operational CRUD; Driver operators can only auto-create 'returned' or mark non-warehoused as 'returned'
     match /outsourcedReturns/{returnId} {
-      allow read: if isStaff() || isAnonymousDriver();
+      allow read: if isOperationalReader();
       allow create: if isValidOutsourcedReturn(request.resource.data, returnId) &&
                        (
                          hasModulePermission('outsourcedReturns', 'create') ||
                          hasModulePermission('dispatch', 'create') ||
                          hasModulePermission('dispatches', 'create') ||
                          hasModulePermission('daily', 'create') ||
-                         (isAnonymousDriver() &&
+                         (isDriverOperator() &&
                           request.resource.data.status == 'returned' &&
                           !('warehousedAt' in request.resource.data) &&
                           !('warehouseNote' in request.resource.data))
@@ -908,7 +937,7 @@ service cloud.firestore {
                          hasModulePermission('outsourcedReturns', 'edit') ||
                          hasModulePermission('dispatch', 'edit') ||
                          hasModulePermission('dispatches', 'edit') ||
-                         ((hasModulePermission('daily', 'edit') || isAnonymousDriver()) &&
+                         ((hasModulePermission('daily', 'edit') || isDriverOperator()) &&
                           (!('status' in resource.data) || resource.data.status != 'warehoused') &&
                           request.resource.data.status == 'returned' &&
                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'returnedAt', 'returnedByDriverId']))
@@ -929,9 +958,9 @@ service cloud.firestore {
       allow delete: if hasModulePermission('vehicles', 'delete');
     }
 
-    // 9. Materials — Staff operational CRUD; Anonymous drivers read-only
+    // 9. Materials — Staff operational CRUD; Operational readers read-only
     match /materials/{materialId} {
-      allow read: if isStaff() || isAnonymousDriver();
+      allow read: if isOperationalReader();
       allow create: if hasModulePermission('materials', 'create') &&
                        isValidMaterial(request.resource.data, materialId);
       allow update: if hasModulePermission('materials', 'edit') &&
@@ -942,7 +971,7 @@ service cloud.firestore {
 
     // 10. Material Containers Singleton — Strictly document 'list' only
     match /materialContainers/{docId} {
-      allow read: if docId == 'list' && (isStaff() || isAnonymousDriver());
+      allow read: if docId == 'list' && isOperationalReader();
       allow create: if docId == 'list' &&
                        (hasModulePermission('materials', 'create') ||
                         hasModulePermission('materials', 'edit')) &&
@@ -955,9 +984,9 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 11. Pending Outbounds — Staff operational CRUD; Anonymous drivers read-only
+    // 11. Pending Outbounds — Staff operational CRUD; Operational readers read-only
     match /pendingOutbounds/{outboundId} {
-      allow read: if isStaff() || isAnonymousDriver();
+      allow read: if isOperationalReader();
       allow create: if (hasModulePermission('dispatch', 'create') ||
                         hasModulePermission('dispatches', 'create')) &&
                        isValidPendingOutbound(request.resource.data, outboundId);
@@ -972,12 +1001,12 @@ service cloud.firestore {
                        hasModulePermission('dispatches', 'delete');
     }
 
-    // 12. Daily Weather Cache — Staff & Anonymous drivers may read and cache valid YYYY-MM-DD hourly weather; Admin-only delete
+    // 12. Daily Weather Cache — Operational readers may read and cache valid YYYY-MM-DD hourly weather; Admin-only delete
     match /dailyWeather/{dateStr} {
-      allow read: if isStaff() || isAnonymousDriver();
-      allow create: if (isStaff() || isAnonymousDriver()) &&
+      allow read: if isOperationalReader();
+      allow create: if isOperationalReader() &&
                        isValidDailyWeather(request.resource.data, dateStr);
-      allow update: if (isStaff() || isAnonymousDriver()) &&
+      allow update: if isOperationalReader() &&
                        isValidDailyWeather(request.resource.data, dateStr) &&
                        request.resource.data.id == resource.data.id &&
                        request.resource.data.date == resource.data.date;

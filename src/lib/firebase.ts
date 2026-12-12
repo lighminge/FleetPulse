@@ -2,6 +2,7 @@ import { initializeApp, getApps, getApp, deleteApp } from 'firebase/app';
 import {
   getAuth,
   createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
@@ -108,14 +109,30 @@ export async function provisionStaffAuthAccount(
       // 若瀏覽器環境已快取或略過 App Check，仍繼續嘗試建立
     }
     const secondaryAuth = getAuth(secondaryApp);
-    const cred = await createUserWithEmailAndPassword(
-      secondaryAuth,
-      email,
-      plainPassword
-    );
-    const uid = cred.user.uid;
-    await signOut(secondaryAuth).catch(() => undefined);
-    return { ok: true, uid };
+    try {
+      const cred = await createUserWithEmailAndPassword(
+        secondaryAuth,
+        email,
+        plainPassword
+      );
+      const uid = cred.user.uid;
+      await signOut(secondaryAuth).catch(() => undefined);
+      return { ok: true, uid };
+    } catch (createErr) {
+      const createCode = (createErr as { code?: string })?.code;
+      // 若該 Email 已存在於 Firebase Auth，嘗試以相同密碼登入以取回既有的 UID 進行綁定
+      if (createCode === 'auth/email-already-in-use') {
+        const existingCred = await signInWithEmailAndPassword(
+          secondaryAuth,
+          email,
+          plainPassword
+        );
+        const uid = existingCred.user.uid;
+        await signOut(secondaryAuth).catch(() => undefined);
+        return { ok: true, uid };
+      }
+      throw createErr;
+    }
   } catch (err) {
     const code = (err as { code?: string })?.code;
     console.warn('建立 Firebase Auth 人員帳號略過或失敗:', code || err);

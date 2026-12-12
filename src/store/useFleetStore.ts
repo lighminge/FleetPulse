@@ -462,6 +462,24 @@ interface FleetState {
 const cached = loadLocalCache();
 let unsubscribers: Unsubscribe[] = [];
 let syncStarted = false;
+let authTransitionInProgress = false;
+const syncedAdminRoleUids = new Set<string>();
+
+function buildUserRolePayload(acc: SystemAccount) {
+  return {
+    role: acc.isSystemAdmin ? 'admin' : 'staff',
+    accountId: acc.id,
+    username: acc.username,
+    displayName: acc.displayName || acc.username,
+    ...(acc.driverId ? { driverId: acc.driverId } : {}),
+    email: resolveAccountAuthEmail(acc.username, acc.email),
+    active: acc.isSystemAdmin ? true : Boolean(acc.active),
+    permissions: acc.isSystemAdmin
+      ? createFullPermissions()
+      : normalizePermissions(acc.permissions),
+    updatedAt: acc.updatedAt || formatClockString(new Date()),
+  };
+}
 
 export const useFleetStore = create<FleetState>((set, get) => {
   const persistCache = () => {
@@ -577,11 +595,18 @@ export const useFleetStore = create<FleetState>((set, get) => {
     }
   };
 
-  const startSnapshotListeners = () => {
-    if (get().connectionStatus === 'offline') return;
-
+  const stopSnapshotListeners = () => {
     unsubscribers.forEach((fn) => fn());
     unsubscribers = [];
+  };
+
+  const startSnapshotListeners = (forceReconnect = false) => {
+    if (!forceReconnect && get().connectionStatus === 'offline') return;
+    if (forceReconnect && get().connectionStatus === 'offline') {
+      set({ connectionStatus: 'connecting' });
+    }
+
+    stopSnapshotListeners();
 
     const setupSync = <T extends { id: string }>(
       colName: CollectionKey,
@@ -731,8 +756,27 @@ export const useFleetStore = create<FleetState>((set, get) => {
           const data = snap.docs.map(
             (d) => ({ id: d.id, ...d.data() }) as SystemAccount
           );
-          set({ systemAccounts: ensureAdminAccount(data) });
+          const ensured = ensureAdminAccount(data);
+          set({ systemAccounts: ensured });
           persistCache();
+
+          // 當管理員成功讀取 systemAccounts 時，自動補齊尚未同步之 userRoles/{firebaseUid}
+          const currentUser = auth.currentUser;
+          if (currentUser && !currentUser.isAnonymous) {
+            for (const acc of ensured) {
+              if (!acc.firebaseUid || syncedAdminRoleUids.has(acc.firebaseUid)) {
+                continue;
+              }
+              syncedAdminRoleUids.add(acc.firebaseUid);
+              setDoc(
+                doc(db, 'userRoles', acc.firebaseUid),
+                buildUserRolePayload(acc)
+              ).catch((e) => {
+                syncedAdminRoleUids.delete(acc.firebaseUid!);
+                console.warn(`補齊 userRoles/${acc.firebaseUid} 略過:`, e);
+              });
+            }
+          }
         }
       },
       (err) => {
@@ -819,6 +863,8 @@ export const useFleetStore = create<FleetState>((set, get) => {
       let handledInitialAuth = false;
       onAuthStateChanged(auth, (user) => {
         set({ user });
+        // 若正在主動切換帳號／登出，由該流程統一重建監聽，避免中途觸發暫時性權限拒絕
+        if (authTransitionInProgress) return;
         if (user) {
           handledInitialAuth = true;
           startSnapshotListeners();
@@ -872,65 +918,106 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
       let authenticatedViaFirebase = false;
       let firebaseUser: User | null = null;
+      let usedAuthEmail = resolveAccountAuthEmail(username, matched?.email);
 
-      // 2. 優先嘗試 Firebase Auth Email/Password 伺服器端真實驗證
-      const authEmail = resolveAccountAuthEmail(username, matched?.email);
-      if (get().connectionStatus !== 'offline') {
-        try {
-          const cred = await signInWithEmailAndPassword(
-            auth,
-            authEmail,
-            rawPassword
-          );
-          firebaseUser = cred.user;
-          authenticatedViaFirebase = true;
+      // 2. 優先嘗試 Firebase Auth Email/Password 伺服器端真實驗證（即使先前曾進入單機狀態，重新登入一律嘗試重連）
+      const candidateEmails: string[] = [usedAuthEmail];
+      const fallbackLocalEmail = resolveAccountAuthEmail(username, '');
+      if (fallbackLocalEmail !== usedAuthEmail) {
+        candidateEmails.push(fallbackLocalEmail);
+      }
 
-          // 若 systemAccounts 受規則保護在登入前尚未載入，登入成功後嘗試讀取對應 userRoles/{uid}
-          if (!matched) {
-            try {
-              const roleSnap = await getDoc(doc(db, 'userRoles', cred.user.uid));
-              if (roleSnap.exists()) {
-                const roleData = roleSnap.data() as {
-                  role?: string;
-                  accountId?: string;
-                  username?: string;
-                  displayName?: string;
-                  active?: boolean;
-                  permissions?: AccountPermissions;
-                };
-                const isAdminRole = roleData.role === 'admin';
-                matched = {
-                  id: roleData.accountId || `ACC-${cred.user.uid.slice(0, 8)}`,
+      authTransitionInProgress = true;
+      stopSnapshotListeners();
+      try {
+        for (const candidateEmail of candidateEmails) {
+          try {
+            const cred = await signInWithEmailAndPassword(
+              auth,
+              candidateEmail,
+              rawPassword
+            );
+            firebaseUser = cred.user;
+            usedAuthEmail = candidateEmail;
+            authenticatedViaFirebase = true;
+            break;
+          } catch (authErr) {
+            const code = (authErr as { code?: string })?.code || '';
+            if (code === 'auth/too-many-requests') {
+              const lockedUntil = Date.now() + LOGIN_LOCKOUT_MS;
+              writeLoginGuard({ failedCount: MAX_LOGIN_FAILURES, lockedUntil });
+              return {
+                ok: false,
+                lockedUntil,
+                error: '伺服器偵測到過多嘗試，請稍候再試',
+              };
+            }
+          }
+        }
+
+        // 若透過 Firebase Auth 登入成功，讀取最新伺服器端 userRoles/{uid}（合併最新權限與啟用狀態）
+        if (authenticatedViaFirebase && firebaseUser) {
+          try {
+            const roleSnap = await getDoc(
+              doc(db, 'userRoles', firebaseUser.uid)
+            );
+            if (roleSnap.exists()) {
+              const roleData = roleSnap.data() as {
+                role?: string;
+                accountId?: string;
+                username?: string;
+                displayName?: string;
+                driverId?: string;
+                active?: boolean;
+                permissions?: AccountPermissions;
+              };
+              const isAdminRole = roleData.role === 'admin';
+              const serverPerms = isAdminRole
+                ? createFullPermissions()
+                : roleData.permissions
+                  ? normalizePermissions(roleData.permissions)
+                  : matched?.permissions
+                    ? normalizePermissions(matched.permissions)
+                    : createFullPermissions();
+              matched = {
+                ...(matched || {
+                  id:
+                    roleData.accountId ||
+                    `ACC-${firebaseUser.uid.slice(0, 8)}`,
                   username: roleData.username || username,
                   password: '',
                   displayName:
                     roleData.displayName || roleData.username || username,
                   roleTitle: isAdminRole ? '最高管理者' : '系統使用者',
-                  active: roleData.active !== false,
-                  isSystemAdmin: isAdminRole,
-                  firebaseUid: cred.user.uid,
-                  permissions: isAdminRole
-                    ? createFullPermissions()
-                    : normalizePermissions(roleData.permissions),
-                };
-              }
-            } catch (roleErr) {
-              console.warn('讀取 userRoles 略過:', roleErr);
+                  driverId: roleData.driverId || '',
+                }),
+                active: isAdminRole ? true : roleData.active !== false,
+                isSystemAdmin: isAdminRole,
+                firebaseUid: firebaseUser.uid,
+                permissions: serverPerms,
+              };
+            } else if (!matched) {
+              // 若 Firebase Auth 已存在帳號但尚未建立 userRoles/{uid}，仍允許以對應帳號身分進入
+              matched = {
+                id: `ACC-${firebaseUser.uid.slice(0, 8)}`,
+                username,
+                password: '',
+                displayName: firebaseUser.displayName || username,
+                roleTitle: '系統使用者',
+                driverId: '',
+                email: firebaseUser.email || usedAuthEmail,
+                active: true,
+                isSystemAdmin: false,
+                firebaseUid: firebaseUser.uid,
+                permissions: createFullPermissions(),
+              };
             }
-          }
-        } catch (authErr) {
-          // Firebase Auth 尚未啟用 Email/Password 或尚未建立該使用者時，優雅降級至 PBKDF2 雜湊驗證
-          const code = (authErr as { code?: string })?.code || '';
-          if (code === 'auth/too-many-requests') {
-            const lockedUntil = Date.now() + LOGIN_LOCKOUT_MS;
-            writeLoginGuard({ failedCount: MAX_LOGIN_FAILURES, lockedUntil });
-            return {
-              ok: false,
-              lockedUntil,
-              error: '伺服器偵測到過多嘗試，請稍候再試',
-            };
+          } catch (roleErr) {
+            console.warn('讀取 userRoles 略過:', roleErr);
           }
         }
+      } finally {
+        authTransitionInProgress = false;
       }
 
       // 3. 若未經 Firebase Auth 驗證通過，改以 PBKDF2-SHA256 雜湊比對（支援舊明文自動升級）
@@ -944,6 +1031,9 @@ export const useFleetStore = create<FleetState>((set, get) => {
       }
 
       if (!matched || !passwordValid) {
+        if (auth.currentUser) {
+          startSnapshotListeners();
+        }
         const nextFailed =
           guard.lockedUntil > 0 && guard.lockedUntil <= now
             ? 1
@@ -966,7 +1056,17 @@ export const useFleetStore = create<FleetState>((set, get) => {
 
       if (!matched.active && !isProtectedAdminAccount(matched)) {
         if (authenticatedViaFirebase) {
-          await signOut(auth).catch(() => undefined);
+          authTransitionInProgress = true;
+          stopSnapshotListeners();
+          try {
+            await signOut(auth).catch(() => undefined);
+            await signInAnonymously(auth).catch(() => undefined);
+          } finally {
+            authTransitionInProgress = false;
+          }
+          if (auth.currentUser) {
+            startSnapshotListeners(true);
+          }
         }
         return { ok: false, error: '此帳號目前已被停用，請洽系統管理員' };
       }
@@ -995,7 +1095,7 @@ export const useFleetStore = create<FleetState>((set, get) => {
         finalAccounts = existsInList
           ? accounts.map((a) => (a.id === upgradedAcc.id ? upgradedAcc : a))
           : [...accounts, upgradedAcc];
-        if (get().connectionStatus !== 'offline') {
+        if (authenticatedViaFirebase && isProtectedAdminAccount(upgradedAcc)) {
           setDoc(doc(db, 'systemAccounts', upgradedAcc.id), upgradedAcc).catch(
             (e) => console.warn('自動升級帳號雜湊寫入略過:', e)
           );
@@ -1033,20 +1133,17 @@ export const useFleetStore = create<FleetState>((set, get) => {
       persistCache();
 
       if (authenticatedViaFirebase) {
-        startSnapshotListeners();
+        syncedAdminRoleUids.clear();
+        startSnapshotListeners(true);
         // 若管理員已透過 Firebase Auth 登入，同步確保伺服器端 userRoles/{uid} 與 Custom Claims 一致
         if (firebaseUser?.uid && isProtectedAdminAccount(resolvedAccount)) {
-          setDoc(doc(db, 'userRoles', firebaseUser.uid), {
-            role: 'admin',
-            active: true,
-            username: resolvedAccount.username,
-            accountId: resolvedAccount.id,
-            displayName: resolvedAccount.displayName || '系統管理員',
-            email: authEmail,
-            permissions: createFullPermissions(),
-            updatedAt: formatClockString(new Date()),
-          }).catch((e) => console.warn('同步管理員 userRoles 略過:', e));
+          setDoc(
+            doc(db, 'userRoles', firebaseUser.uid),
+            buildUserRolePayload(resolvedAccount)
+          ).catch((e) => console.warn('同步管理員 userRoles 略過:', e));
         }
+      } else if (auth.currentUser) {
+        startSnapshotListeners(true);
       }
 
       if (resolvedAccount.driverId) {
@@ -1060,18 +1157,24 @@ export const useFleetStore = create<FleetState>((set, get) => {
     },
 
     loginAsDriverQuick: async (driverId) => {
-      // 確保司機快速登入絕不沿用先前管理員之非匿名 Firebase Auth 身分
-      if (get().connectionStatus !== 'offline') {
-        try {
-          if (auth.currentUser && !auth.currentUser.isAnonymous) {
-            await signOut(auth);
-          }
-          if (!auth.currentUser) {
-            await signInAnonymously(auth);
-          }
-        } catch (e) {
-          console.warn('司機快速登入匿名驗證略過:', e);
+      // 確保司機快速登入絕不沿用先前管理員之非匿名 Firebase Auth 身分，並先停用舊監聽避免競態報錯
+      authTransitionInProgress = true;
+      stopSnapshotListeners();
+      try {
+        if (auth.currentUser && !auth.currentUser.isAnonymous) {
+          await signOut(auth);
         }
+        if (!auth.currentUser) {
+          await signInAnonymously(auth);
+        }
+      } catch (e) {
+        console.warn('司機快速登入匿名驗證略過:', e);
+      } finally {
+        authTransitionInProgress = false;
+      }
+
+      if (auth.currentUser) {
+        startSnapshotListeners(true);
       }
 
       const drv = driverId
@@ -1107,15 +1210,21 @@ export const useFleetStore = create<FleetState>((set, get) => {
     logout: async () => {
       set({ authSession: null });
       saveAuthSession(null);
-      // 若為正式帳密登入之 Firebase Auth 階段，登出時立即撤銷並切回最低權限狀態
+      syncedAdminRoleUids.clear();
+      // 若為正式帳密登入之 Firebase Auth 階段，務必先停用既有監聽再登出，避免中途觸發權限錯誤而誤判離線
       if (auth.currentUser && !auth.currentUser.isAnonymous) {
+        authTransitionInProgress = true;
+        stopSnapshotListeners();
         try {
           await signOut(auth);
-          if (get().connectionStatus !== 'offline') {
-            await signInAnonymously(auth);
-          }
+          await signInAnonymously(auth);
         } catch (e) {
           console.warn('Firebase 登出切換略過:', e);
+        } finally {
+          authTransitionInProgress = false;
+        }
+        if (auth.currentUser) {
+          startSnapshotListeners(true);
         }
       }
     },
@@ -1262,20 +1371,26 @@ export const useFleetStore = create<FleetState>((set, get) => {
       if (get().connectionStatus !== 'offline') {
         try {
           await setDoc(doc(db, 'systemAccounts', sanitized.id), sanitized);
-          // 若帳號已綁定 Firebase Auth UID，同步更新伺服器端 userRoles/{uid} 供 Firestore Rules 驗權
-          if (sanitized.firebaseUid) {
-            await setDoc(doc(db, 'userRoles', sanitized.firebaseUid), {
-              role: sanitized.isSystemAdmin ? 'admin' : 'staff',
-              accountId: sanitized.id,
-              username: sanitized.username,
-              displayName: sanitized.displayName,
-              active: sanitized.active,
-              permissions: sanitized.permissions,
-              updatedAt: sanitized.updatedAt,
-            });
-          }
         } catch (e) {
           console.warn('systemAccounts 雲端寫入改存本機:', e);
+          toast.warning(
+            '帳號已存於本機，但雲端 systemAccounts 同步失敗（請確認管理員已線上登入）'
+          );
+        }
+        // 獨立同步伺服器端 userRoles/{uid}，不因主檔寫入異常而略過
+        if (sanitized.firebaseUid) {
+          try {
+            await setDoc(
+              doc(db, 'userRoles', sanitized.firebaseUid),
+              buildUserRolePayload(sanitized)
+            );
+            syncedAdminRoleUids.add(sanitized.firebaseUid);
+          } catch (e) {
+            console.warn('userRoles 雲端寫入失敗:', e);
+            toast.warning(
+              '帳號已建立，但雲端權限（userRoles）尚未同步成功，請以管理員重新儲存一次'
+            );
+          }
         }
       }
       return { ok: true };
@@ -1347,19 +1462,20 @@ export const useFleetStore = create<FleetState>((set, get) => {
       if (get().connectionStatus !== 'offline') {
         try {
           await setDoc(doc(db, 'systemAccounts', updated.id), updated);
-          if (updated.firebaseUid) {
-            await setDoc(doc(db, 'userRoles', updated.firebaseUid), {
-              role: updated.isSystemAdmin ? 'admin' : 'staff',
-              accountId: updated.id,
-              username: updated.username,
-              displayName: updated.displayName,
-              active: updated.active,
-              permissions: updated.permissions,
-              updatedAt: updated.updatedAt,
-            });
-          }
         } catch (e) {
           console.warn('systemAccounts 權限雲端寫入改存本機:', e);
+        }
+        if (updated.firebaseUid) {
+          try {
+            await setDoc(
+              doc(db, 'userRoles', updated.firebaseUid),
+              buildUserRolePayload(updated)
+            );
+            syncedAdminRoleUids.add(updated.firebaseUid);
+          } catch (e) {
+            console.warn('userRoles 權限雲端寫入失敗:', e);
+            toast.warning('權限已存於本機，但雲端 userRoles 同步失敗');
+          }
         }
       }
       return { ok: true };
